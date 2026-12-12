@@ -76,6 +76,8 @@
     <menuitem id="menu_ufi_billing_invoices" name="Customer invoices" parent="menu_ufi_billing" action="action_ufi_customer_invoices" sequence="3"/>
     <menuitem id="menu_ufi_billing_bills" name="Vendor bills" parent="menu_ufi_billing" action="action_ufi_vendor_bills" sequence="4"/>
     <menuitem id="menu_ufi_billing_matching" name="Bill matching" parent="menu_ufi_billing" sequence="5"/>
+    <menuitem id="menu_ufi_billing_vendor_bill" name="Create vendor bill from work done" parent="menu_ufi_billing_matching"
+              action="action_ufi_vendor_bill_wizard" sequence="0" groups="group_ufi_accounts,group_ufi_admin"/>
     <menuitem id="menu_ufi_billing_match_insp" name="Inspections without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_inspection_unbilled" sequence="1"/>
     <menuitem id="menu_ufi_billing_match_repair" name="Repairs without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_repair_unbilled" sequence="2"/>
     <menuitem id="menu_ufi_billing_monthend" name="Month-end" parent="menu_ufi_billing" sequence="6"/>

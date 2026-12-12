@@ -41,6 +41,10 @@ UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus
 * **Create carrier bill** on a booking (Accounts): makes a draft bill to the shipping line for the Expected carrier cost, on the WIP account and linked to the booking. Check it against the carrier's invoice (amount, bill date, tax from the freight product), then Confirm. A second press opens the same bill. No Purchase app is needed: the booking is the order.
 * **Drayage legs:** pressing Done on leg 1 records on the booking that the empty container arrived (date picked up, container number); Done on leg 2 records the return to port. Demurrage days count from these dates.
 
+### Vendor bill from work done (version 1.4)
+
+* **Billing > Bill matching > Create vendor bill from work done** (also a Start here button for Accounts): choose Inspections, Repairs or Trips and drayage, the vendor and the dates of their statement. The app lists their finished work that is not billed yet and makes one draft bill, a line per car or trip, at the fee typed on the inspection / repair / trip, with the right cost account (500002 inspection, 500003 repair, transport and drayage). Compare with their statement, Confirm, then Pay.
+
 ### Fixes from the full run-down (version 1.4)
 
 * After a pickup, the car is now expected at the yard (the pickup line goes to the yard by default), so the gate no longer marks it "unexpected".
@@ -91,7 +95,7 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 26 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 27 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).

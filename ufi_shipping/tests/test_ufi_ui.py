@@ -1,3 +1,4 @@
+from dateutil.relativedelta import relativedelta
 from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
@@ -227,6 +228,30 @@ class TestUfiUi(AccountTestInvoicingCommon):
         leg2 = self.env["ufi.trip.leg"].create({"trip_id": trip.id, "leg_type": "2_loaded"})
         leg2.action_done()
         self.assertEqual(booking.container_return_date, fields.Date.context_today(booking))
+
+    def test_vendor_bill_from_work_done(self):
+        """One draft bill per vendor statement: a line per inspection with the car and fee; billed work drops off."""
+        partner = self.env["res.partner"].create({"name": "VB cust"})
+        inspector = self.env["res.partner"].create({"name": "VB insp", "ufi_is_inspection_company": True})
+        make = self.env["ufi.car.make"].create({"name": "VB make"})
+        model = self.env["ufi.car.model"].create({"name": "VB model", "make_id": make.id})
+        day = fields.Date.today().replace(day=1) - relativedelta(days=3)
+        cars = self.env["ufi.vehicle"]
+        for chassis in ("VB-1", "VB-2"):
+            car = self.env["ufi.vehicle"].create({"chassis_number": chassis, "partner_id": partner.id,
+                                                  "make_id": make.id, "model_id": model.id})
+            self.env["ufi.inspection"].create({"vehicle_id": car.id, "inspection_company_id": inspector.id,
+                                               "date": day, "result": "passed", "vendor_fee": 6000})
+            cars |= car
+        wizard = self.env["ufi.vendor.bill.wizard"].create({"kind": "inspection", "vendor_id": inspector.id})
+        self.assertEqual((wizard.item_count, wizard.total), (2, 12000))
+        bill = self.env["account.move"].browse(wizard.action_create()["res_id"])
+        self.assertEqual(bill.partner_id, inspector)
+        self.assertEqual(set(bill.invoice_line_ids.ufi_vehicle_id.ids), set(cars.ids))
+        bill.invoice_date = day
+        bill.action_post()
+        again = self.env["ufi.vendor.bill.wizard"].create({"kind": "inspection", "vendor_id": inspector.id})
+        self.assertEqual(again.item_count, 0)
 
     def test_sample_data_load_and_remove(self):
         Sample = self.env["ufi.sample.data"]
