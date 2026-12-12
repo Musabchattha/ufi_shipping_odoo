@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Month-end accruals (P1.6) -->
+    <record id="ufi_accrual_wizard_form" model="ir.ui.view">
+        <field name="name">ufi.accrual.wizard.form</field>
+        <field name="model">ufi.accrual.wizard</field>
+        <field name="arch" type="xml">
+            <form>
+                <div class="alert alert-info d-flex gap-2" role="alert">
+                    <i class="fa fa-info-circle" title="Info"/>
+                    <span>Finished work with no vendor bill yet (inspections, repairs, vendor trips and drayage) is booked as
+                        Dr cost / Cr Accrued costs on the month end, and reversed on the 1st. Both entries are created as
+                        drafts so you can check them before posting.</span>
+                </div>
+                <group>
+                    <group>
+                        <field name="date"/>
+                        <field name="journal_id"/>
+                        <field name="accrued_account_id"/>
+                    </group>
+                    <group>
+                        <field name="item_count" string="Costs found"/>
+                        <field name="total" string="Total to accrue"/>
+                        <field name="currency_id" invisible="1"/>
+                    </group>
+                </group>
+                <field name="preview_html" nolabel="1" readonly="1"/>
+                <footer>
+                    <button name="action_create" type="object" string="Create draft entries" class="btn-primary"
+                            invisible="not item_count"/>
+                    <button special="cancel" string="Close"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_accrual_wizard" model="ir.actions.act_window">
+        <field name="name">Month-end accruals</field>
+        <field name="res_model">ufi.accrual.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+
+    <!-- Recycle fee refunds (treatment to confirm: tracking only) -->
+    <record id="ufi_vehicle_recycle_list" model="ir.ui.view">
+        <field name="name">ufi.vehicle.recycle.list</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="priority">50</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="0" decoration-success="recycle_refund_state == 'received'"
+                  decoration-warning="recycle_refund_state == 'to_claim'">
+                <field name="chassis_number" readonly="1" class="fw-bold"/>
+                <field name="partner_id" readonly="1"/>
+                <field name="model_id" readonly="1"/>
+                <field name="state" readonly="1" widget="badge"/>
+                <field name="recycle_fee" sum="Total"/>
+                <field name="recycle_refund_state" widget="badge"
+                       decoration-warning="recycle_refund_state == 'to_claim'" decoration-info="recycle_refund_state == 'claimed'"
+                       decoration-success="recycle_refund_state == 'received'"/>
+                <field name="recycle_claim_date"/>
+                <field name="recycle_refund_date"/>
+                <field name="recycle_refund_amount" sum="Total"/>
+                <field name="currency_id" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_ufi_recycle" model="ir.actions.act_window">
+        <field name="name">Recycle fee refunds</field>
+        <field name="res_model">ufi.vehicle</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_vehicle_recycle_list"/>
+        <field name="domain">[('recycle_refund_state', '!=', 'none')]</field>
+        <field name="context">{'search_default_group_recycle': 1}</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No recycle refund to follow</p>
+            <p>On a car, type the recycle fee and set "Recycle refund" to To claim. How the refund is booked is still to confirm.</p></field>
+    </record>
+    <record id="ufi_vehicle_search_recycle" model="ir.ui.view">
+        <field name="name">ufi.vehicle.search.recycle</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="inherit_id" ref="ufi_shipping.ufi_vehicle_view_search"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='group_make']" position="after">
+                <filter name="group_recycle" string="Recycle refund" context="{'group_by': 'recycle_refund_state'}"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="ufi_vehicle_form_recycle" model="ir.ui.view">
+        <field name="name">ufi.vehicle.form.recycle</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="inherit_id" ref="ufi_shipping.ufi_vehicle_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//page[@name='charges']/field[@name='charge_ids']" position="after">
+                <group string="Recycle fee refund">
+                    <group>
+                        <field name="recycle_fee"/>
+                        <field name="recycle_refund_state"/>
+                    </group>
+                    <group invisible="recycle_refund_state in ('none', 'to_claim')">
+                        <field name="recycle_claim_date"/>
+                        <field name="recycle_refund_date"/>
+                        <field name="recycle_refund_amount"/>
+                    </group>
+                </group>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Bill matching (P1.5): costs not yet matched to a vendor bill -->
+    <record id="action_ufi_inspection_unbilled" model="ir.actions.act_window">
+        <field name="name">Inspections without a vendor bill</field>
+        <field name="res_model">ufi.inspection</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('result', '!=', 'pending')]</field>
+        <field name="context">{'search_default_not_vendor_billed': 1, 'search_default_group_company': 1}</field>
+    </record>
+    <record id="action_ufi_repair_unbilled" model="ir.actions.act_window">
+        <field name="name">Repairs without a vendor bill</field>
+        <field name="res_model">ufi.repair</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('state', '=', 'done'), ('vendor_billed', '=', False)]</field>
+    </record>
+    <record id="ufi_repair_list_billed" model="ir.ui.view">
+        <field name="name">ufi.repair.list.billed</field>
+        <field name="model">ufi.repair</field>
+        <field name="inherit_id" ref="ufi_shipping.ufi_repair_view_list"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='state']" position="before">
+                <field name="vendor_billed" widget="boolean_toggle" readonly="1" optional="show"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Group loans (P1.10): balances with group-company lenders -->
+    <record id="action_ufi_group_loans" model="ir.actions.act_window">
+        <field name="name">Group loans (lender statement)</field>
+        <field name="res_model">account.move.line</field>
+        <field name="view_mode">list,pivot</field>
+        <field name="domain">[('partner_id.ufi_is_lender', '=', True), ('parent_state', '=', 'posted'),
+                              ('account_id.account_type', 'in', ('liability_current', 'liability_non_current', 'liability_payable', 'asset_receivable', 'asset_current'))]</field>
+        <field name="context">{'group_by': ['partner_id', 'account_id']}</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No loan movements yet</p>
+            <p>Tick "Group-company lender" on Tokyo Investments, Uni Tokyo and the Chairman (UFI tab of the contact) and post the loans to their own liability accounts.</p></field>
+    </record>
+</odoo>

@@ -1,4 +1,5 @@
-from odoo import Command
+from odoo import Command, fields
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
@@ -32,8 +33,9 @@ class TestUfiUi(AccountTestInvoicingCommon):
         self.assertEqual(action["res_model"], "account.move.line")
 
     def test_menus_by_role(self):
-        roots = self.env["ir.ui.menu"].search([("parent_id", "=", False)]).filtered(
-            lambda m: m.get_external_id().get(m.id, "").startswith("ufi_shipping."))
+        app = self.env.ref("ufi_shipping.menu_ufi_root")
+        self.assertFalse(app.parent_id, "UFI Shipping is one main app")
+        roots = app.child_id
         self.assertEqual(len(roots), 8)
 
         def visible_roots(group_xmlid):
@@ -134,3 +136,58 @@ class TestUfiUi(AccountTestInvoicingCommon):
             if self.env["ufi.booking"].with_user(user).has_access("read"):
                 booking.with_user(user).read(["customer_count", "charge_count", "invoice_count", "bill_count",
                                               "drayage_count", "cutoff_status", "fill_percent"])
+
+    def test_add_cars_wizard_and_invoice_booking(self):
+        Sample = self.env["ufi.sample.data"]
+        if Sample.is_loaded():
+            Sample.unload()
+        Sample.load()
+        booking = self.env.ref("ufi_sample.bkg_khi")
+        self.assertIn("Add more cars", booking.next_step)
+        self.assertIn("o_ufi_slot_free", booking.space_html)
+        car = self.env.ref("ufi_sample.car_7")  # Durban customer, not on the booking yet
+        car.destination_port_id = booking.pod_id
+        wizard = self.env["ufi.booking.add.cars"].with_context(default_booking_id=booking.id).create({
+            "vehicle_ids": [Command.set(car.ids)]})
+        self.assertEqual(wizard.freight_price, 95000, "Price comes from the booking's per-car customer")
+        self.assertIn(car.partner_id.name, wizard.new_customer_names)
+        wizard.action_add()
+        self.assertEqual(car.booking_id, booking)
+        self.assertIn(car.partner_id, booking.customer_line_ids.partner_id)
+        too_many = self.env["ufi.vehicle"].search([("booking_id", "=", False), ("state", "in", ("in_yard", "ready"))])
+        too_many.destination_port_id = booking.pod_id
+        if len(too_many) > booking.free_places:
+            wizard = self.env["ufi.booking.add.cars"].with_context(default_booking_id=booking.id).create({
+                "vehicle_ids": [Command.set(too_many.ids)]})
+            with self.assertRaises(UserError):
+                wizard.action_add()
+        # invoice every waiting line of a booking and its cars in one go
+        mba = self.env.ref("ufi_sample.bkg_mba")
+        self.assertTrue(mba.to_invoice_amount)
+        action = mba.action_ui_invoice()
+        self.assertEqual(action["res_model"], "account.move")
+        self.assertFalse(mba._ui_waiting_charges())
+
+    def test_month_end_accruals(self):
+        Sample = self.env["ufi.sample.data"]
+        if Sample.is_loaded():
+            Sample.unload()
+        Sample.load()
+        Account = self.env["account.account"]
+        accrued = Account.create({"name": "Accrued costs", "code": "219001", "account_type": "liability_current"})
+        expense = self.company_data["default_account_expense"]
+        for stype in ("inspection", "repair", "transport", "drayage"):
+            self.env["ufi.charge"]._find_product(stype).product_tmpl_id.with_company(self.env.company) \
+                .property_account_expense_id = expense
+        wizard = self.env["ufi.accrual.wizard"].create({
+            "date": fields.Date.today(), "journal_id": self.company_data["default_journal_misc"].id,
+            "accrued_account_id": accrued.id})
+        self.assertGreater(wizard.item_count, 0)
+        action = wizard.action_create()
+        moves = self.env["account.move"].browse(action["domain"][0][2])
+        self.assertEqual(len(moves), 2)
+        accrual = moves.filtered(lambda m: m.date == fields.Date.today())
+        self.assertAlmostEqual(sum(accrual.line_ids.filtered(lambda l: l.account_id == accrued).mapped("credit")),
+                               wizard.total)
+        self.assertTrue(all(m.state == "draft" for m in moves))
+        moves.action_post()

@@ -32,6 +32,22 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 * **Demurrage:** the booking stores the free days from the shipping line and the free days given to the customer. "Charge demurrage" bills the extra days, split per car in a shared container.
 * **Customer messages:** when the ETD or ETA changes, or a booking is loaded, gets its B/L or sails, customers with an email address get a message from the booking. Emails only go out if outgoing mail is set up in Odoo.
 
+### Main menu (version 1.2)
+
+UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
+
+### Guided steps and new features (version 1.2)
+
+* **Next step** banner on every booking and car says what to do next (for example "Press Add cars", "Scan each car, then Close container", "Invoice booking").
+* **Add cars** button on a booking: pick cars waiting for that port in one list. Customers not yet on the booking are added as "per car" at the price you type. The container maximum is checked.
+* **Invoice booking** button: one draft invoice per customer with every waiting line of the booking and its cars.
+* **Booking screen** shows the container as boxes (loaded / on the plan / free, red line = failed inspection) and a cost and margin panel (carrier cost, WIP, cost per place, freight sold, cost lost if places stay empty, expected margin, waiting to be invoiced).
+* **Dashboard** has a "Needs attention" list: cut-offs, B/L held, failed inspections, unexpected arrivals, cars past free parking days, complaints past their deadline, driver licences and truck shaken/insurance expiring, lines waiting over 30 days. Plus a WIP tile for Accounts.
+* **Billing > Month-end > Month-end accruals:** finds finished inspections, repairs, vendor trips and drayage with no vendor bill yet and creates a draft entry Dr cost / Cr Accrued costs on the month end, plus its draft reversal on the 1st.
+* **Billing > Month-end > Recycle fee refunds:** track the recycle fee and its refund per car (to claim, claimed, received). How the refund is booked is still to confirm, so no entry is made.
+* **Billing > Bill matching:** inspections and repairs not matched to a vendor bill yet.
+* **Billing > Month-end > Group loans:** movements and balances with the lenders (Tokyo Investments, Uni Tokyo, Chairman) once they are ticked as "Group-company lender".
+
 ### Screens (version 1.1)
 
 * **Dashboard > Overview:** figure tiles (cars in yard, ready with no booking, failed inspections, free car places, cut-off soon, B/L held, trips today, amount to invoice, overdue invoices, open complaints), the car journey by stage, open containers by cut-off with a space bar, today's trips, revenue and cost per month, and cars by destination. Click any figure to open the list behind it. Each person only sees the tiles their role allows.
@@ -44,15 +60,16 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ### Not built yet (still to do or to confirm)
 
-* Automatic month-end accruals (Dr 500xxx / Cr Accrued Costs). The account is in Settings, but the accrual entry is still made by hand.
-* Group loans (P1.10) and payroll deductions (P1.11). These are chart-of-accounts setup, not app code.
+* Automatic posting of accruals on a schedule: the month-end accrual is a button that makes drafts, so Accounts checks before posting.
+* Payroll deductions (P1.11) and the loan accounts themselves: chart-of-accounts and payroll setup, not app code. The lender statement screen is ready.
+* Accounting for recycle fee refunds (tracked only until the treatment is confirmed).
 * Moving data from the outside developers' current module. This app adds its own new records alongside it.
 * Every point marked "(to confirm)" in the plan, such as parking, repair, customs and demurrage taxes, equal or size-based cost splits, and RoRo terminal charge accounts. These stay as settings.
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 20 automated tests (`ufi_shipping/tests`), which cover:
-numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, and the install step that links accounts and taxes.
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 22 automated tests (`ufi_shipping/tests`), which cover:
+numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).
 

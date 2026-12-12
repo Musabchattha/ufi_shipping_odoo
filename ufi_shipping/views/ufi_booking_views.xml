@@ -41,7 +41,13 @@
             <form>
                 <header>
                     <button name="action_confirm" type="object" string="Confirm booking" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus" class="btn-primary"
+                            invisible="state not in ('open', 'vanning') or (booking_type == 'container' and not free_places)"
+                            groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
                     <button name="action_propose_cars" type="object" string="Propose cars" invisible="state not in ('open', 'vanning')"/>
+                    <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
+                            invisible="state not in ('closed', 'shipped', 'done') or not to_invoice_amount"
+                            groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
                     <button name="action_create_drayage" type="object" string="Drayage trip" invisible="booking_type != 'container' or state in ('draft', 'cancel')"/>
                     <button name="action_start_vanning" type="object" string="Start vanning" invisible="state != 'open' or booking_type != 'container'"/>
                     <button name="action_scan" type="object" string="Scan cars" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container'"/>
@@ -57,6 +63,9 @@
                             confirm="Cancel this booking? Any cost held in WIP is booked as cancellation / dead freight."/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,open,vanning,closed,shipped,done"/>
                 </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
                 <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="cutoff_status != 'passed'">
                     <i class="fa fa-clock-o" title="Note"/><span><b>Cut-off has passed.</b> Close the container or move the cars to another booking.</span>
                 </div>
@@ -121,11 +130,29 @@
                             <field name="pod_id" readonly="1" class="oe_inline" invisible="not pod_id" options="{'no_open': True}"/>
                         </div>
                     </div>
-                    <div class="o_ufi_space d-flex align-items-center gap-3 mb-3" invisible="booking_type != 'container'">
-                        <span class="text-muted small text-nowrap">Container space</span>
-                        <field name="fill_percent" widget="progressbar" nolabel="1" class="flex-grow-1"/>
-                        <span class="small text-nowrap" invisible="not free_places"><field name="free_places" class="oe_inline"/> free</span>
-                        <span class="small text-nowrap text-success" invisible="free_places">Full</span>
+                    <div class="row g-3 mb-3 o_ufi_panels">
+                        <div class="col-lg-6" invisible="booking_type != 'container'">
+                            <div class="o_ufi_panel">
+                                <div class="o_ufi_panel_title">Container space</div>
+                                <field name="space_html" nolabel="1" readonly="1"/>
+                                <div class="small mt-2"><field name="space_summary" nolabel="1"/></div>
+                                <div class="small mt-1 text-muted"><span class="o_ufi_key_box o_ufi_slot_loaded"/>loaded <span class="o_ufi_key_box o_ufi_slot_taken ms-2"/>on the plan <span class="o_ufi_key_box o_ufi_slot_flag ms-2"/>failed inspection</div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
+                            <div class="o_ufi_panel">
+                                <div class="o_ufi_panel_title">Cost and margin</div>
+                                <table class="table table-sm mb-0 o_ufi_money">
+                                    <tr><td>Carrier cost (expected)</td><td class="text-end"><field name="carrier_cost" nolabel="1" readonly="1"/></td></tr>
+                                    <tr groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"><td>Held in WIP now</td><td class="text-end"><field name="wip_balance" nolabel="1" readonly="1"/></td></tr>
+                                    <tr invisible="booking_type != 'container'"><td>Cost per place</td><td class="text-end"><field name="cost_per_place" nolabel="1" readonly="1"/></td></tr>
+                                    <tr><td>Freight sold so far</td><td class="text-end"><field name="expected_revenue" nolabel="1" readonly="1"/></td></tr>
+                                    <tr invisible="booking_type != 'container' or not free_places"><td>Lost if free places stay empty</td><td class="text-end text-danger"><field name="unfilled_cost" nolabel="1" readonly="1"/></td></tr>
+                                    <tr class="fw-bold"><td>Expected margin</td><td class="text-end"><field name="expected_margin" nolabel="1" readonly="1" decoration-danger="expected_margin &lt; 0"/></td></tr>
+                                    <tr><td>Waiting to be invoiced</td><td class="text-end"><field name="to_invoice_amount" nolabel="1" readonly="1"/></td></tr>
+                                </table>
+                            </div>
+                        </div>
                     </div>
                     <group>
                         <group string="Booking">
@@ -155,13 +182,11 @@
                             <field name="loaded_count"/>
                             <field name="free_places"/>
                         </group>
-                        <group string="Price and cost">
+                        <group string="Price">
                             <field name="suggested_price"/>
-                            <field name="carrier_cost"/>
-                            <field name="expected_revenue"/>
-                            <field name="expected_margin"/>
-                            <field name="revenue"/>
-                            <field name="cost"/>
+                            <field name="carrier_cost" string="Expected carrier cost"/>
+                            <field name="revenue" string="Revenue (posted)" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
+                            <field name="cost" string="Cost of sales (posted)" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
                         </group>
                     </group>
                     <notebook>

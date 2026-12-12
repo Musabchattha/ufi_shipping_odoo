@@ -134,6 +134,17 @@ class UfiDashboard(models.AbstractModel):
                  _action("Open complaints", "ufi.complaint", open_c,
                          views=[[False, "kanban"], [False, "list"], [False, "form"]]))
 
+        wip_account = company.ufi_wip_account_id
+        if money_roles and wip_account and self._can("account.move.line"):
+            wip_domain = [("account_id", "=", wip_account.id), ("parent_state", "=", "posted")]
+            groups = env["account.move.line"]._read_group(wip_domain, [], ["balance:sum"])
+            tile("wip", "Shipment costs in progress", (groups[0][0] if groups else 0) or 0,
+                 "carrier cost not yet on cars (WIP)", "fa-archive", "purple",
+                 _action("Shipment costs in progress (WIP)", "account.move.line", wip_domain,
+                         {"group_by": ["ufi_booking_id"]}), money=True)
+
+        data["attention"] = self._attention(now, warn_days, money_roles)[:9]
+
         if self._can("ufi.profit.report") and money_roles:
             first = today.replace(day=1) - relativedelta(months=5)
             rows = env["ufi.profit.report"]._read_group(
@@ -147,6 +158,73 @@ class UfiDashboard(models.AbstractModel):
             data["profit"] = months
 
         data["tiles"] = tiles
+        data["today"] = today.strftime("%A %d %B %Y")
         data["user"] = env.user.name
         data["company"] = company.name
         return data
+
+    def _attention(self, now, warn_days, money_roles):
+        """Short list of things someone should act on today, most urgent first."""
+        env = self.env
+        items = []
+
+        def add(tag, tone, text, action):
+            items.append({"tag": tag, "tone": tone, "text": text, "action": action})
+
+        if self._can("ufi.booking"):
+            soon = env["ufi.booking"].search([
+                ("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
+                ("cutoff", "<=", now + timedelta(days=warn_days))], order="cutoff", limit=3)
+            for b in soon:
+                when = "has passed" if b.days_to_cutoff < 0 else (
+                    "is today" if b.days_to_cutoff == 0 else f"in {b.days_to_cutoff} day(s)")
+                free = f", {b.free_places} place(s) free" if b.booking_type == "container" else ""
+                add("Cut-off", "orange", f"{b.name} {b.pod_id.name or ''}: cut-off {when}{free}",
+                    _action(b.name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
+            held = env["ufi.booking"].search([("bl_number", "!=", False), ("bl_released", "=", False),
+                                              ("state", "!=", "cancel")], limit=2)
+            for b in held:
+                add("B/L held", "red", f"{b.name}: B/L {b.bl_number} waits for payment or approval",
+                    _action(b.name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
+        if self._can("ufi.vehicle"):
+            failed = env["ufi.vehicle"].search([("inspection_failed", "=", True), ("state", "!=", "closed")], limit=2)
+            for car in failed:
+                add("Inspection", "red", f"{car.chassis_number} failed inspection: warning only, can still ship",
+                    _action(car.chassis_number, "ufi.vehicle", [("id", "=", car.id)],
+                            views=[[False, "form"]]) | {"res_id": car.id})
+        if self._can("ufi.yard.stay"):
+            Stay = env["ufi.yard.stay"]
+            unexpected = Stay.search([("unexpected", "=", True), ("state", "=", "in")])
+            if unexpected:
+                add("Gate", "orange", f"{len(unexpected)} car(s) arrived at the yard without being expected",
+                    _action("Unexpected arrivals", "ufi.yard.stay", [("id", "in", unexpected.ids)]))
+            parked = Stay.search([("state", "=", "in")]).filtered(lambda st: st.chargeable_days > 0)
+            if parked:
+                add("Parking", "orange", f"{len(parked)} car(s) past their free parking days",
+                    _action("Past free days", "ufi.yard.stay", [("id", "in", parked.ids)],
+                            views=[[False, "kanban"], [False, "list"], [False, "form"]]))
+        if self._can("ufi.complaint"):
+            late = env["ufi.complaint"].search([("overdue", "=", True), ("stage", "in", ("new", "in_progress"))])
+            if late:
+                add("Complaint", "red", f"{len(late)} complaint(s) past the answer deadline",
+                    _action("Complaints past SLA", "ufi.complaint", [("id", "in", late.ids)]))
+        if self._can("ufi.driver"):
+            drivers = env["ufi.driver"].search([("licence_expiry", "!=", False),
+                                                ("company_id", "in", env.companies.ids + [False])]).filtered(
+                lambda d: d.licence_state != "ok")
+            for d in drivers[:2]:
+                add("Licence", "blue", f"Driver {d.name}: licence expires {d.licence_expiry}",
+                    _action(d.name, "ufi.driver", [("id", "=", d.id)], views=[[False, "form"]]) | {"res_id": d.id})
+        if self._can("ufi.fleet.unit"):
+            units = env["ufi.fleet.unit"].search([("company_id", "in", env.companies.ids + [False])]).filtered(lambda u: u.expiry_state != "ok")
+            for u in units[:2]:
+                add("Truck", "blue", f"{u.code}: shaken or insurance expiring or expired",
+                    _action(u.code, "ufi.fleet.unit", [("id", "=", u.id)], views=[[False, "form"]]) | {"res_id": u.id})
+        if money_roles and self._can("ufi.charge"):
+            old = env["ufi.charge"].search_count([
+                ("state", "=", "to_invoice"), ("date", "<", fields.Date.context_today(self) - timedelta(days=30))])
+            if old:
+                add("Billing", "blue", f"{old} line(s) to invoice waiting more than 30 days",
+                    _action("Waiting over 30 days", "ufi.charge", [("state", "=", "to_invoice"), (
+                        "date", "<", fields.Date.to_string(fields.Date.context_today(self) - timedelta(days=30)))]))
+        return items

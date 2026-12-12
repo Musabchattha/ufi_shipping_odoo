@@ -232,4 +232,27 @@
         text-align: end;
         font-weight: 600;
     }
+
+    .o_ufi_attention {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 4px;
+        border-bottom: 1px solid var(--bs-border-color-translucent, #eee);
+
+        &:hover { background-color: var(--bs-tertiary-bg, #f6f7f9); }
+        &:last-child { border-bottom: 0; }
+    }
+
+    .o_ufi_tag {
+        --ufi-tone: #017e84;
+        flex: 0 0 92px;
+        text-align: center;
+        font-size: .78rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 10px;
+        color: var(--ufi-tone);
+        background-color: color-mix(in srgb, var(--ufi-tone) 14%, transparent);
+    }
 }

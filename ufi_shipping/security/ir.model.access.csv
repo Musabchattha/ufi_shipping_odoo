@@ -157,3 +157,7 @@ access_ufi_vehicle_base_user,ufi_vehicle.base_user,model_ufi_vehicle,base.group_
 access_ufi_booking_base_user,ufi_booking.base_user,model_ufi_booking,base.group_user,1,0,0,0
 access_ufi_trip_base_user,ufi_trip.base_user,model_ufi_trip,base.group_user,1,0,0,0
 access_ufi_charge_base_user,ufi_charge.base_user,model_ufi_charge,base.group_user,1,0,0,0
+access_ufi_booking_add_cars_operations,ufi_booking_add_cars.operations,model_ufi_booking_add_cars,group_ufi_operations,1,1,1,1
+access_ufi_booking_add_cars_admin,ufi_booking_add_cars.admin,model_ufi_booking_add_cars,group_ufi_admin,1,1,1,1
+access_ufi_accrual_wizard_accounts,ufi_accrual_wizard.accounts,model_ufi_accrual_wizard,group_ufi_accounts,1,1,1,1
+access_ufi_accrual_wizard_admin,ufi_accrual_wizard.admin,model_ufi_accrual_wizard,group_ufi_admin,1,1,1,1

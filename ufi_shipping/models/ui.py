@@ -1,6 +1,9 @@
 """Screen helpers: counters for the smart buttons at the top of the forms, the colours used by the
 kanban boards and the actions behind each button. No business rule lives here."""
+from markupsafe import Markup
+
 from odoo import api, fields, models
+from odoo.exceptions import UserError
 
 # kanban colour index (Odoo palette) per trip type: truck = blue, pickup = green, drayage = orange
 TRIP_COLORS = {"truck": 4, "pickup": 10, "drayage": 2}
@@ -37,6 +40,28 @@ class UfiVehicleUi(models.Model):
     journey_progress = fields.Integer(compute="_compute_journey_progress",
                                       help="How far along its journey the car is, in percent.")
     partner_avatar = fields.Binary(related="partner_id.avatar_128")
+    next_step = fields.Char(compute="_compute_next_step")
+
+    def _compute_next_step(self):
+        steps = {
+            "new": "Plan the auction pickup or a truck trip to bring the car to the yard.",
+            "pickup": "Check the car in at the yard gate when it arrives.",
+            "vanned": "When export cancellation is done, press Export cancellation done.",
+            "customs": "Customs and B/L are handled on the booking.",
+            "bl": "The B/L is ready. It is released when the customer pays.",
+            "payment": "Waiting for the customer's payment.",
+            "transit": "The car is on its way. Press Close when it has arrived.",
+        }
+        for rec in self:
+            if rec.state == "in_yard":
+                rec.next_step = ("Tick Export papers ready, then press Ready for vanning."
+                                 if not rec.export_papers_ready and rec.shipping_method == "container"
+                                 else "Press Ready for vanning, then add the car to a booking.")
+            elif rec.state == "ready":
+                rec.next_step = ("Add the car to a booking (Shipping > Container bookings > Add cars)."
+                                 if not rec.booking_id else f"On booking {rec.booking_id.name}: waits for loading.")
+            else:
+                rec.next_step = steps.get(rec.state, False)
 
     def _compute_ui_counts(self):
         ids = self.ids
@@ -124,6 +149,95 @@ class UfiBookingUi(models.Model):
         compute="_compute_cutoff_status")
     bl_unpaid = fields.Boolean("B/L held (unpaid)", compute="_compute_cutoff_status",
                                help="A B/L number exists but the B/L is not released yet.")
+    next_step = fields.Char(compute="_compute_next_step")
+    space_summary = fields.Char(compute="_compute_space_html")
+    space_html = fields.Html(compute="_compute_space_html", sanitize=False)
+    cost_per_place = fields.Monetary(compute="_compute_cost_panel", currency_field="currency_id",
+                                     help="Expected carrier cost divided by the maximum number of cars.")
+    unfilled_cost = fields.Monetary("Cost of free places", compute="_compute_cost_panel",
+                                    currency_field="currency_id",
+                                    help="Carrier cost not recovered if the free places stay empty at sailing.")
+    to_invoice_amount = fields.Monetary("Waiting to be invoiced", compute="_compute_cost_panel",
+                                        currency_field="currency_id")
+
+    def _compute_next_step(self):
+        for rec in self:
+            if rec.state == "draft":
+                step = "Type the carrier booking number, then press Confirm booking."
+            elif rec.state == "open" and not rec.vehicle_ids:
+                step = "Press Add cars to put cars from the yard on this booking."
+            elif rec.state == "open" and rec.booking_type == "container":
+                step = "Add more cars while places are free, plan the drayage trip, then Scan cars when loading starts."
+            elif rec.state == "open":
+                step = "When the cars are at the RoRo terminal with receipts, press Cars at terminal."
+            elif rec.state == "vanning":
+                step = "Scan each car as it is loaded, type the container and seal numbers, then Close container."
+            elif rec.state == "closed":
+                step = "Export papers done, Issue B/L, then press Sailed when the vessel leaves."
+            elif rec.state == "shipped" and rec.to_invoice_amount:
+                step = "Press Invoice booking to bill every waiting line in one invoice per customer."
+            elif rec.state == "shipped" and rec.bl_unpaid:
+                step = "Release the B/L once the customer has paid. Then Close booking."
+            elif rec.state == "shipped":
+                step = "Everything is billed. Press Close booking when the cars have arrived."
+            else:
+                step = False
+            rec.next_step = step
+
+    @api.depends("car_count", "loaded_count", "max_cars", "booking_type", "vehicle_ids.loaded")
+    def _compute_space_html(self):
+        for rec in self:
+            if rec.booking_type != "container" or not rec.max_cars:
+                rec.space_html = rec.space_summary = False
+                continue
+            summary = f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded, "
+            summary += f"{rec.free_places} free." if rec.free_places else "full."
+            if rec.cutoff and rec.state in ("draft", "open", "vanning"):
+                days = rec.days_to_cutoff
+                summary += " Cut-off passed." if days < 0 else (" Cut-off today." if days == 0 else f" Cut-off in {days} day(s).")
+            rec.space_summary = summary
+            cars = rec.vehicle_ids.sorted(lambda v: (not v.loaded, v.loading_sequence, v.id))
+            boxes = []
+            for i in range(rec.max_cars):
+                car = cars[i] if i < len(cars) else None
+                if car:
+                    css = "o_ufi_slot o_ufi_slot_loaded" if car.loaded else "o_ufi_slot o_ufi_slot_taken"
+                    if car.inspection_failed:
+                        css += " o_ufi_slot_flag"
+                    title = f"{car.chassis_number} - {car.partner_id.name or ''}"
+                    label = (car.model_id.name or car.chassis_number or "")[:10]
+                    boxes.append(Markup('<span class="%s" title="%s">%s</span>') % (css, title, label))
+                else:
+                    boxes.append(Markup('<span class="o_ufi_slot o_ufi_slot_free" title="Free place">free</span>'))
+            rec.space_html = Markup('<div class="o_ufi_slots">%s</div>') % Markup("").join(boxes)
+
+    def _compute_cost_panel(self):
+        can = self.env["ufi.charge"].has_access("read")
+        for rec in self:
+            rec.cost_per_place = rec.carrier_cost / rec.max_cars if rec.max_cars else 0.0
+            rec.unfilled_cost = rec.cost_per_place * rec.free_places if rec.booking_type == "container" else 0.0
+            rec.to_invoice_amount = sum(rec._ui_waiting_charges().mapped("amount")) if can and rec.id else 0.0
+
+    def _ui_waiting_charges(self):
+        self.ensure_one()
+        return self.env["ufi.charge"].search([
+            ("state", "=", "to_invoice"),
+            "|", ("booking_id", "=", self.id), ("vehicle_id", "in", self.vehicle_ids.ids)])
+
+    def action_ui_add_cars(self):
+        self.ensure_one()
+        return {
+            "type": "ir.actions.act_window", "name": f"Add cars to {self.name}", "res_model": "ufi.booking.add.cars",
+            "view_mode": "form", "target": "new", "context": {"default_booking_id": self.id},
+        }
+
+    def action_ui_invoice(self):
+        """One draft invoice per customer with every waiting line of the booking and its cars (P1.4)."""
+        self.ensure_one()
+        charges = self._ui_waiting_charges()
+        if not charges:
+            raise UserError("Nothing is waiting to be invoiced for this booking.")
+        return charges.action_create_invoices()
 
     @api.model
     def _ui_expand_states(self, states, domain):

@@ -58,4 +58,40 @@
             </form>
         </field>
     </record>
+    <record id="ufi_booking_add_cars_form" model="ir.ui.view">
+        <field name="name">ufi.booking.add.cars.form</field>
+        <field name="model">ufi.booking.add.cars</field>
+        <field name="arch" type="xml">
+            <form>
+                <div class="alert alert-info d-flex gap-2" role="alert">
+                    <i class="fa fa-info-circle" title="Info"/>
+                    <span>Cars waiting for <b><field name="pod_id" readonly="1" class="oe_inline"/></b> that are not on a booking yet.
+                        <span invisible="booking_type != 'container'"><b><field name="free_places" class="oe_inline"/></b> place(s) free.</span></span>
+                </div>
+                <field name="booking_id" invisible="1"/>
+                <field name="booking_type" invisible="1"/>
+                <field name="vehicle_ids" nolabel="1" options="{'no_create': True}">
+                    <list>
+                        <field name="chassis_number" class="fw-bold"/>
+                        <field name="partner_id" widget="many2one_avatar"/>
+                        <field name="model_id"/>
+                        <field name="state" widget="badge"/>
+                        <field name="yard_slot"/>
+                        <field name="waiting_days" string="Days in yard"/>
+                        <field name="export_papers_ready" widget="boolean_toggle" readonly="1" string="Papers"/>
+                        <field name="inspection_result" widget="badge" decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
+                    </list>
+                </field>
+                <group invisible="not new_customer_names">
+                    <div colspan="2" class="text-muted">New customers on this booking (per car): <field name="new_customer_names" class="oe_inline"/></div>
+                    <field name="freight_price"/>
+                    <field name="vanning_price"/>
+                </group>
+                <footer>
+                    <button name="action_add" type="object" string="Add to booking" class="btn-primary"/>
+                    <button special="cancel" string="Cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
 </odoo>

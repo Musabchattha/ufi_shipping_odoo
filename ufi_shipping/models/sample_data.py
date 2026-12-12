@@ -59,6 +59,8 @@ CARS = [
     ("ZVW30-1920019", 0, 1, "Blue", "payment", 0, False, "port_khi"),
     ("DJ3FS-309912", 4, 8, "White", "transit", 0, False, "port_dur"),
     ("SJ5-050221", 4, 9, "Silver", "closed", 0, False, "port_dur"),
+    ("ZVW30-1931187", 0, 1, "Black", "ready", 3, False, "port_khi"),
+    ("NZE161-3102256", 5, 0, "White", "in_yard", 2, False, "port_khi"),
 ]
 
 
@@ -240,6 +242,14 @@ class UfiSampleData(models.AbstractModel):
         for idx in (15, 16):
             cars[idx].loaded = True
         cars[18].bl_number = cars[19].bl_number = sailed.bl_number
+        for idx, fee, state in ((15, 12340, "to_claim"), (16, 9870, "to_claim"), (19, 11200, "claimed"),
+                                (20, 13550, "received"), (21, 10420, "received")):
+            vals = {"recycle_fee": fee, "recycle_refund_state": state}
+            if state != "to_claim":
+                vals.update(recycle_claim_date=today - timedelta(days=20))
+            if state == "received":
+                vals.update(recycle_refund_date=today - timedelta(days=4), recycle_refund_amount=fee)
+            cars[idx].write(vals)
 
         # trips ----------------------------------------------------------
         start = fields.Datetime.to_datetime(today) + timedelta(hours=7)

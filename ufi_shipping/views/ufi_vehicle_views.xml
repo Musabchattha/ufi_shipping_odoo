@@ -112,6 +112,9 @@
                     <field name="state" widget="statusbar"
                            statusbar_visible="new,pickup,in_yard,ready,vanned,customs,bl,payment,transit,closed"/>
                 </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step or not id">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
                 <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="not inspection_failed">
                     <i class="fa fa-exclamation-triangle" title="Warning"/>
                     <span><b>Failed inspection.</b> The car can still be shipped: this is a warning only. See the Inspection tab.</span>
