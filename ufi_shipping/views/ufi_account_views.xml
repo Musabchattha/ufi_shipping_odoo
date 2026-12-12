@@ -30,7 +30,7 @@
         <field name="context">{'default_move_type': 'out_invoice'}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No customer invoices yet</p>
-            <p>Invoices are made from Billing &gt; Lines to invoice, or with Invoice booking on a container booking.</p>
+            <p>Invoices are made from Sales &gt; Customer invoicing &gt; Lines to invoice, or with Invoice booking on a container booking.</p>
         </field>
     </record>
     <record id="action_ufi_overdue_invoices" model="ir.actions.act_window">

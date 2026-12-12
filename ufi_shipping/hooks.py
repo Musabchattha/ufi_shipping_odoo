@@ -37,6 +37,7 @@ def _tax(env, company, type_tax_use, amount):
 
 
 def post_init_hook(env):
+    env["res.users"]._ufi_default_operator()
     env["res.users"].with_context(active_test=False).search([])._ufi_set_home()
     templates = env["product.template"].search([("ufi_service_type", "!=", False)])
     for company in env["res.company"].search([]):

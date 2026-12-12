@@ -6,4 +6,5 @@ def migrate(cr, version):
     cr.execute("UPDATE ufi_booking SET bl_issued = TRUE WHERE bl_number IS NOT NULL AND bl_number != ''")
     # UFI staff without a chosen home page open the UFI Shipping main menu when they log in.
     env = api.Environment(cr, SUPERUSER_ID, {})
+    env["res.users"]._ufi_default_operator()
     env["res.users"].with_context(active_test=False).search([])._ufi_set_home()

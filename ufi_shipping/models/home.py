@@ -1,16 +1,19 @@
 """Main menu home screen: one card per area of the UFI Shipping app, built from the menus the user's
 role can see, with a count next to the lists that hold work waiting."""
-from odoo import api, models
+from datetime import timedelta
+
+from odoo import api, fields, models
 
 # Look of each area card, keyed by the menu's xml id.
 AREAS = {
     "menu_ufi_dashboard": ("fa-tachometer", "blue", "Today's numbers, alerts and open containers"),
-    "menu_ufi_sales": ("fa-handshake-o", "purple", "Customers, complaints and freight rates"),
+    "menu_ufi_sales": ("fa-handshake-o", "purple", "Customer side: customers, complaints, invoices and payments"),
     "menu_ufi_vehicles": ("fa-car", "teal", "Every car and where it is in its journey"),
     "menu_ufi_transport": ("fa-truck", "orange", "Auction pickups, truck trips and drayage"),
     "menu_ufi_yard": ("fa-map-marker", "green", "Gate, parking, inspection and repair"),
     "menu_ufi_shipping": ("fa-ship", "blue", "Container bookings, vanning, RoRo and tracking"),
-    "menu_ufi_billing": ("fa-money", "red", "Lines to invoice, bills, month-end and reports"),
+    "menu_ufi_purchases": ("fa-shopping-cart", "orange", "Supplier side: vendor bills, payments and work not billed yet"),
+    "menu_ufi_billing": ("fa-calculator", "red", "Month-end accruals, loans and profit / WIP reports"),
     "menu_ufi_settings": ("fa-cogs", "grey", "Accounts, rates, ports, yards, fleet and lists"),
 }
 
@@ -99,9 +102,57 @@ STEPS = [
 ]
 
 
+def _list(name, model, domain, views=("list", "kanban", "form"), context=None):
+    return {"type": "ir.actions.act_window", "name": name, "res_model": model, "domain": domain,
+            "views": [[False, v] for v in views], "context": context or {}}
+
+
 class UfiHome(models.AbstractModel):
     _name = "ufi.home"
     _description = "UFI main menu"
+
+    def _todo(self):
+        """Work waiting today, in the order a car moves, for whatever this user may open."""
+        env, out = self.env, []
+        now = fields.Datetime.now()
+        warn = env.company.ufi_vanning_check_days or 2
+
+        def add(model, domain, text, hint, icon, action=None):
+            if not env[model].has_access("read"):
+                return
+            count = env[model].search_count(domain)
+            if count:
+                out.append({"key": text, "count": count, "text": text, "hint": hint, "icon": icon,
+                            "action": action or _list(text, model, domain)})
+
+        add("ufi.vehicle", [("state", "=", "new")], "New cars to collect",
+            "Plan an auction pickup or truck trip", "fa-road")
+        add("ufi.yard.stay", [("state", "=", "expected")], "Cars expected at the gate",
+            "Check them in when they arrive", "fa-sign-in")
+        add("ufi.vehicle", [("state", "=", "in_yard"), ("inspection_result", "=", "none")], "Cars to inspect",
+            "Record the inspection result", "fa-search")
+        add("ufi.inspection", [("result", "=", "failed"), ("reinspection_ids", "=", False)],
+            "Failed inspections to follow up", "Send to repair, then book the re-inspection", "fa-wrench")
+        add("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False),
+                            ("export_papers_ready", "=", True)], "Cars ready, no container yet",
+            "Add them to a booking", "fa-cube")
+        add("ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
+                            ("cutoff", "<=", now + timedelta(days=warn))], "Containers closing soon",
+            "Scan the cars and close the container before the cut-off", "fa-clock-o")
+        add("ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "B/L to issue",
+            "Export papers done, type the B/L number, Issue B/L", "fa-file-text-o")
+        add("ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
+            "Invoice a customer, or Invoice booking", "fa-pencil-square-o")
+        if env["account.move"].has_access("read"):
+            add("account.move", [("move_type", "=", "out_invoice"), ("state", "=", "draft"),
+                                 ("invoice_line_ids.ufi_charge_ids", "!=", False)],
+                "Draft customer invoices", "Check and press Confirm", "fa-check-square-o",
+                _list("Draft customer invoices", "account.move",
+                      [("move_type", "=", "out_invoice"), ("state", "=", "draft"),
+                       ("invoice_line_ids.ufi_charge_ids", "!=", False)], ("list", "form")))
+        add("ufi.inspection", [("result", "!=", "pending"), ("vendor_billed", "=", False), ("vendor_fee", ">", 0)],
+            "Inspections not billed by the vendor yet", "Create vendor bill from work done", "fa-file-o")
+        return out
 
     def _count(self, xmlid):
         model, domain = COUNTS.get(xmlid, (None, None))
@@ -167,7 +218,7 @@ class UfiHome(models.AbstractModel):
                               "action": {"type": "ir.actions.act_window", "name": f"Cars: {step}",
                                          "res_model": "ufi.vehicle", "domain": [("state", "in", states)],
                                          "views": [[False, "list"], [False, "kanban"], [False, "form"]]}})
-        return {"user": self.env.user.name, "starts": starts, "steps": steps, "company": self.env.company.name, "areas": areas,
+        return {"user": self.env.user.name, "starts": starts, "steps": steps, "todo": self._todo(), "company": self.env.company.name, "areas": areas,
                 "can_search_cars": self.env["ufi.vehicle"].has_access("read")}
 
 
@@ -176,6 +227,14 @@ UFI_GROUPS = ("sales", "operations", "driver", "yard", "accounts", "management",
 
 class ResUsersUfiHome(models.Model):
     _inherit = "res.users"
+
+    @api.model
+    def _ufi_default_operator(self):
+        """New users get the all-in-one Operator role (one person runs UFI)."""
+        default = self.env.ref("base.default_user_group", raise_if_not_found=False)
+        operator = self.env.ref("ufi_shipping.group_ufi_operator", raise_if_not_found=False)
+        if default and operator and operator not in default.implied_ids:
+            default.sudo().implied_ids = [(4, operator.id)]
 
     def _ufi_set_home(self):
         """UFI staff open the UFI Shipping main menu when they log in (unless they chose another home)."""

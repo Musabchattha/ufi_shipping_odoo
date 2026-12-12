@@ -14,6 +14,24 @@
                         <button class="btn btn-primary ms-2" type="submit"><i class="fa fa-search" title="Search"/></button>
                     </form>
                 </div>
+                <!-- Your work today: what is waiting, in the order a car moves -->
+                <div class="mb-4">
+                    <h5 class="o_ufi_home_section"><i class="fa fa-list-ol me-2 text-primary"/>Your work today</h5>
+                    <div t-if="!state.data.todo.length" class="o_ufi_home_todo_empty text-muted"><i class="fa fa-check-circle text-success me-1"/>Nothing is waiting. Start something new below.</div>
+                    <div t-else="" class="o_ufi_home_todo">
+                        <button t-foreach="state.data.todo" t-as="item" t-key="item.key" class="o_ufi_home_todo_item"
+                                t-on-click="() => this.actionService.doAction(item.action)">
+                            <span class="o_ufi_home_todo_count" t-esc="item.count"/>
+                            <i t-att-class="'fa ' + item.icon + ' text-primary'" title="Task"/>
+                            <span class="flex-grow-1 text-start">
+                                <span class="fw-bold d-block" t-esc="item.text"/>
+                                <span class="small text-muted" t-esc="item.hint"/>
+                            </span>
+                            <i class="fa fa-angle-right text-muted" title="Open"/>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Start here: the first press for each job this role does -->
                 <div t-if="state.data.starts.length" class="mb-4">
                     <h5 class="o_ufi_home_section"><i class="fa fa-play-circle me-2 text-primary"/>Start here</h5>

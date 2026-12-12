@@ -39,7 +39,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         home = self.env.ref("ufi_shipping.menu_ufi_home")
         self.assertEqual(app.action, home.action, "The app opens on the main menu cards")
         roots = app.child_id - home
-        self.assertEqual(len(roots), 8)
+        self.assertEqual(len(roots), 9)
 
         def visible_roots(group_xmlid):
             user = self.env["res.users"].create({
@@ -51,12 +51,12 @@ class TestUfiUi(AccountTestInvoicingCommon):
 
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_yard"), {"Yard"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_driver"), {"Pickup & Transport"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Dashboard", "Billing"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Dashboard", "Sales", "Purchases", "Accounting"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_operations"),
                          {"Dashboard", "Vehicles", "Pickup & Transport", "Shipping"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_sales"), {"Dashboard", "Sales", "Vehicles"})
-        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_admin")), 8)
-        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 7)
+        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_admin")), 9)
+        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 8)
 
     def test_install_hook_sets_accounts_and_tax(self):
         Account = self.env["account.account"]
@@ -98,7 +98,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         data = self.env["ufi.home"].get_menu()
         names = [a["name"] for a in data["areas"]]
         self.assertEqual(names[0], "Dashboard")
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), 9)
         yard = next(a for a in data["areas"] if a["name"] == "Yard")
         insp = next(i for i in yard["items"] if i["name"] == "Inspections")
         self.assertIsInstance(insp["count"], int)
@@ -252,6 +252,29 @@ class TestUfiUi(AccountTestInvoicingCommon):
         bill.action_post()
         again = self.env["ufi.vendor.bill.wizard"].create({"kind": "inspection", "vendor_id": inspector.id})
         self.assertEqual(again.item_count, 0)
+
+    def test_one_operator_does_everything(self):
+        """A new user gets the all-in-one Operator role: every menu but Settings, every Start button,
+        a 'work today' list, and no access errors on any list."""
+        op = self.env["res.users"].create({"name": "Op", "login": "op_all",
+                                           "company_id": self.env.company.id,
+                                           "company_ids": [Command.set(self.env.company.ids)]})
+        self.assertTrue(op.has_group("ufi_shipping.group_ufi_operator"), "Operator is the default role")
+        roots = self.env.ref("ufi_shipping.menu_ufi_root").child_id
+        visible = set(self.env["ir.ui.menu"].with_user(op)._visible_menu_ids())
+        names = set(roots.filtered(lambda m: m.id in visible).mapped("name"))
+        self.assertEqual(names, set(roots.mapped("name")) - {"UFI Settings"})
+        data = self.env["ufi.home"].with_user(op).get_menu()
+        labels = {s["label"] for s in data["starts"]}
+        self.assertTrue({"Register a new car", "Book a container", "Check a car in at the gate",
+                         "Invoice a customer", "Enter a vendor's monthly bill"} <= labels)
+        self.assertIsInstance(data["todo"], list)
+        data_actions = self.env["ir.model.data"].search([("module", "=", "ufi_shipping"),
+                                                         ("model", "=", "ir.actions.act_window")])
+        for action in self.env["ir.actions.act_window"].browse(data_actions.mapped("res_id")):
+            Model = self.env[action.res_model].with_user(op)
+            if not Model._transient and Model.has_access("read"):
+                Model.web_search_read([], {"display_name": {}}, limit=3)
 
     def test_sample_data_load_and_remove(self):
         Sample = self.env["ufi.sample.data"]

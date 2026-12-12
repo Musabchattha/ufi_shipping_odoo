@@ -21,12 +21,16 @@
     <menuitem id="menu_ufi_dashboard_old" name="Lines waiting over 30 days" parent="menu_ufi_dashboard" action="action_ufi_charge_old" sequence="5"
               groups="group_ufi_accounts,group_ufi_management"/>
 
-    <!-- 2. Sales -->
+    <!-- 2. Sales: everything on the customer side (customers, what we bill them, what they pay) -->
     <menuitem id="menu_ufi_sales" name="Sales" sequence="2" parent="menu_ufi_root"
+              groups="group_ufi_sales,group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_sales_cust_root" name="Customers" parent="menu_ufi_sales" sequence="1"
               groups="group_ufi_sales,group_ufi_management"/>
-    <menuitem id="menu_ufi_sales_customers" name="Customers" parent="menu_ufi_sales" action="action_ufi_customers" sequence="1"/>
-    <menuitem id="menu_ufi_sales_complaints" name="Complaints" parent="menu_ufi_sales" action="action_ufi_complaint" sequence="2"/>
-    <menuitem id="menu_ufi_sales_rates" name="Freight rates (view)" parent="menu_ufi_sales" action="action_ufi_rate_sheet" sequence="3"/>
+    <menuitem id="menu_ufi_sales_customers" name="Customers" parent="menu_ufi_sales_cust_root" action="action_ufi_customers" sequence="1"/>
+    <menuitem id="menu_ufi_sales_complaints" name="Complaints" parent="menu_ufi_sales_cust_root" action="action_ufi_complaint" sequence="2"/>
+    <menuitem id="menu_ufi_sales_rates" name="Freight rates (view)" parent="menu_ufi_sales_cust_root" action="action_ufi_rate_sheet" sequence="3"/>
+    <menuitem id="menu_ufi_sales_invoicing" name="Customer invoicing" parent="menu_ufi_sales" sequence="2"
+              groups="group_ufi_accounts,group_ufi_management"/>
 
     <!-- 3. Vehicles -->
     <menuitem id="menu_ufi_vehicles" name="Vehicles" sequence="3" parent="menu_ufi_root"
@@ -67,31 +71,42 @@
     <menuitem id="menu_ufi_shipping_roro" name="RoRo bookings" parent="menu_ufi_shipping" action="action_ufi_booking_roro" sequence="4"/>
     <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_shipping" action="action_ufi_booking_eta" sequence="5"/>
 
-    <!-- 7. Billing -->
-    <menuitem id="menu_ufi_billing" name="Billing" sequence="7" parent="menu_ufi_root"
-              groups="group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_billing_charges" name="Lines to invoice" parent="menu_ufi_billing" action="action_ufi_charge" sequence="1"/>
-    <menuitem id="menu_ufi_billing_wizard" name="Invoice a customer / booking / month" parent="menu_ufi_billing" action="action_ufi_charge_invoice_wizard" sequence="2"
+    <!-- Customer invoicing lives under Sales -->
+    <menuitem id="menu_ufi_billing_charges" name="Lines to invoice" parent="menu_ufi_sales_invoicing" action="action_ufi_charge" sequence="1"/>
+    <menuitem id="menu_ufi_billing_wizard" name="Invoice a customer / booking / month" parent="menu_ufi_sales_invoicing" action="action_ufi_charge_invoice_wizard" sequence="2"
               groups="group_ufi_accounts"/>
-    <menuitem id="menu_ufi_billing_invoices" name="Customer invoices" parent="menu_ufi_billing" action="action_ufi_customer_invoices" sequence="3"/>
-    <menuitem id="menu_ufi_billing_bills" name="Vendor bills" parent="menu_ufi_billing" action="action_ufi_vendor_bills" sequence="4"/>
-    <menuitem id="menu_ufi_billing_matching" name="Bill matching" parent="menu_ufi_billing" sequence="5"/>
-    <menuitem id="menu_ufi_billing_vendor_bill" name="Create vendor bill from work done" parent="menu_ufi_billing_matching"
-              action="action_ufi_vendor_bill_wizard" sequence="0" groups="group_ufi_accounts,group_ufi_admin"/>
+    <menuitem id="menu_ufi_billing_invoices" name="Customer invoices" parent="menu_ufi_sales_invoicing" action="action_ufi_customer_invoices" sequence="3"/>
+    <menuitem id="menu_ufi_sales_payments" name="Customer payments" parent="menu_ufi_sales_invoicing" action="account.action_account_payments" sequence="4"/>
+    <menuitem id="menu_ufi_billing_recycle" name="Recycle fee refunds" parent="menu_ufi_sales_invoicing" action="action_ufi_recycle" sequence="5"/>
+
+    <!-- 7. Purchases: everything on the supplier side (what vendors bill us, what we pay them) -->
+    <menuitem id="menu_ufi_purchases" name="Purchases" sequence="7" parent="menu_ufi_root"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_bills" name="Vendor bills" parent="menu_ufi_purchases" sequence="1"/>
+    <menuitem id="menu_ufi_billing_vendor_bill" name="Create vendor bill from work done" parent="menu_ufi_purchases_bills"
+              action="action_ufi_vendor_bill_wizard" sequence="1" groups="group_ufi_accounts,group_ufi_admin"/>
+    <menuitem id="menu_ufi_billing_bills" name="Vendor bills" parent="menu_ufi_purchases_bills" action="action_ufi_vendor_bills" sequence="2"/>
+    <menuitem id="menu_ufi_purchases_payments" name="Vendor payments" parent="menu_ufi_purchases_bills" action="account.action_account_payments_payable" sequence="3"/>
+    <menuitem id="menu_ufi_billing_matching" name="Not billed yet" parent="menu_ufi_purchases" sequence="2"/>
     <menuitem id="menu_ufi_billing_match_insp" name="Inspections without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_inspection_unbilled" sequence="1"/>
     <menuitem id="menu_ufi_billing_match_repair" name="Repairs without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_repair_unbilled" sequence="2"/>
-    <menuitem id="menu_ufi_billing_monthend" name="Month-end" parent="menu_ufi_billing" sequence="6"/>
+    <menuitem id="menu_ufi_purchases_vendors_root" name="Vendors" parent="menu_ufi_purchases" sequence="3"/>
+    <menuitem id="menu_ufi_purchases_vendors" name="Vendors, shipping lines and auction houses" parent="menu_ufi_purchases_vendors_root" action="action_ufi_vendors" sequence="1"/>
+
+    <!-- 8. Accounting: month-end and reports (neither sales nor purchases) -->
+    <menuitem id="menu_ufi_billing" name="Accounting" sequence="8" parent="menu_ufi_root"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_monthend" name="Month-end" parent="menu_ufi_billing" sequence="1"/>
     <menuitem id="menu_ufi_billing_accruals" name="Month-end accruals" parent="menu_ufi_billing_monthend" action="action_ufi_accrual_wizard" sequence="1"
               groups="group_ufi_accounts,group_ufi_admin"/>
-    <menuitem id="menu_ufi_billing_recycle" name="Recycle fee refunds" parent="menu_ufi_billing_monthend" action="action_ufi_recycle" sequence="2"/>
     <menuitem id="menu_ufi_billing_loans" name="Group loans" parent="menu_ufi_billing_monthend" action="action_ufi_group_loans" sequence="3"/>
-    <menuitem id="menu_ufi_billing_reports" name="Reports" parent="menu_ufi_billing" sequence="9"/>
+    <menuitem id="menu_ufi_billing_reports" name="Reports" parent="menu_ufi_billing" sequence="2"/>
     <menuitem id="menu_ufi_billing_profit" name="Profit per booking and car" parent="menu_ufi_billing_reports" action="action_ufi_profit_report" sequence="1"/>
     <menuitem id="menu_ufi_billing_wip" name="Shipment costs in progress (WIP)" parent="menu_ufi_billing_reports" action="action_ufi_wip_report" sequence="2"/>
     <menuitem id="menu_ufi_billing_trucks" name="Truck and trip report" parent="menu_ufi_billing_reports" action="action_ufi_trip_profit" sequence="3"/>
 
     <!-- 8. Settings (admins only) -->
-    <menuitem id="menu_ufi_settings" name="UFI Settings" sequence="8" parent="menu_ufi_root"
+    <menuitem id="menu_ufi_settings" name="UFI Settings" sequence="9" parent="menu_ufi_root"
               groups="group_ufi_admin"/>
     <menuitem id="menu_ufi_settings_general" name="Accounts and defaults" parent="menu_ufi_settings" action="action_ufi_settings" sequence="1"/>
     <menuitem id="menu_ufi_settings_services" name="Service products" parent="menu_ufi_settings" action="action_ufi_service_products" sequence="2"/>

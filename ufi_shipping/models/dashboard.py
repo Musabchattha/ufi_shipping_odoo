@@ -226,7 +226,7 @@ class UfiDashboard(models.AbstractModel):
             old = env["ufi.charge"].search_count([
                 ("state", "=", "to_invoice"), ("date", "<", fields.Date.context_today(self) - timedelta(days=30))])
             if old:
-                add("Billing", "blue", f"{old} line(s) to invoice waiting more than 30 days",
+                add("Sales", "blue", f"{old} line(s) to invoice waiting more than 30 days",
                     _action("Waiting over 30 days", "ufi.charge", [("state", "=", "to_invoice"), (
                         "date", "<", fields.Date.to_string(fields.Date.context_today(self) - timedelta(days=30)))]))
         return items

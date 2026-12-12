@@ -291,7 +291,9 @@ class UfiBooking(models.Model):
 
     def action_release_bl(self):
         """The B/L is released only after the customer has paid, unless a manager approves (P2.9)."""
-        is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin")
+        # the one-person operator may release early too: the button asks first and the name is recorded
+        is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin") \
+            or self.env.user.has_group("ufi_shipping.group_ufi_operator")
         for rec in self:
             if not rec.bl_number:
                 raise UserError("Type the B/L number and press Issue B/L first.")
@@ -301,7 +303,7 @@ class UfiBooking(models.Model):
             if not paid:
                 if not is_manager:
                     raise UserError("The customer has not paid every invoice for this booking. "
-                                    "A UFI administrator must approve an early release.")
+                                    "The operator or a UFI administrator must approve an early release.")
                 rec.bl_release_approved_by = self.env.user
                 rec.message_post(body=f"B/L released before full payment, approved by {self.env.user.name}.")
             rec.bl_released = True

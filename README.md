@@ -36,6 +36,19 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### One operator runs everything (version 1.4)
+
+* New role **Operator (does everything, one person)** in the user's access rights (UFI Shipping line). It can do every step: sales, transport, yard, shipping, customer invoices, vendor bills and payments, month-end. Only UFI Settings stay with the Administrator. **New users get this role automatically.**
+* The operator may release a B/L before payment: the button asks first and the name is recorded on the booking.
+* The main menu starts with **Your work today**: what is waiting across all areas, in the order a car moves (new cars to collect, cars expected at the gate, cars to inspect, failed inspections to follow up, cars ready without a container, containers closing soon, B/L to issue, lines to invoice, draft invoices to confirm, vendor work not billed yet). Each line opens the list to work on.
+
+### Sales and Purchases menus (version 1.4)
+
+The money menus are split so nobody wonders which side they are on:
+* **Sales** (customer side): Customers, Complaints, Freight rates, and Customer invoicing (Lines to invoice, Invoice a customer, Customer invoices, Customer payments, Recycle fee refunds).
+* **Purchases** (supplier side): Vendor bills (Create vendor bill from work done, Vendor bills, Vendor payments), Not billed yet (inspections and repairs without a vendor bill), Vendors.
+* **Accounting**: Month-end (accruals, group loans) and Reports (profit, WIP, trucks).
+
 ### Carrier bill and container receipt (version 1.4)
 
 * **Create carrier bill** on a booking (Accounts): makes a draft bill to the shipping line for the Expected carrier cost, on the WIP account and linked to the booking. Check it against the carrier's invoice (amount, bill date, tax from the freight product), then Confirm. A second press opens the same bill. No Purchase app is needed: the booking is the order.
@@ -43,7 +56,7 @@ UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus
 
 ### Vendor bill from work done (version 1.4)
 
-* **Billing > Bill matching > Create vendor bill from work done** (also a Start here button for Accounts): choose Inspections, Repairs or Trips and drayage, the vendor and the dates of their statement. The app lists their finished work that is not billed yet and makes one draft bill, a line per car or trip, at the fee typed on the inspection / repair / trip, with the right cost account (500002 inspection, 500003 repair, transport and drayage). Compare with their statement, Confirm, then Pay.
+* **Purchases > Vendor bills > Create vendor bill from work done** (also a Start here button for Accounts): choose Inspections, Repairs or Trips and drayage, the vendor and the dates of their statement. The app lists their finished work that is not billed yet and makes one draft bill, a line per car or trip, at the fee typed on the inspection / repair / trip, with the right cost account (500002 inspection, 500003 repair, transport and drayage). Compare with their statement, Confirm, then Pay.
 
 ### Fixes from the full run-down (version 1.4)
 
@@ -70,10 +83,10 @@ UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus
 * **Invoice booking** button: one draft invoice per customer with every waiting line of the booking and its cars.
 * **Booking screen** shows the container as boxes (loaded / on the plan / free, red line = failed inspection) and a cost and margin panel (carrier cost, WIP, cost per place, freight sold, cost lost if places stay empty, expected margin, waiting to be invoiced).
 * **Dashboard** has a "Needs attention" list: cut-offs, B/L held, failed inspections, unexpected arrivals, cars past free parking days, complaints past their deadline, driver licences and truck shaken/insurance expiring, lines waiting over 30 days. Plus a WIP tile for Accounts.
-* **Billing > Month-end > Month-end accruals:** finds finished inspections, repairs, vendor trips and drayage with no vendor bill yet and creates a draft entry Dr cost / Cr Accrued costs on the month end, plus its draft reversal on the 1st.
-* **Billing > Month-end > Recycle fee refunds:** track the recycle fee and its refund per car (to claim, claimed, received). How the refund is booked is still to confirm, so no entry is made.
-* **Billing > Bill matching:** inspections and repairs not matched to a vendor bill yet.
-* **Billing > Month-end > Group loans:** movements and balances with the lenders (Tokyo Investments, Uni Tokyo, Chairman) once they are ticked as "Group-company lender".
+* **Accounting > Month-end > Month-end accruals:** finds finished inspections, repairs, vendor trips and drayage with no vendor bill yet and creates a draft entry Dr cost / Cr Accrued costs on the month end, plus its draft reversal on the 1st.
+* **Accounting > Month-end > Recycle fee refunds:** track the recycle fee and its refund per car (to claim, claimed, received). How the refund is booked is still to confirm, so no entry is made.
+* **Purchases > Not billed yet:** inspections and repairs not matched to a vendor bill yet.
+* **Accounting > Month-end > Group loans:** movements and balances with the lenders (Tokyo Investments, Uni Tokyo, Chairman) once they are ticked as "Group-company lender".
 
 ### Screens (version 1.1)
 
@@ -95,7 +108,7 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 27 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 28 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).

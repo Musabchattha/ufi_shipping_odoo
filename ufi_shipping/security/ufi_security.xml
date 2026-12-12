@@ -70,11 +70,20 @@
         <field name="comment">Sees every menu and the accounting reports, cannot change anything.</field>
         <field name="implied_ids" eval="[Command.link(ref('base.group_user')), Command.link(ref('account.group_account_readonly'))]"/>
     </record>
+    <record id="group_ufi_operator" model="res.groups">
+        <field name="name">Operator (does everything, one person)</field>
+        <field name="sequence">15</field>
+        <field name="privilege_id" ref="privilege_ufi_management"/>
+        <field name="comment">One person runs the whole flow: sales, transport, yard, shipping, invoices, vendor bills and
+            payments, month-end. Only UFI Settings stay with the Administrator.</field>
+        <field name="implied_ids" eval="[Command.link(ref('group_ufi_sales')), Command.link(ref('group_ufi_operations')),
+                                         Command.link(ref('group_ufi_yard')), Command.link(ref('group_ufi_accounts'))]"/>
+    </record>
     <record id="group_ufi_admin" model="res.groups">
         <field name="name">Administrator (all menus and Settings)</field>
         <field name="sequence">20</field>
         <field name="privilege_id" ref="privilege_ufi_management"/>
-        <field name="implied_ids" eval="[Command.link(ref('group_ufi_management')), Command.link(ref('group_ufi_sales')),
+        <field name="implied_ids" eval="[Command.link(ref('group_ufi_management')), Command.link(ref('group_ufi_operator')), Command.link(ref('group_ufi_sales')),
                                          Command.link(ref('group_ufi_operations')), Command.link(ref('group_ufi_yard')),
                                          Command.link(ref('group_ufi_accounts'))]"/>
         <field name="user_ids" eval="[Command.link(ref('base.user_root')), Command.link(ref('base.user_admin'))]"/>
