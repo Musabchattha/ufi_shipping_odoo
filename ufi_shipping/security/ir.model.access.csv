@@ -165,3 +165,13 @@ access_ufi_accrual_wizard_accounts,ufi_accrual_wizard.accounts,model_ufi_accrual
 access_ufi_accrual_wizard_admin,ufi_accrual_wizard.admin,model_ufi_accrual_wizard,group_ufi_admin,1,1,1,1
 access_ufi_vendor_bill_wizard_accounts,ufi_vendor_bill_wizard.accounts,model_ufi_vendor_bill_wizard,group_ufi_accounts,1,1,1,1
 access_ufi_vendor_bill_wizard_admin,ufi_vendor_bill_wizard.admin,model_ufi_vendor_bill_wizard,group_ufi_admin,1,1,1,1
+access_ufi_bl_operations,ufi_bl.operations,model_ufi_bl,group_ufi_operations,1,1,1,0
+access_ufi_bl_accounts,ufi_bl.accounts,model_ufi_bl,group_ufi_accounts,1,1,0,0
+access_ufi_bl_sales,ufi_bl.sales,model_ufi_bl,group_ufi_sales,1,0,0,0
+access_ufi_bl_management,ufi_bl.management,model_ufi_bl,group_ufi_management,1,0,0,0
+access_ufi_bl_admin,ufi_bl.admin,model_ufi_bl,group_ufi_admin,1,1,1,1
+access_ufi_bl_base_user,ufi_bl.base_user,model_ufi_bl,base.group_user,1,0,0,0
+access_ufi_booking_container_operations,ufi_booking_container.operations,model_ufi_booking_container,group_ufi_operations,1,1,1,1
+access_ufi_booking_container_accounts,ufi_booking_container.accounts,model_ufi_booking_container,group_ufi_accounts,1,1,0,0
+access_ufi_booking_container_admin,ufi_booking_container.admin,model_ufi_booking_container,group_ufi_admin,1,1,1,1
+access_ufi_booking_container_base_user,ufi_booking_container.base_user,model_ufi_booking_container,base.group_user,1,0,0,0

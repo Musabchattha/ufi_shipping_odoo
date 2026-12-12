@@ -403,3 +403,95 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         self.assertEqual(booking.guide_current, 7)
         self.assertTrue(all("o_ufi_g_done" in h for _n, h in steps()))
         self.assertIn("gross profit", booking.guide_h6)
+
+    def test_one_bl_covers_several_containers(self):
+        """One B/L joins two containers: issued and released for both at once; cars roll up from both."""
+        bookings = self.env["ufi.booking"]
+        for i in (1, 2):
+            booking = self._booking(max_cars=2, carrier_reference=f"BLM-{i}")
+            booking.action_confirm()
+            booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 100000})]
+            car = self._car(self.cust_a, f"BLM-CAR{i}")
+            car.booking_id = booking
+            self._scan(booking, f"BLM-CAR{i}")
+            booking.write({"container_number": f"CONT{i}", "seal_number": f"S{i}"})
+            booking.action_close_vanning()
+            bookings |= booking
+        # the guide sends the operator to Make B/L, which starts a B/L with this container on it
+        action = bookings[0].action_guide_bl()
+        self.assertEqual(action["context"]["default_container_ids"], [(6, 0, bookings[0].container_ids.ids)])
+        bl = self.env["ufi.bl"].create({"name": "BL-MULTI-1",
+                                        "container_ids": [Command.set(bookings.container_ids.ids)]})
+        self.assertEqual(bl.booking_ids, bookings)
+        self.assertEqual((bl.container_count, bl.car_count, bl.carrier_id), (2, 2, self.carrier))
+        self.assertEqual(bl.container_list, "CONT1, CONT2")
+        with self.assertRaises(UserError):
+            bl.action_issue()  # export papers not done yet
+        bookings.action_export_done()
+        bl.action_issue()
+        self.assertTrue(all(bookings.mapped("bl_issued")))
+        self.assertEqual(set(bookings.mapped("bl_number")), {"BL-MULTI-1"})
+        self.assertEqual(set(bookings.vehicle_ids.mapped("state")), {"bl"})
+        self.assertEqual(set(bookings.vehicle_ids.mapped("bl_number")), {"BL-MULTI-1"})
+        self.assertFalse(bl.paid)
+        # releasing from one container releases the B/L, so the other container too (early release, recorded)
+        bookings[1].action_release_bl()
+        self.assertEqual(bl.state, "released")
+        self.assertTrue(all(bookings.mapped("bl_released")))
+        self.assertEqual(bl.released_early_by, self.env.user)
+        # one B/L cannot mix destination ports
+        other_port = self.env["ufi.port"].create({"name": "Other", "code": "TSTOTH"})
+        other = self._booking(pod_id=other_port.id, carrier_reference="BLM-X")
+        other.action_confirm()
+        with self.assertRaises(ValidationError):
+            self.env["ufi.bl"].create({"name": "BL-MIX",
+                                       "container_ids": [Command.set((bookings[0] | other).container_ids.ids)]})
+
+    def test_booking_with_several_containers(self):
+        """One booking, two containers: cars are scanned into a container, each needs its own number and seal,
+        WIP is shared over all places, and a B/L can take one container of this booking plus one of another."""
+        self.assertEqual(len(self._booking().container_ids), 1, "A container booking starts with one container")
+        booking = self._booking(max_cars=2, carrier_reference="SEV-1")
+        booking.action_add_container()
+        box1, box2 = booking.container_ids
+        box2.max_cars = 3
+        self.assertEqual((booking.container_count, booking.max_cars), (2, 5))
+        booking.action_confirm()
+        self._post_carrier_bill_to_wip(booking, 500000)
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 120000})]
+        cars = [self._car(self.cust_a, f"SEV{i}") for i in range(3)]
+        for car in cars:
+            car.booking_id = booking
+        scan = self.env["ufi.vanning.scan"].with_context(default_booking_id=booking.id)
+        with self.assertRaises(UserError):
+            scan.create({"booking_id": booking.id, "chassis_number": "SEV0", "container_id": False}).action_scan()
+        scan.create({"booking_id": booking.id, "chassis_number": "SEV0", "container_id": box1.id}).action_scan()
+        scan.create({"booking_id": booking.id, "chassis_number": "SEV1", "container_id": box2.id}).action_scan()
+        scan.create({"booking_id": booking.id, "chassis_number": "SEV2", "container_id": box2.id}).action_scan()
+        self.assertEqual((box1.loaded_count, box2.loaded_count), (1, 2))
+        box1.write({"container_number": "AAAU1111111", "seal_number": "S-A"})
+        with self.assertRaises(UserError):
+            booking.action_close_vanning()  # second container has no number / seal yet
+        box2.write({"container_number": "BBBU2222222", "seal_number": "S-B"})
+        self.assertEqual(booking.container_number, "AAAU1111111, BBBU2222222")
+        booking.action_close_vanning()
+        self.assertEqual(booking.state, "closed")
+        self.assertEqual(cars[1].container_number, "BBBU2222222")
+        # 500,000 over 5 places = 100,000 per place; 3 cars loaded, 2 places stay in WIP until sailing
+        self.assertAlmostEqual(booking.wip_per_place, 100000)
+        self.assertAlmostEqual(booking.wip_balance, 200000)
+        self.assertIn("2 containers", booking.space_summary)
+        # a B/L across bookings: container 2 of this booking + the container of another booking
+        other = self._booking(max_cars=1, carrier_reference="SEV-2")
+        other.action_confirm()
+        bl = self.env["ufi.bl"].create({"name": "BL-SEV", "container_ids": [Command.set((box2 | other.container_ids).ids)]})
+        self.assertEqual(bl.booking_ids, booking | other)
+        self.assertEqual(bl.car_count, 2, "Only the cars in the containers on the B/L")
+        booking.action_export_done()
+        other.write({"state": "closed", "export_papers_done": True})
+        bl.action_issue()
+        self.assertFalse(booking.bl_issued, "Container 1 is not on an issued B/L yet")
+        bl2 = self.env["ufi.bl"].create({"name": "BL-SEV-2", "container_ids": [Command.set(box1.ids)]})
+        bl2.action_issue()
+        self.assertTrue(booking.bl_issued)
+        self.assertEqual(booking.bl_number, "BL-SEV, BL-SEV-2")

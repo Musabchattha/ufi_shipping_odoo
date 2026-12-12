@@ -205,32 +205,49 @@ class UfiBookingUi(models.Model):
                 step = False
             rec.next_step = step
 
-    @api.depends("car_count", "loaded_count", "max_cars", "booking_type", "vehicle_ids.loaded")
+    @api.depends("car_count", "loaded_count", "max_cars", "booking_type", "vehicle_ids.loaded",
+                 "vehicle_ids.container_id", "container_ids.max_cars", "container_ids.container_number")
     def _compute_space_html(self):
         for rec in self:
             if rec.booking_type != "container" or not rec.max_cars:
                 rec.space_html = rec.space_summary = False
                 continue
-            summary = f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded, "
+            summary = (f"{rec.container_count} containers: " if rec.container_count > 1 else "") \
+                + f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded, "
             summary += f"{rec.free_places} free." if rec.free_places else "full."
             if rec.cutoff and rec.state in ("draft", "open", "vanning"):
                 days = rec.days_to_cutoff
                 summary += " Cut-off passed." if days < 0 else (" Cut-off today." if days == 0 else f" Cut-off in {days} day(s).")
             rec.space_summary = summary
             cars = rec.vehicle_ids.sorted(lambda v: (not v.loaded, v.loading_sequence, v.id))
-            boxes = []
-            for i in range(rec.max_cars):
-                car = cars[i] if i < len(cars) else None
-                if car:
-                    css = "o_ufi_slot o_ufi_slot_loaded" if car.loaded else "o_ufi_slot o_ufi_slot_taken"
-                    if car.inspection_failed:
-                        css += " o_ufi_slot_flag"
-                    title = f"{car.chassis_number} - {car.partner_id.name or ''}"
-                    label = (car.model_id.name or car.chassis_number or "")[:10]
-                    boxes.append(Markup('<span class="%s" title="%s">%s</span>') % (css, title, label))
-                else:
-                    boxes.append(Markup('<span class="o_ufi_slot o_ufi_slot_free" title="Free place">free</span>'))
-            rec.space_html = Markup('<div class="o_ufi_slots">%s</div>') % Markup("").join(boxes)
+            groups = []  # (label, places, cars) per container; cars not in a container yet fill free places
+            waiting = list(cars.filtered(lambda v: not v.container_id))
+            boxes_list = rec.container_ids if "container_ids" in rec._fields else []
+            if boxes_list:
+                for box in boxes_list:
+                    inside = list(cars.filtered(lambda v, b=box: v.container_id == b))
+                    while waiting and len(inside) < box.max_cars:
+                        inside.append(waiting.pop(0))
+                    groups.append((box.name, box.max_cars, inside))
+            else:
+                groups.append((False, rec.max_cars, waiting))
+            rows = []
+            for label, places, inside in groups:
+                boxes = []
+                for i in range(places):
+                    car = inside[i] if i < len(inside) else None
+                    if car:
+                        css = "o_ufi_slot o_ufi_slot_loaded" if car.loaded else "o_ufi_slot o_ufi_slot_taken"
+                        if car.inspection_failed:
+                            css += " o_ufi_slot_flag"
+                        title = f"{car.chassis_number} - {car.partner_id.name or ''}"
+                        text = (car.model_id.name or car.chassis_number or "")[:10]
+                        boxes.append(Markup('<span class="%s" title="%s">%s</span>') % (css, title, text))
+                    else:
+                        boxes.append(Markup('<span class="o_ufi_slot o_ufi_slot_free" title="Free place">free</span>'))
+                head = Markup('<div class="o_ufi_slots_label">%s</div>') % label if len(groups) > 1 else ""
+                rows.append(head + Markup('<div class="o_ufi_slots">%s</div>') % Markup("").join(boxes))
+            rec.space_html = Markup("").join(rows)
 
     def _compute_cost_panel(self):
         can = self.env["ufi.charge"].has_access("read")

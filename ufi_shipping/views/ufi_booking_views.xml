@@ -158,17 +158,29 @@
                                 <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus"
                                         invisible="(booking_type == 'container' and not free_places) or not loaded_count"
                                         groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_add_container" type="object" string="Add a container" icon="fa-cube"
+                                        invisible="booking_type != 'container'"/>
                                 <button name="action_scan" type="object" string="Scan cars" icon="fa-barcode" class="btn-primary"
                                         invisible="booking_type != 'container' or not car_count or loaded_count == car_count"/>
-                                <div class="o_ufi_ginputs" invisible="booking_type != 'container' or not loaded_count">
-                                    <label for="container_number" string="Container number"/>
-                                    <field name="container_number"/>
-                                    <label for="seal_number" string="Seal number"/>
-                                    <field name="seal_number"/>
+                                <div class="o_ufi_gcontainers w-100" invisible="booking_type != 'container'">
+                                    <field name="container_ids" nolabel="1" context="{'default_container_size': container_size}">
+                                        <list editable="bottom" create="1">
+                                            <field name="name" string="Container" readonly="1"/>
+                                            <field name="container_number" placeholder="Type when known"/>
+                                            <field name="seal_number" placeholder="Type when sealed"/>
+                                            <field name="container_size"/>
+                                            <field name="max_cars"/>
+                                            <field name="loaded_count" string="Loaded"/>
+                                            <field name="free_places" string="Free"/>
+                                        </list>
+                                    </field>
                                 </div>
                                 <button name="action_close_vanning" type="object" string="Close container" icon="fa-lock" class="btn-primary"
-                                        invisible="booking_type != 'container' or not loaded_count"
+                                        invisible="booking_type != 'container' or not loaded_count or container_count &gt; 1"
                                         confirm="Close the container? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car."/>
+                                <button name="action_close_vanning" type="object" string="Close all containers" icon="fa-lock" class="btn-primary"
+                                        invisible="booking_type != 'container' or not loaded_count or container_count &lt; 2"
+                                        confirm="Close every container of this booking? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car. Empty places count as unused space at sailing."/>
                                 <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary"
                                         invisible="booking_type != 'roro' or state != 'open'"/>
                             </div>
@@ -179,12 +191,10 @@
                                 <button name="action_guide_container_returned" type="object" string="Container back at port" icon="fa-truck"
                                         invisible="booking_type != 'container' or container_return_date or state != 'closed'"/>
                                 <button name="action_export_done" type="object" string="Export papers done" icon="fa-check" invisible="export_papers_done"/>
-                                <div class="o_ufi_ginputs" invisible="not export_papers_done or bl_issued">
-                                    <label for="bl_number" string="B/L number"/>
-                                    <field name="bl_number"/>
-                                </div>
-                                <button name="action_issue_bl" type="object" string="Issue B/L" icon="fa-file-o"
-                                        invisible="bl_issued or not export_papers_done" class="btn-primary"/>
+                                <button name="action_guide_bl" type="object" string="Make B/L" icon="fa-file-o"
+                                        invisible="bl_issued or not export_papers_done or bl_count" class="btn-primary"/>
+                                <button name="action_guide_bl" type="object" string="Open B/L to issue it" icon="fa-file-o"
+                                        invisible="bl_issued or not bl_count" class="btn-primary"/>
                                 <button name="action_sail" type="object" string="Sailed" icon="fa-ship"
                                         invisible="state != 'closed'" class="btn-primary"
                                         confirm="Mark the vessel as sailed? Any cost still in WIP (empty places) is booked as unused space."/>
@@ -200,7 +210,8 @@
                                         invisible="not invoice_count"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
                                 <button name="action_release_bl" type="object" string="Release B/L" icon="fa-unlock" invisible="not bl_issued or bl_released"
-                                        confirm="Release the B/L to the customer? If any invoice of this booking is not paid yet, this is an early release and it is recorded in your name."/>
+                                        confirm="Release the B/L? It is released for every container on it. If any invoice is not paid yet, this is an early release and it is recorded in your name."/>
+                                <button name="action_guide_bl" type="object" string="Open B/L" icon="fa-external-link" invisible="not bl_count"/>
                                 <button name="action_done" type="object" string="Close booking" icon="fa-flag-checkered" class="btn-primary"
                                         invisible="state != 'shipped' or not bl_released"/>
                             </div>
@@ -251,9 +262,10 @@
                             <field name="container_size"/>
                             <field name="depot"/>
                             <field name="release_number"/>
-                            <field name="container_number"/>
-                            <field name="seal_number"/>
-                            <field name="max_cars"/>
+                            <field name="container_count"/>
+                            <field name="container_number" readonly="container_count &gt; 1"/>
+                            <field name="seal_number" readonly="container_count &gt; 1"/>
+                            <field name="max_cars" readonly="container_count &gt; 1"/>
                             <field name="car_count"/>
                             <field name="loaded_count"/>
                             <field name="free_places"/>
@@ -289,6 +301,7 @@
                                     <field name="model_id"/>
                                     <field name="yard_id"/>
                                     <field name="yard_slot"/>
+                                    <field name="container_number" string="Container" optional="show"/>
                                     <field name="inspection_result" widget="badge" decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                                     <field name="inspection_failed" column_invisible="1"/>
                                     <field name="terminal_receipt" column_invisible="parent.booking_type != 'roro'"/>
@@ -323,11 +336,21 @@
                                     <field name="customs_reference"/>
                                 </group>
                                 <group>
-                                    <field name="bl_number"/>
+                                    <field name="bl_number" readonly="1"/>
                                     <field name="bl_released"/>
-                                    <field name="bl_release_approved_by"/>
+                                    <field name="bl_release_approved_by" invisible="not bl_release_approved_by"/>
                                 </group>
                             </group>
+                            <field name="bl_count" invisible="1"/>
+                            <field name="bl_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="consignee_id"/>
+                                    <field name="container_count"/>
+                                    <field name="container_list"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
                         </page>
                         <page string="Invoicing and costs" name="billing">
                             <field name="charge_ids" readonly="1">

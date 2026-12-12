@@ -19,12 +19,14 @@ STEPS = [
     (3, "Empty container to the yard", "fa-truck",
      "The truck collects the empty container at the depot and brings it to the yard."),
     (4, "Load the cars", "fa-car",
-     "Add cars until the cut-off, scan each car as it goes in, type the container and seal numbers, "
-     "then close the container."),
+     "Add cars until the cut-off, scan each car into its container, type the container and seal numbers, "
+     "then close. Need more space? Add a container line below."),
     (5, "Back to port and sail", "fa-ship",
-     "The loaded container goes back to the port. Finish the export papers and B/L, then mark it sailed."),
+     "The loaded container goes back to the port. Finish the export papers, make the B/L (one B/L can cover "
+     "several containers), then mark it sailed."),
     (6, "Invoice customers and release the B/L", "fa-handshake-o",
-     "Invoice every customer on the booking. When they have paid, release the B/L and close the booking."),
+     "Invoice every customer on the booking. When they have paid, release the B/L (for all its containers) "
+     "and close the booking."),
 ]
 RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
 STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "Not needed",
@@ -96,8 +98,9 @@ class UfiBookingGuide(models.Model):
 
     @api.depends("state", "booking_type", "carrier_id", "carrier_reference", "cutoff", "carrier_cost", "max_cars",
                  "vehicle_ids.loaded", "container_out_date", "container_return_date", "export_papers_done",
-                 "bl_number", "bl_issued", "bl_released", "move_line_ids", "wip_move_ids", "drayage_trip_ids",
-                 "drayage_trip_ids.leg_ids.state", "charge_ids.state", "customer_free_days")
+                 "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "move_line_ids", "wip_move_ids", "drayage_trip_ids",
+                 "drayage_trip_ids.leg_ids.state", "charge_ids.state", "customer_free_days",
+                 "container_ids", "container_ids.max_cars", "container_ids.loaded_count")
     def _compute_guide(self):
         can_money = self.env["account.move"].has_access("read")
         for rec in self:
@@ -182,19 +185,29 @@ class UfiBookingGuide(models.Model):
             return "When the empty container is at the yard, press Empty container arrived."
         if n == 4:
             if rec.booking_type == "container":
-                text = f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded."
+                text = (f"{rec.container_count} containers, " if rec.container_count > 1 else "") \
+                    + f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded."
                 if rec.state in ("open", "vanning") and rec.car_count and rec.loaded_count < rec.car_count:
                     text += " Press Scan cars as each car goes in."
                 elif rec.state in ("open", "vanning") and rec.loaded_count:
-                    text += " Type the container and seal numbers, then press Close container."
+                    text += (" Type each container and seal number, then press Close all containers."
+                             if rec.container_count > 1 else
+                             " Type the container and seal numbers, then press Close container.")
                 return escape(text)
             return escape(f"{rec.car_count} car(s) on this sailing.")
         if n == 5:
             parts = []
             if rec.state in ("closed", "shipped", "done"):
                 parts.append("Export papers done" if rec.export_papers_done else "Export papers not done yet")
-                parts.append("B/L issued" if rec.bl_issued else ("B/L number typed, press Issue B/L" if rec.bl_number
-                                                                 else "B/L number not typed yet"))
+                bls = rec.bl_ids.filtered(lambda b: b.state != "cancel")
+                if rec.bl_issued:
+                    parts.append(f"B/L {rec.bl_number} issued" + (
+                        f" (covers {bls[:1].container_count} containers)" if bls[:1].container_count > 1 else ""))
+                elif bls:
+                    parts.append(f"B/L {bls[0].name} is a draft with {bls[0].container_count} container(s): "
+                                 "open it and press Issue B/L")
+                else:
+                    parts.append("No B/L yet: press Make B/L (one B/L can cover several containers)")
                 if rec.booking_type == "container":
                     parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_return_date
                                  else "Container not back at port yet")
@@ -209,7 +222,10 @@ class UfiBookingGuide(models.Model):
                 drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
                 if drafts:
                     parts.append(f"{len(drafts)} draft invoice(s) to confirm: press Invoices")
-            parts.append("B/L released" if rec.bl_released else "B/L held until the customer pays")
+            others = (rec.bl_ids.booking_ids - rec)
+            together = f" (with {', '.join(others.mapped('name'))})" if others else ""
+            parts.append(f"B/L released{together}" if rec.bl_released
+                         else f"B/L held until the customer pays{together}")
             return escape(". ".join(parts) + ".")
         return False
 

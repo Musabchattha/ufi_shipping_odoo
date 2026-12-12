@@ -275,3 +275,6 @@
     .o_ufi_gpill { background-color: #fff3cd; color: #8a5300; }
 }
 .o_ufi_gstep:has(.o_ufi_g_late) { border-color: #f0ad4e; background-color: #fffaf0; }
+
+.o_ufi_slots_label { font-size: 12px; font-weight: 600; color: #495057; margin: 6px 0 3px; }
+.o_ufi_gcontainers { margin-top: 4px; .o_field_x2many { margin-bottom: 0; } }

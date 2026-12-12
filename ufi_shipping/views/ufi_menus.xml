@@ -68,6 +68,7 @@
     <menuitem id="menu_ufi_shipping_bookings" name="Container bookings" parent="menu_ufi_shipping" action="action_ufi_booking" sequence="1"/>
     <menuitem id="menu_ufi_shipping_free" name="Free space" parent="menu_ufi_shipping" action="action_ufi_booking_free_space" sequence="2"/>
     <menuitem id="menu_ufi_shipping_ready" name="Ready for vanning" parent="menu_ufi_shipping" action="action_ufi_vehicle_ready" sequence="3"/>
+    <menuitem id="menu_ufi_shipping_bl" name="Bills of lading" parent="menu_ufi_shipping" action="action_ufi_bl" sequence="3"/>
     <menuitem id="menu_ufi_shipping_roro" name="RoRo bookings" parent="menu_ufi_shipping" action="action_ufi_booking_roro" sequence="4"/>
     <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_shipping" action="action_ufi_booking_eta" sequence="5"/>
 

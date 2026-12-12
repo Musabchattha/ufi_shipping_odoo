@@ -15,7 +15,7 @@ _logger = logging.getLogger(__name__)
 SAMPLE_MODULE = "ufi_sample"
 # removal order: children first
 REMOVE_ORDER = [
-    "ufi.complaint", "ufi.charge", "ufi.trip", "ufi.repair", "ufi.inspection", "ufi.yard.stay", "ufi.vehicle",
+    "ufi.bl", "ufi.complaint", "ufi.charge", "ufi.trip", "ufi.repair", "ufi.inspection", "ufi.yard.stay", "ufi.vehicle",
     "ufi.booking", "ufi.rate.sheet", "ufi.driver", "ufi.fleet.unit", "ufi.vessel", "ufi.yard", "ufi.car.model",
     "ufi.port", "res.partner",
 ]
@@ -253,6 +253,11 @@ class UfiSampleData(models.AbstractModel):
         for idx in (15, 16):
             cars[idx].loaded = True
         cars[18].bl_number = cars[19].bl_number = sailed.bl_number
+        for car in cars:
+            if car.loaded and car.booking_id.container_ids and not car.container_id:
+                car.container_id = car.booking_id.container_ids[:1]
+        self._make("bl_sailed", "ufi.bl", {"name": sailed.bl_number, "container_ids": [(6, 0, sailed.container_ids.ids)],
+                                          "state": "issued", "issue_date": today - timedelta(days=6)})
         for idx, fee, state in ((15, 12340, "to_claim"), (16, 9870, "to_claim"), (19, 11200, "claimed"),
                                 (20, 13550, "received"), (21, 10420, "received")):
             vals = {"recycle_fee": fee, "recycle_refund_state": state}

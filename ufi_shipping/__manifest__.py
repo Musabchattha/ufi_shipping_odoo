@@ -1,6 +1,6 @@
 {
     "name": "UFI Shipping",
-    "version": "19.0.1.4.0",
+    "version": "19.0.1.5.0",
     "summary": "Customer cars, auction pickups, truck trips, yard, inspections, "
                "container and RoRo bookings, vanning, drayage, lines to invoice "
                "and profit per booking and per car for UFI Shipping.",
@@ -23,6 +23,7 @@
         "views/ufi_yard_views.xml",
         "views/ufi_inspection_views.xml",
         "views/ufi_booking_views.xml",
+        "views/ufi_bl_views.xml",
         "views/ufi_charge_views.xml",
         "views/ufi_complaint_views.xml",
         "views/ufi_master_views.xml",

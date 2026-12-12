@@ -58,6 +58,9 @@
             <form>
                 <group>
                     <field name="booking_id" readonly="1"/>
+                    <field name="container_count" invisible="1"/>
+                    <field name="container_id" invisible="container_count &lt; 2" required="container_count &gt; 1"
+                           options="{'no_create': True, 'no_open': True}"/>
                     <field name="chassis_number" placeholder="Scan the chassis number"/>
                     <label for="loaded_count" string="Loaded"/>
                     <div><field name="loaded_count" class="oe_inline"/> of <field name="car_count" class="oe_inline"/></div>
