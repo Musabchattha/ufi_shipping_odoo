@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="complaint_cat_damage" model="ufi.complaint.category">
+            <field name="name">Damage to car</field>
+            <field name="sla_hours">48</field>
+        </record>
+        <record id="complaint_cat_delay" model="ufi.complaint.category">
+            <field name="name">Shipping delay</field>
+            <field name="sla_hours">24</field>
+        </record>
+        <record id="complaint_cat_invoice" model="ufi.complaint.category">
+            <field name="name">Invoice or price</field>
+            <field name="sla_hours">72</field>
+        </record>
+        <record id="complaint_cat_documents" model="ufi.complaint.category">
+            <field name="name">Documents / B/L</field>
+            <field name="sla_hours">48</field>
+        </record>
+        <record id="make_toyota" model="ufi.car.make"><field name="name">Toyota</field></record>
+        <record id="make_nissan" model="ufi.car.make"><field name="name">Nissan</field></record>
+        <record id="make_honda" model="ufi.car.make"><field name="name">Honda</field></record>
+        <record id="make_mazda" model="ufi.car.make"><field name="name">Mazda</field></record>
+        <record id="make_suzuki" model="ufi.car.make"><field name="name">Suzuki</field></record>
+        <record id="make_mitsubishi" model="ufi.car.make"><field name="name">Mitsubishi</field></record>
+        <record id="make_subaru" model="ufi.car.make"><field name="name">Subaru</field></record>
+        <record id="make_daihatsu" model="ufi.car.make"><field name="name">Daihatsu</field></record>
+        <record id="make_isuzu" model="ufi.car.make"><field name="name">Isuzu</field></record>
+        <record id="make_hino" model="ufi.car.make"><field name="name">Hino</field></record>
+        <record id="make_lexus" model="ufi.car.make"><field name="name">Lexus</field></record>
+    </data>
+</odoo>

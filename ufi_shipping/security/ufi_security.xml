@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="module_category_ufi" model="ir.module.category">
+        <field name="name">UFI Shipping</field>
+        <field name="sequence">5</field>
+    </record>
+
+    <!-- One privilege per role, so a person can hold several roles (for example Operations and Yard). -->
+    <record id="privilege_ufi_sales" model="res.groups.privilege">
+        <field name="name">UFI Sales</field>
+        <field name="sequence">1</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+    <record id="privilege_ufi_operations" model="res.groups.privilege">
+        <field name="name">UFI Operations</field>
+        <field name="sequence">2</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+    <record id="privilege_ufi_driver" model="res.groups.privilege">
+        <field name="name">UFI Drivers</field>
+        <field name="sequence">3</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+    <record id="privilege_ufi_yard" model="res.groups.privilege">
+        <field name="name">UFI Yard</field>
+        <field name="sequence">4</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+    <record id="privilege_ufi_accounts" model="res.groups.privilege">
+        <field name="name">UFI Accounts</field>
+        <field name="sequence">5</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+    <record id="privilege_ufi_management" model="res.groups.privilege">
+        <field name="name">UFI Management</field>
+        <field name="sequence">6</field>
+        <field name="category_id" ref="module_category_ufi"/>
+    </record>
+
+    <record id="group_ufi_sales" model="res.groups">
+        <field name="name">Sales</field>
+        <field name="privilege_id" ref="privilege_ufi_sales"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_operations" model="res.groups">
+        <field name="name">Operations</field>
+        <field name="privilege_id" ref="privilege_ufi_operations"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_driver" model="res.groups">
+        <field name="name">Driver (my trips only)</field>
+        <field name="privilege_id" ref="privilege_ufi_driver"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_yard" model="res.groups">
+        <field name="name">Yard gate and yard team</field>
+        <field name="privilege_id" ref="privilege_ufi_yard"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_accounts" model="res.groups">
+        <field name="name">Accounts</field>
+        <field name="privilege_id" ref="privilege_ufi_accounts"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_management" model="res.groups">
+        <field name="name">Management (read only, all menus)</field>
+        <field name="sequence">10</field>
+        <field name="privilege_id" ref="privilege_ufi_management"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+    </record>
+    <record id="group_ufi_admin" model="res.groups">
+        <field name="name">Administrator (all menus and Settings)</field>
+        <field name="sequence">20</field>
+        <field name="privilege_id" ref="privilege_ufi_management"/>
+        <field name="implied_ids" eval="[Command.link(ref('group_ufi_management')), Command.link(ref('group_ufi_sales')),
+                                         Command.link(ref('group_ufi_operations')), Command.link(ref('group_ufi_yard')),
+                                         Command.link(ref('group_ufi_accounts'))]"/>
+        <field name="user_ids" eval="[Command.link(ref('base.user_root')), Command.link(ref('base.user_admin'))]"/>
+    </record>
+</odoo>

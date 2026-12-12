@@ -1,0 +1,339 @@
+from datetime import timedelta
+
+from odoo import Command, fields
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests import tagged
+
+from odoo.addons.account.tests.common import AccountTestInvoicingCommon
+
+
+@tagged("post_install", "-at_install")
+class TestUfiFlow(AccountTestInvoicingCommon):
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.env.user.group_ids = [Command.link(cls.env.ref("ufi_shipping.group_ufi_admin").id)]
+        env = cls.env
+        company = cls.company_data["company"]
+        Account = env["account.account"]
+        cls.wip = Account.create({"name": "Shipment costs in progress", "code": "149001",
+                                  "account_type": "asset_current"})
+        cls.freight_cost = Account.create({"name": "Ocean freight cost", "code": "500001",
+                                           "account_type": "expense_direct_cost"})
+        cls.unrecovered = Account.create({"name": "Penalties and dead freight", "code": "500007",
+                                          "account_type": "expense_direct_cost"})
+        company.write({
+            "ufi_wip_account_id": cls.wip.id,
+            "ufi_freight_cost_account_id": cls.freight_cost.id,
+            "ufi_unrecovered_account_id": cls.unrecovered.id,
+            "ufi_wip_journal_id": cls.company_data["default_journal_misc"].id,
+            "ufi_parking_free_days": 5,
+            "ufi_parking_rate": 1000,
+        })
+        Partner = env["res.partner"]
+        cls.cust_a = Partner.create({"name": "Tokyo Investments", "email": "a@example.com"})
+        cls.cust_b = Partner.create({"name": "Uni Tokyo"})
+        cls.cust_c = Partner.create({"name": "Karachi Motors"})
+        cls.carrier = Partner.create({"name": "JAAFlogi", "ufi_is_carrier": True})
+        cls.eaa = Partner.create({"name": "EAA", "ufi_is_inspection_company": True})
+        cls.port = env["ufi.port"].create({"name": "Karachi", "code": "PKKHI"})
+        cls.yard = env["ufi.yard"].create({"name": "Main yard"})
+        cls.make = env.ref("ufi_shipping.make_toyota")
+        cls.model = env["ufi.car.model"].create({"name": "Corolla", "make_id": cls.make.id})
+        cls.truck = env["ufi.fleet.unit"].create({"code": "TK-03", "unit_type": "rigid", "capacity_cars": 6,
+                                                  "trailer_type": "car_carrier"})
+        cls.head = env["ufi.fleet.unit"].create({"code": "TH-02", "unit_type": "head"})
+        cls.trailer = env["ufi.fleet.unit"].create({"code": "TL-05", "unit_type": "trailer",
+                                                    "trailer_type": "car_carrier", "capacity_cars": 6})
+        cls.driver = env["ufi.driver"].create({"name": "Sato"})
+        cls.driver2 = env["ufi.driver"].create({"name": "Tanaka"})
+
+    # helpers -------------------------------------------------------------
+    def _car(self, partner, chassis, in_yard=True, days_ago=1):
+        car = self.env["ufi.vehicle"].create({
+            "chassis_number": chassis, "partner_id": partner.id, "make_id": self.make.id,
+            "model_id": self.model.id, "destination_port_id": self.port.id, "export_papers_ready": True})
+        if in_yard:
+            stay = self.env["ufi.yard.stay"].create({"vehicle_id": car.id, "yard_id": self.yard.id})
+            stay.action_check_in(slot="A-1")
+            stay.checkin_date = fields.Datetime.now() - timedelta(days=days_ago)
+        return car
+
+    def _booking(self, **vals):
+        values = {"carrier_id": self.carrier.id, "carrier_reference": "JAAF-123", "pod_id": self.port.id,
+                  "cutoff": fields.Datetime.now() + timedelta(days=5), "container_size": "40"}
+        values.update(vals)
+        return self.env["ufi.booking"].create(values)
+
+    def _scan(self, booking, chassis):
+        self.env["ufi.vanning.scan"].create({"booking_id": booking.id, "chassis_number": chassis}).action_scan()
+
+    def _post_carrier_bill_to_wip(self, booking, amount):
+        bill = self.env["account.move"].create({
+            "move_type": "in_invoice", "partner_id": self.carrier.id,
+            "invoice_date": fields.Date.today(),
+            "invoice_line_ids": [Command.create({
+                "name": f"Freight {booking.carrier_reference}", "quantity": 1, "price_unit": amount,
+                "account_id": self.wip.id, "tax_ids": [Command.clear()], "ufi_booking_id": booking.id})],
+        })
+        bill.action_post()
+        return bill
+
+    # tests ---------------------------------------------------------------
+    def test_numbers(self):
+        trip = self.env["ufi.trip"].create({"trip_type": "truck"})
+        pickup = self.env["ufi.trip"].create({"trip_type": "pickup"})
+        dray = self.env["ufi.trip"].create({"trip_type": "drayage"})
+        yy = fields.Date.today().strftime("%y")
+        self.assertTrue(trip.name.startswith(f"TRP-{yy}-"))
+        self.assertTrue(pickup.name.startswith(f"PU-{yy}-"))
+        self.assertTrue(dray.name.startswith(f"DRY-{yy}-"))
+        self.assertTrue(self.driver.code.startswith("DRV-"))
+        self.assertTrue(self._booking().name.startswith(f"BKG-{yy}-"))
+
+    def test_shared_container_wip_invoice_profit(self):
+        booking = self._booking(max_cars=7)
+        booking.action_confirm()
+        self._post_carrier_bill_to_wip(booking, 70000)
+        self.assertAlmostEqual(booking.wip_balance, 70000)
+
+        booking.customer_line_ids = [
+            Command.create({"partner_id": self.cust_a.id, "mode": "per_car", "freight_price": 20000}),
+            Command.create({"partner_id": self.cust_b.id, "mode": "per_car", "freight_price": 20000,
+                            "doc_fee": 3000}),
+        ]
+        cars = self._car(self.cust_a, "CHA1", days_ago=9) | self._car(self.cust_a, "CHA2") \
+            | self._car(self.cust_a, "CHA3") | self._car(self.cust_b, "CHB1") | self._car(self.cust_b, "CHB2")
+        self._car(self.cust_c, "CHC1")  # other customer: must not be proposed
+        booking.action_propose_cars()
+        self.assertEqual(booking.vehicle_ids, cars)
+        self.assertEqual(booking.free_places, 2)
+
+        with self.assertRaises(UserError):
+            self._scan(booking, "CHC1")  # not on the plan
+        for chassis in ("CHA1", "CHA2", "CHA3", "CHB1"):
+            self._scan(booking, chassis)
+        booking.write({"container_number": "MSKU1234567", "seal_number": "S-99"})
+        with self.assertRaises(UserError):
+            booking.action_close_vanning()  # CHB2 not scanned
+        self._scan(booking, "CHB2")
+        booking.action_close_vanning()
+
+        self.assertEqual(set(cars.mapped("state")), {"vanned"})
+        self.assertFalse(any(cars.mapped("current_stay_id")))
+        freight = booking.charge_ids.filtered(lambda c: c.service_type == "freight")
+        self.assertEqual(len(freight), 5)
+        self.assertEqual(freight.product_id.ufi_container_size, "40")
+        self.assertEqual(len(booking.charge_ids.filtered(lambda c: c.service_type == "doc_fee")), 1)
+        # 70000 / 7 places = 10000 per place, 5 loaded
+        self.assertAlmostEqual(booking.wip_balance, 20000)
+        booking.action_sail()
+        self.assertAlmostEqual(booking.wip_balance, 0)
+
+        invoices = booking.charge_ids.action_create_invoices()
+        moves = self.env["account.move"].search(invoices["domain"])
+        self.assertEqual(len(moves), 2)
+        self.assertEqual(set(booking.charge_ids.mapped("state")), {"invoiced"})
+        with self.assertRaises(UserError):
+            booking.charge_ids.action_create_invoices()  # a line can be invoiced only once
+        inv_a = moves.filtered(lambda m: m.partner_id == self.cust_a)
+        self.assertEqual(len(inv_a.invoice_line_ids.filtered(lambda l: l.display_type == "line_section")), 3)
+        moves.action_post()
+
+        self.env.flush_all()
+        booking.invalidate_recordset()
+        self.assertAlmostEqual(booking.revenue, 103000)
+        self.assertAlmostEqual(booking.cost, 70000)
+        self.assertAlmostEqual(booking.profit, 33000)
+        car = cars.filtered(lambda c: c.chassis_number == "CHA1")
+        self.assertAlmostEqual(car.revenue, 20000)
+        self.assertAlmostEqual(car.cost, 10000)
+
+        # B/L: unpaid invoices block release for non-admins
+        booking.bl_number = "BL-1"
+        booking.action_export_done()
+        booking.action_issue_bl()
+        self.assertEqual(set(cars.mapped("state")), {"bl"})
+        ops_user = self.env["res.users"].create({
+            "name": "Ops", "login": "ops_user",
+            "group_ids": [Command.set([self.env.ref("ufi_shipping.group_ufi_operations").id,
+                                       self.env.ref("account.group_account_invoice").id])],
+            "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+        with self.assertRaises(UserError):
+            booking.with_user(ops_user).action_release_bl()
+        booking.action_release_bl()  # admin approves early release
+        self.assertEqual(booking.bl_release_approved_by, self.env.user)
+        self.assertEqual(set(cars.mapped("state")), {"transit"})
+        booking.action_done()
+        self.assertEqual(set(cars.mapped("state")), {"closed"})
+
+    def test_booking_rules(self):
+        booking = self._booking(max_cars=4)
+        booking.action_confirm()
+        with self.assertRaises(ValidationError):
+            booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 0})]
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "mode": "whole",
+                                                     "freight_price": 150000})]
+        with self.assertRaises(ValidationError):
+            booking.customer_line_ids = [Command.create({"partner_id": self.cust_b.id, "freight_price": 1})]
+        cars = self.env["ufi.vehicle"]
+        for i in range(5):
+            cars |= self._car(self.cust_a, f"W{i}")
+        with self.assertRaises(ValidationError):
+            cars.write({"booking_id": booking.id})
+        with self.assertRaises(ValidationError):
+            self._car(self.cust_b, "NOTCUST").booking_id = booking
+        with self.assertRaises(ValidationError):
+            self._booking(max_cars=8)
+
+    def test_failed_inspection_still_loads(self):
+        booking = self._booking(max_cars=2)
+        booking.action_confirm()
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "mode": "whole",
+                                                     "freight_price": 150000, "vanning_price": 20000})]
+        car = self._car(self.cust_a, "FAIL1")
+        insp = self.env["ufi.inspection"].create({"vehicle_id": car.id, "inspection_company_id": self.eaa.id,
+                                                  "customer_price": 5000})
+        insp.action_set_failed()
+        self.assertTrue(car.inspection_failed)
+        self.assertEqual(insp.charge_id.amount, 5000)
+        car.booking_id = booking
+        self.assertEqual(booking.failed_inspection_count, 1)
+        self._scan(booking, "FAIL1")
+        booking.write({"container_number": "C1", "seal_number": "S1"})
+        booking.action_close_vanning()
+        self.assertEqual(car.state, "vanned")
+        # whole container: freight and vanning once per container, no car on the line
+        whole = booking.charge_ids.filtered(lambda c: c.service_type in ("freight", "vanning"))
+        self.assertEqual(len(whole), 2)
+        self.assertFalse(whole.vehicle_id)
+        # no WIP posted: release is skipped with a note, nothing breaks
+        self.assertAlmostEqual(booking.wip_balance, 0)
+
+    def test_truck_trip_split_and_availability(self):
+        cars = [self._car(p, f"T{i}", in_yard=False)
+                for i, p in enumerate([self.cust_a, self.cust_a, self.cust_b, self.cust_b, self.cust_c])]
+        start = fields.Datetime.now()
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "truck", "driver_id": self.driver.id, "truck_id": self.truck.id,
+            "date_start": start, "date_end": start + timedelta(hours=5),
+            "line_ids": [Command.create({"vehicle_id": c.id, "charge": 8000, "to_yard_id": self.yard.id})
+                         for c in cars],
+            "cost_ids": [Command.create({"cost_type": "fuel", "amount": 5000}),
+                         Command.create({"cost_type": "toll", "amount": 2500})],
+        })
+        trip.action_plan()
+        self.assertEqual(len(self.env["ufi.yard.stay"].search([("source_trip_id", "=", trip.id)])), 5)
+        self.assertAlmostEqual(trip.line_ids[0].cost_share, 1500)
+        # second trip for the same truck at the same time is blocked
+        with self.assertRaises(ValidationError):
+            self.env["ufi.trip"].create({
+                "trip_type": "truck", "driver_id": self.driver2.id, "truck_id": self.truck.id,
+                "date_start": start + timedelta(hours=1), "date_end": start + timedelta(hours=3),
+                "line_ids": [Command.create({"vehicle_id": cars[0].id})]}).action_plan()
+        trip.action_picked_up()
+        # gate check-in of all cars delivers the trip
+        for car in cars:
+            self.env["ufi.yard.checkin"].create({"chassis_number": car.chassis_number,
+                                                 "yard_id": self.yard.id}).action_check_in()
+        self.assertEqual(trip.state, "delivered")
+        trip.action_done()
+        self.assertEqual(len(trip.charge_ids), 5)
+        self.assertEqual(trip.charge_ids.partner_id, self.cust_a | self.cust_b | self.cust_c)
+        self.assertEqual(set(c.state for c in cars), {"in_yard"})
+
+    def test_expired_shaken_and_coupling(self):
+        self.trailer.shaken_expiry = fields.Date.today() - timedelta(days=1)
+        car = self._car(self.cust_a, "EXP1", in_yard=False)
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "truck", "driver_id": self.driver.id, "head_id": self.head.id,
+            "trailer_id": self.trailer.id, "line_ids": [Command.create({"vehicle_id": car.id})]})
+        with self.assertRaises(ValidationError):
+            trip.action_plan()
+        self.trailer.shaken_expiry = False
+        trip.action_plan()
+        self.assertEqual(self.trailer.trip_count, 1)
+
+    def test_pickup_marks_car(self):
+        car = self.env["ufi.vehicle"].create({"chassis_number": "PU1", "partner_id": self.cust_a.id,
+                                              "make_id": self.make.id, "model_id": self.model.id})
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "pickup", "driver_id": self.driver.id, "outbound_travel": "train",
+            "line_ids": [Command.create({"vehicle_id": car.id, "charge": 6000, "to_yard_id": self.yard.id})],
+            "cost_ids": [Command.create({"cost_type": "travel", "amount": 3000}),
+                         Command.create({"cost_type": "plates", "amount": 750, "vehicle_id": car.id})]})
+        trip.action_plan()
+        trip.action_picked_up()
+        self.assertEqual(car.state, "pickup")
+        self.assertAlmostEqual(trip.line_ids.cost_share, 3750)
+
+    def test_make_model_required(self):
+        car = self.env["ufi.vehicle"].create({"chassis_number": "NOMAKE", "partner_id": self.cust_a.id})
+        with self.assertRaises(UserError):
+            car.state = "in_yard"
+
+    def test_yard_parking_unexpected_duplicate(self):
+        car = self._car(self.cust_a, "PARK1", days_ago=8)
+        car.current_stay_id.action_check_out()
+        charge = car.charge_ids.filtered(lambda c: c.service_type == "parking")
+        self.assertEqual(charge.quantity, 3)
+        self.assertAlmostEqual(charge.amount, 3000)
+        # unexpected car is flagged, duplicate refused
+        self.env["ufi.yard.checkin"].create({"chassis_number": "NEW1", "yard_id": self.yard.id,
+                                             "partner_id": self.cust_b.id, "make_id": self.make.id,
+                                             "model_id": self.model.id}).action_check_in()
+        new_car = self.env["ufi.vehicle"].search([("chassis_number", "=", "NEW1")])
+        self.assertTrue(new_car.current_stay_id.unexpected)
+        with self.assertRaises(UserError):
+            self.env["ufi.yard.checkin"].create({"chassis_number": "NEW1", "yard_id": self.yard.id}).action_check_in()
+
+    def test_demurrage(self):
+        booking = self._booking(max_cars=2, customer_free_days=7, demurrage_rate=5000,
+                                container_out_date=fields.Date.today() - timedelta(days=10),
+                                container_return_date=fields.Date.today())
+        booking.action_confirm()
+        booking.customer_line_ids = [
+            Command.create({"partner_id": self.cust_a.id, "freight_price": 1}),
+            Command.create({"partner_id": self.cust_b.id, "freight_price": 1})]
+        (self._car(self.cust_a, "D1") | self._car(self.cust_b, "D2")).write({"booking_id": booking.id})
+        booking.action_create_demurrage()
+        dem = booking.charge_ids.filtered(lambda c: c.service_type == "demurrage")
+        self.assertAlmostEqual(sum(dem.mapped("amount")), 15000)
+        self.assertEqual(dem.partner_id, self.cust_a | self.cust_b)
+
+    def test_roro(self):
+        booking = self._booking(booking_type="roro", max_cars=0)
+        booking.action_confirm()
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 90000})]
+        car = self._car(self.cust_a, "RORO1")
+        car.write({"shipping_method": "roro", "booking_id": booking.id})
+        with self.assertRaises(UserError):
+            booking.action_close_vanning()
+        car.terminal_receipt = "TR-1"
+        booking.action_close_vanning()
+        self.assertEqual(car.state, "vanned")
+        self.assertEqual(booking.charge_ids.service_type, "roro_freight")
+
+    def test_driver_sees_own_trips(self):
+        user = self.env["res.users"].create({
+            "name": "Driver Sato", "login": "drv_sato",
+            "group_ids": [Command.set([self.env.ref("ufi_shipping.group_ufi_driver").id])],
+            "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+        self.driver.user_id = user
+        mine = self.env["ufi.trip"].create({"trip_type": "pickup", "driver_id": self.driver.id})
+        self.env["ufi.trip"].create({"trip_type": "pickup", "driver_id": self.driver2.id})
+        self.assertEqual(self.env["ufi.trip"].with_user(user).search([]), mine)
+        with self.assertRaises(AccessError):
+            self.env["ufi.booking"].with_user(user).create({"carrier_id": self.carrier.id, "pod_id": self.port.id})
+
+    def test_complaint_sla(self):
+        cat = self.env.ref("ufi_shipping.complaint_cat_delay")
+        c = self.env["ufi.complaint"].create({"subject": "Late", "partner_id": self.cust_a.id,
+                                              "category_id": cat.id})
+        self.assertTrue(c.name.startswith("CMP-"))
+        self.assertTrue(c.sla_deadline)
+        c.sla_deadline = fields.Datetime.now() - timedelta(hours=1)
+        self.assertTrue(c.overdue)
+        self.env["ufi.complaint"]._cron_alert_overdue()
+        self.assertTrue(c.activity_ids)

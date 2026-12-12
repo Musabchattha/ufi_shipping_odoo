@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_yard_stay_view_list" model="ir.ui.view">
+        <field name="name">ufi.yard.stay.list</field>
+        <field name="model">ufi.yard.stay</field>
+        <field name="arch" type="xml">
+            <list decoration-warning="unexpected" decoration-muted="state in ('out', 'cancel')">
+                <field name="vehicle_id"/>
+                <field name="partner_id"/>
+                <field name="yard_id"/>
+                <field name="zone_id" optional="show"/>
+                <field name="slot"/>
+                <field name="state" widget="badge"/>
+                <field name="expected_date" optional="show"/>
+                <field name="source_trip_id" optional="show"/>
+                <field name="checkin_date"/>
+                <field name="checkout_date" optional="hide"/>
+                <field name="days_parked"/>
+                <field name="free_days" optional="show"/>
+                <field name="chargeable_days"/>
+                <field name="unexpected" optional="show"/>
+                <button name="action_check_out" type="object" string="Check out" icon="fa-sign-out" invisible="state != 'in'"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_yard_stay_view_form" model="ir.ui.view">
+        <field name="name">ufi.yard.stay.form</field>
+        <field name="model">ufi.yard.stay</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_check_in" type="object" string="Check in" class="btn-primary" invisible="state != 'expected'"/>
+                    <button name="action_check_out" type="object" string="Check out" invisible="state != 'in'"/>
+                    <field name="state" widget="statusbar" statusbar_visible="expected,in,out"/>
+                </header>
+                <sheet>
+                    <widget name="web_ribbon" title="Unexpected" bg_color="text-bg-warning" invisible="not unexpected"/>
+                    <group>
+                        <group>
+                            <field name="vehicle_id"/>
+                            <field name="partner_id"/>
+                            <field name="yard_id"/>
+                            <field name="zone_id"/>
+                            <field name="slot"/>
+                            <field name="source_trip_id"/>
+                        </group>
+                        <group>
+                            <field name="expected_date"/>
+                            <field name="checkin_date"/>
+                            <field name="checkout_date"/>
+                            <field name="free_days"/>
+                            <field name="daily_rate"/>
+                            <field name="days_parked"/>
+                            <field name="chargeable_days"/>
+                            <field name="parking_charge_id"/>
+                            <field name="unexpected"/>
+                        </group>
+                    </group>
+                    <field name="condition_notes" placeholder="Condition and damage at check-in. Attach photos in the chatter."/>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="ufi_yard_stay_view_search" model="ir.ui.view">
+        <field name="name">ufi.yard.stay.search</field>
+        <field name="model">ufi.yard.stay</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="vehicle_id"/>
+                <field name="partner_id"/>
+                <field name="yard_id"/>
+                <filter name="expected" string="Expected arrivals" domain="[('state', '=', 'expected')]"/>
+                <filter name="in" string="In yard" domain="[('state', '=', 'in')]"/>
+                <filter name="unexpected" string="Unexpected" domain="[('unexpected', '=', True)]"/>
+                <group>
+                    <filter name="group_yard" string="Yard" context="{'group_by': 'yard_id'}"/>
+                    <filter name="group_partner" string="Customer" context="{'group_by': 'partner_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_ufi_yard_expected" model="ir.actions.act_window">
+        <field name="name">Expected arrivals</field>
+        <field name="res_model">ufi.yard.stay</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_expected': 1}</field>
+    </record>
+    <record id="action_ufi_yard_parked" model="ir.actions.act_window">
+        <field name="name">Cars in yard (parking)</field>
+        <field name="res_model">ufi.yard.stay</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_in': 1, 'search_default_group_yard': 1}</field>
+    </record>
+    <record id="action_ufi_yard_checkin" model="ir.actions.act_window">
+        <field name="name">Gate check-in</field>
+        <field name="res_model">ufi.yard.checkin</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+</odoo>

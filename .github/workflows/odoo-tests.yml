@@ -1,0 +1,42 @@
+name: Install and test on Odoo 19
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  odoo19:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+          POSTGRES_DB: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: addons
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libldap2-dev libsasl2-dev libpq-dev
+      - name: Get Odoo 19 (Community)
+        run: git clone --depth 1 --branch 19.0 https://github.com/odoo/odoo.git odoo
+      - name: Python packages
+        run: |
+          sed 's/^psycopg2==.*/psycopg2-binary/' odoo/requirements.txt > req.txt
+          pip install -r req.txt
+      - name: Install UFI Shipping and run its tests
+        run: |
+          python odoo/odoo-bin -d ufi_ci --db_host=localhost --db_user=odoo --db_password=odoo \
+            --addons-path=odoo/addons,addons --stop-after-init -i ufi_shipping \
+            --test-enable --test-tags /ufi_shipping --log-level=info 2>&1 | tee odoo.log
+          grep -q "0 failed, 0 error(s)" odoo.log
+          ! grep -E " (ERROR|CRITICAL) " odoo.log

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_charge_invoice_wizard_form" model="ir.ui.view">
+        <field name="name">ufi.charge.invoice.wizard.form</field>
+        <field name="model">ufi.charge.invoice.wizard</field>
+        <field name="arch" type="xml">
+            <form>
+                <p>One draft invoice per customer. Lines are grouped by car. Each line can be invoiced only once.</p>
+                <group>
+                    <field name="partner_id" placeholder="All customers"/>
+                    <field name="booking_id"/>
+                    <field name="date_to"/>
+                </group>
+                <footer>
+                    <button name="action_create" type="object" string="Create invoices" class="btn-primary"/>
+                    <button special="cancel" string="Cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="ufi_yard_checkin_form" model="ir.ui.view">
+        <field name="name">ufi.yard.checkin.form</field>
+        <field name="model">ufi.yard.checkin</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="chassis_number" placeholder="Type or scan the chassis number"/>
+                    <field name="yard_id"/>
+                    <field name="zone_id"/>
+                    <field name="slot"/>
+                    <field name="condition_notes"/>
+                    <field name="partner_id"/>
+                    <field name="make_id" invisible="not partner_id"/>
+                    <field name="model_id" invisible="not partner_id"/>
+                </group>
+                <footer>
+                    <button name="action_check_in" type="object" string="Check in" class="btn-primary"/>
+                    <button special="cancel" string="Close"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="ufi_vanning_scan_form" model="ir.ui.view">
+        <field name="name">ufi.vanning.scan.form</field>
+        <field name="model">ufi.vanning.scan</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="booking_id" readonly="1"/>
+                    <field name="chassis_number" placeholder="Scan the chassis number"/>
+                    <label for="loaded_count" string="Loaded"/>
+                    <div><field name="loaded_count" class="oe_inline"/> of <field name="car_count" class="oe_inline"/></div>
+                </group>
+                <footer>
+                    <button name="action_scan" type="object" string="Confirm scan" class="btn-primary"/>
+                    <button special="cancel" string="Done"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

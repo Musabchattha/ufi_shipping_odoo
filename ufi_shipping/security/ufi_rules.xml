@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <!-- Drivers see only their own trips. Everyone else in UFI sees all trips. -->
+        <record id="rule_trip_driver_own" model="ir.rule">
+            <field name="name">UFI trips: drivers see their own trips</field>
+            <field name="model_id" ref="model_ufi_trip"/>
+            <field name="domain_force">[('driver_id.user_id', '=', user.id)]</field>
+            <field name="groups" eval="[Command.link(ref('group_ufi_driver'))]"/>
+        </record>
+        <record id="rule_trip_all" model="ir.rule">
+            <field name="name">UFI trips: office roles see all trips</field>
+            <field name="model_id" ref="model_ufi_trip"/>
+            <field name="domain_force">[(1, '=', 1)]</field>
+            <field name="groups" eval="[Command.link(ref('group_ufi_operations')), Command.link(ref('group_ufi_management')),
+                                        Command.link(ref('group_ufi_accounts')), Command.link(ref('group_ufi_yard')),
+                                        Command.link(ref('group_ufi_sales'))]"/>
+        </record>
+        <record id="rule_booking_company" model="ir.rule">
+            <field name="name">UFI bookings: multi-company</field>
+            <field name="model_id" ref="model_ufi_booking"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="rule_vehicle_company" model="ir.rule">
+            <field name="name">UFI cars: multi-company</field>
+            <field name="model_id" ref="model_ufi_vehicle"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+        <record id="rule_charge_company" model="ir.rule">
+            <field name="name">UFI lines to invoice: multi-company</field>
+            <field name="model_id" ref="model_ufi_charge"/>
+            <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        </record>
+    </data>
+</odoo>

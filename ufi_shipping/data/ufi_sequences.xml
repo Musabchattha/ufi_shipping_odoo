@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="seq_ufi_booking" model="ir.sequence">
+            <field name="name">UFI booking</field>
+            <field name="code">ufi.booking</field>
+            <field name="prefix">BKG-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
+        <record id="seq_ufi_trip_truck" model="ir.sequence">
+            <field name="name">UFI truck trip</field>
+            <field name="code">ufi.trip.truck</field>
+            <field name="prefix">TRP-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
+        <record id="seq_ufi_trip_pickup" model="ir.sequence">
+            <field name="name">UFI auction pickup</field>
+            <field name="code">ufi.trip.pickup</field>
+            <field name="prefix">PU-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
+        <record id="seq_ufi_trip_drayage" model="ir.sequence">
+            <field name="name">UFI drayage</field>
+            <field name="code">ufi.trip.drayage</field>
+            <field name="prefix">DRY-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
+        <record id="seq_ufi_driver" model="ir.sequence">
+            <field name="name">UFI driver</field>
+            <field name="code">ufi.driver</field>
+            <field name="prefix">DRV-</field>
+            <field name="padding">3</field>
+            <field name="company_id" eval="False"/>
+        </record>
+        <record id="seq_ufi_complaint" model="ir.sequence">
+            <field name="name">UFI complaint</field>
+            <field name="code">ufi.complaint</field>
+            <field name="prefix">CMP-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
+    </data>
+</odoo>

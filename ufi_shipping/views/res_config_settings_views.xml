@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_ufi" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.ufi</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="UFI Shipping" string="UFI Shipping" name="ufi_shipping" groups="ufi_shipping.group_ufi_admin">
+                    <block title="Shipment costs and WIP" name="ufi_wip">
+                        <setting string="WIP and freight accounts" help="Carrier costs of bookings made ahead wait in WIP until cars are loaded.">
+                            <div class="content-group">
+                                <div class="row mt8"><label for="ufi_wip_account_id" class="col-lg-5"/><field name="ufi_wip_account_id"/></div>
+                                <div class="row"><label for="ufi_freight_cost_account_id" class="col-lg-5"/><field name="ufi_freight_cost_account_id"/></div>
+                                <div class="row"><label for="ufi_unrecovered_account_id" class="col-lg-5"/><field name="ufi_unrecovered_account_id"/></div>
+                                <div class="row"><label for="ufi_accrued_cost_account_id" class="col-lg-5"/><field name="ufi_accrued_cost_account_id"/></div>
+                                <div class="row"><label for="ufi_wip_journal_id" class="col-lg-5"/><field name="ufi_wip_journal_id"/></div>
+                            </div>
+                        </setting>
+                    </block>
+                    <block title="Yard and fleet" name="ufi_yard">
+                        <setting string="Parking" help="Defaults when the customer has no own terms.">
+                            <div class="content-group">
+                                <div class="row mt8"><label for="ufi_parking_free_days" class="col-lg-5"/><field name="ufi_parking_free_days"/></div>
+                                <div class="row"><label for="ufi_parking_rate" class="col-lg-5"/><field name="ufi_parking_rate"/></div>
+                            </div>
+                        </setting>
+                        <setting string="Warnings">
+                            <div class="content-group">
+                                <div class="row mt8"><label for="ufi_vanning_check_days" class="col-lg-5"/><field name="ufi_vanning_check_days"/></div>
+                                <div class="row"><label for="ufi_licence_warning_days" class="col-lg-5"/><field name="ufi_licence_warning_days"/></div>
+                            </div>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_ufi_settings" model="ir.actions.act_window">
+        <field name="name">UFI settings</field>
+        <field name="res_model">res.config.settings</field>
+        <field name="view_mode">form</field>
+        <field name="context">{'module': 'ufi_shipping', 'bin_size': False}</field>
+    </record>
+</odoo>

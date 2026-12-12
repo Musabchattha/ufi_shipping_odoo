@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Ports -->
+    <record id="ufi_port_view_list" model="ir.ui.view">
+        <field name="name">ufi.port.list</field>
+        <field name="model">ufi.port</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="name"/>
+                <field name="code"/>
+                <field name="country_id"/>
+                <field name="roro_service"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_ufi_port" model="ir.actions.act_window">
+        <field name="name">Ports</field>
+        <field name="res_model">ufi.port</field>
+        <field name="view_mode">list</field>
+    </record>
+
+    <!-- Vessels -->
+    <record id="ufi_vessel_view_list" model="ir.ui.view">
+        <field name="name">ufi.vessel.list</field>
+        <field name="model">ufi.vessel</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="name"/>
+                <field name="carrier_id"/>
+                <field name="imo"/>
+                <field name="is_roro"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_ufi_vessel" model="ir.actions.act_window">
+        <field name="name">Vessels</field>
+        <field name="res_model">ufi.vessel</field>
+        <field name="view_mode">list</field>
+    </record>
+
+    <!-- Yards -->
+    <record id="ufi_yard_view_list" model="ir.ui.view">
+        <field name="name">ufi.yard.list</field>
+        <field name="model">ufi.yard</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="code"/>
+                <field name="address"/>
+                <field name="capacity"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_yard_view_form" model="ir.ui.view">
+        <field name="name">ufi.yard.form</field>
+        <field name="model">ufi.yard</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <field name="name"/>
+                        <field name="code"/>
+                        <field name="address"/>
+                        <field name="capacity"/>
+                    </group>
+                    <field name="zone_ids">
+                        <list editable="bottom">
+                            <field name="name"/>
+                            <field name="capacity"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_yard" model="ir.actions.act_window">
+        <field name="name">Yards and zones</field>
+        <field name="res_model">ufi.yard</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <!-- Car makes and models -->
+    <record id="ufi_car_make_view_list" model="ir.ui.view">
+        <field name="name">ufi.car.make.list</field>
+        <field name="model">ufi.car.make</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_car_make_view_form" model="ir.ui.view">
+        <field name="name">ufi.car.make.form</field>
+        <field name="model">ufi.car.make</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group><field name="name"/></group>
+                    <field name="model_ids">
+                        <list editable="bottom">
+                            <field name="name"/>
+                            <field name="size"/>
+                        </list>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_car_make" model="ir.actions.act_window">
+        <field name="name">Car makes and models</field>
+        <field name="res_model">ufi.car.make</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <!-- Rate sheet -->
+    <record id="ufi_rate_sheet_view_list" model="ir.ui.view">
+        <field name="name">ufi.rate.sheet.list</field>
+        <field name="model">ufi.rate.sheet</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="carrier_id"/>
+                <field name="port_id"/>
+                <field name="container_size"/>
+                <field name="date_from"/>
+                <field name="date_to"/>
+                <field name="cost"/>
+                <field name="price"/>
+                <field name="currency_id" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_rate_sheet_view_search" model="ir.ui.view">
+        <field name="name">ufi.rate.sheet.search</field>
+        <field name="model">ufi.rate.sheet</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="carrier_id"/>
+                <field name="port_id"/>
+                <group>
+                    <filter name="group_carrier" string="Shipping line" context="{'group_by': 'carrier_id'}"/>
+                    <filter name="group_port" string="Port" context="{'group_by': 'port_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_ufi_rate_sheet" model="ir.actions.act_window">
+        <field name="name">Freight rate sheet</field>
+        <field name="res_model">ufi.rate.sheet</field>
+        <field name="view_mode">list</field>
+    </record>
+
+    <!-- Complaint categories -->
+    <record id="ufi_complaint_category_view_list" model="ir.ui.view">
+        <field name="name">ufi.complaint.category.list</field>
+        <field name="model">ufi.complaint.category</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="name"/>
+                <field name="sla_hours"/>
+                <field name="manager_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="action_ufi_complaint_category" model="ir.actions.act_window">
+        <field name="name">Complaint categories</field>
+        <field name="res_model">ufi.complaint.category</field>
+        <field name="view_mode">list</field>
+    </record>
+
+    <!-- Service products -->
+    <record id="product_template_form_ufi" model="ir.ui.view">
+        <field name="name">product.template.form.ufi</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='categ_id']" position="after">
+                <field name="ufi_service_type"/>
+                <field name="ufi_container_size" invisible="ufi_service_type != 'freight'"/>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_ufi_service_products" model="ir.actions.act_window">
+        <field name="name">Service products</field>
+        <field name="res_model">product.template</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('ufi_service_type', '!=', False)]</field>
+        <field name="context">{'default_type': 'service', 'default_list_price': 0}</field>
+        <field name="help" type="html"><p>One shared product per service. It holds only the income account,
+            cost account and tax. Prices are typed on the booking, trip or job.</p></field>
+    </record>
+
+    <!-- Partners -->
+    <record id="res_partner_form_ufi" model="ir.ui.view">
+        <field name="name">res.partner.form.ufi</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_ufi_open_vehicles" type="object" class="oe_stat_button" icon="fa-car"
+                        groups="base.group_user">
+                    <field name="ufi_vehicle_count" widget="statinfo" string="Cars"/>
+                </button>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+                <page string="UFI Shipping" name="ufi">
+                    <group>
+                        <group string="Role">
+                            <field name="ufi_is_carrier"/>
+                            <field name="ufi_is_inspection_company"/>
+                            <field name="ufi_is_auction_house"/>
+                            <field name="ufi_is_transport_vendor"/>
+                            <field name="ufi_is_lender"/>
+                        </group>
+                        <group string="Parking terms">
+                            <field name="ufi_parking_free_days"/>
+                            <field name="ufi_parking_rate"/>
+                        </group>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+    <record id="action_ufi_customers" model="ir.actions.act_window">
+        <field name="name">Customers</field>
+        <field name="res_model">res.partner</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="domain">[('customer_rank', '>', 0)]</field>
+        <field name="context">{'res_partner_search_mode': 'customer', 'default_customer_rank': 1}</field>
+    </record>
+    <record id="action_ufi_vendors" model="ir.actions.act_window">
+        <field name="name">Vendors, lines and auction houses</field>
+        <field name="res_model">res.partner</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">['|', '|', '|', '|', ('ufi_is_carrier', '=', True), ('ufi_is_inspection_company', '=', True),
+                              ('ufi_is_auction_house', '=', True), ('ufi_is_transport_vendor', '=', True), ('supplier_rank', '>', 0)]</field>
+    </record>
+</odoo>
