@@ -32,18 +32,27 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 * **Demurrage:** the booking stores the free days from the shipping line and the free days given to the customer. "Charge demurrage" bills the extra days, split per car in a shared container.
 * **Customer messages:** when the ETD or ETA changes, or a booking is loaded, gets its B/L or sails, customers with an email address get a message from the booking. Emails only go out if outgoing mail is set up in Odoo.
 
+### Screens (version 1.1)
+
+* **Dashboard > Overview:** figure tiles (cars in yard, ready with no booking, failed inspections, free car places, cut-off soon, B/L held, trips today, amount to invoice, overdue invoices, open complaints), the car journey by stage, open containers by cut-off with a space bar, today's trips, revenue and cost per month, and cars by destination. Click any figure to open the list behind it. Each person only sees the tiles their role allows.
+* **Boards (kanban)** for cars (by journey stage, with failed-inspection, repair, papers and days-in-yard badges), bookings (with a container space bar and cut-off countdown), trips (coloured by type, late trips flagged), cars in yard (by zone, with free days used), inspections and repair jobs.
+* **Forms** have buttons at the top that open related records: a car opens its trips, yard stays, inspections, repairs, lines to invoice, invoices, complaints and profit; a booking opens its cars, drayage, lines to invoice, invoices, vendor bills, profit and WIP; a customer opens cars, bookings, lines to invoice and complaints. Coloured banners and corner ribbons warn about failed inspections, open repairs, missing papers, cut-off soon or passed, B/L held and full containers.
+* **Lists** use coloured status badges, red/orange days, totals, and sensible default filters. Graph and pivot views are added for cars, bookings and lines to invoice.
+* **Sample data:** UFI Settings > Accounts and defaults > **Load sample data** fills a test database with made-up customers, 22 cars, 6 bookings, trips, inspections, repairs, complaints and lines to invoice. **Remove sample data** deletes exactly those records. No accounting entry is posted. Never use it on live.
+
+Screenshots are in [`docs/screenshots`](docs/screenshots).
+
 ### Not built yet (still to do or to confirm)
 
 * Automatic month-end accruals (Dr 500xxx / Cr Accrued Costs). The account is in Settings, but the accrual entry is still made by hand.
 * Group loans (P1.10) and payroll deductions (P1.11). These are chart-of-accounts setup, not app code.
-* A graphical dashboard with figure tiles. The Dashboard menu has the corrected lists instead.
 * Moving data from the outside developers' current module. This app adds its own new records alongside it.
 * Every point marked "(to confirm)" in the plan, such as parking, repair, customs and demurrage taxes, equal or size-based cost splits, and RoRo terminal charge accounts. These stay as settings.
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 17 automated tests (`ufi_shipping/tests`), which cover:
-numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, and the install step that links accounts and taxes.
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 20 automated tests (`ufi_shipping/tests`), which cover:
+numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).
 

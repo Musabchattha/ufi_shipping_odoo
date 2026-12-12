@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Databases created with demo data get the UFI sample data straight away. -->
+    <function model="ufi.sample.data" name="load"/>
+</odoo>

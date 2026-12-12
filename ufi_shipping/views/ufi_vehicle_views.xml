@@ -4,21 +4,34 @@
         <field name="name">ufi.vehicle.list</field>
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
-            <list decoration-danger="inspection_failed" multi_edit="1">
-                <field name="chassis_number"/>
-                <field name="partner_id"/>
-                <field name="make_id"/>
+            <list decoration-danger="inspection_failed" decoration-muted="state == 'closed'" multi_edit="1" sample="1">
+                <field name="chassis_number" class="fw-bold"/>
+                <field name="partner_id" widget="many2one_avatar"/>
+                <field name="make_id" optional="hide"/>
                 <field name="model_id"/>
-                <field name="state" widget="badge"/>
+                <field name="year" optional="hide" options="{'enable_formatting': false}"/>
+                <field name="color" optional="hide"/>
+                <field name="state" widget="badge"
+                       decoration-info="state in ('new', 'pickup')"
+                       decoration-primary="state in ('in_yard',)"
+                       decoration-success="state in ('ready', 'closed')"
+                       decoration-warning="state in ('vanned', 'customs', 'bl', 'payment')"
+                       decoration-muted="state == 'transit'"/>
                 <field name="destination_port_id"/>
+                <field name="shipping_method" optional="hide"/>
                 <field name="yard_id" optional="show"/>
                 <field name="yard_slot" optional="show"/>
-                <field name="inspection_result" optional="show"/>
+                <field name="waiting_days" string="Days in yard" optional="show"
+                       decoration-danger="waiting_days &gt; 7" decoration-warning="waiting_days &gt; 4"/>
+                <field name="inspection_result" widget="badge" optional="show"
+                       decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                 <field name="inspection_failed" column_invisible="1"/>
+                <field name="export_papers_ready" widget="boolean_toggle" optional="show" string="Papers"/>
                 <field name="booking_id" optional="show"/>
                 <field name="container_number" optional="hide"/>
-                <field name="purchase_status" optional="hide"/>
-                <field name="waiting_days" optional="hide"/>
+                <field name="bl_number" optional="hide"/>
+                <field name="purchase_status" widget="badge" optional="hide"/>
+                <field name="activity_ids" widget="list_activity" optional="hide"/>
             </list>
         </field>
     </record>
@@ -27,22 +40,56 @@
         <field name="name">ufi.vehicle.kanban</field>
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" sample="1" quick_create="false">
+            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban"
+                    highlight_color="color_index">
                 <field name="inspection_failed"/>
+                <field name="inspection_result"/>
+                <field name="repair_open"/>
+                <field name="booking_id"/>
+                <field name="loaded"/>
+                <field name="waiting_days"/>
+                <field name="export_papers_ready"/>
+                <field name="shipping_method"/>
+                <progressbar field="inspection_result"
+                             colors='{"passed": "success", "failed": "danger", "none": "200"}'/>
                 <templates>
+                    <t t-name="menu">
+                        <a role="menuitem" type="open" class="dropdown-item">Open</a>
+                        <field name="color_index" widget="kanban_color_picker"/>
+                    </t>
                     <t t-name="card">
-                        <div class="d-flex justify-content-between">
-                            <field name="chassis_number" class="fw-bold"/>
-                            <span t-if="record.inspection_failed.raw_value" class="badge text-bg-danger">Failed inspection</span>
+                        <div class="d-flex align-items-start justify-content-between gap-2">
+                            <div class="text-truncate">
+                                <field name="chassis_number" class="fw-bold fs-6 font-monospace"/>
+                                <div class="text-muted small">
+                                    <field name="model_id"/>
+                                    <t t-if="record.year.raw_value"> · <field name="year" options="{'enable_formatting': false}"/></t>
+                                    <t t-if="record.color.raw_value"> · <field name="color"/></t>
+                                </div>
+                            </div>
+                            <span t-if="record.shipping_method.raw_value == 'roro'" class="badge rounded-pill text-bg-info">RoRo</span>
                         </div>
-                        <div><field name="make_id"/> <field name="model_id"/></div>
-                        <field name="partner_id" class="text-muted"/>
+                        <div class="d-flex flex-wrap gap-1 my-2">
+                            <span t-if="record.inspection_failed.raw_value" class="badge text-bg-danger"><i class="fa fa-exclamation-triangle me-1"/>Failed inspection</span>
+                            <span t-elif="record.inspection_result.raw_value == 'passed'" class="badge text-bg-success"><i class="fa fa-check me-1"/>Inspected</span>
+                            <span t-if="record.repair_open.raw_value" class="badge text-bg-warning"><i class="fa fa-wrench me-1"/>Repair open</span>
+                            <span t-if="record.export_papers_ready.raw_value" class="badge text-bg-light border"><i class="fa fa-file-text-o me-1"/>Papers</span>
+                            <span t-if="record.loaded.raw_value" class="badge text-bg-primary"><i class="fa fa-cube me-1"/>Loaded</span>
+                        </div>
                         <div class="small">
-                            <field name="destination_port_id"/>
-                            <t t-if="record.booking_id.raw_value"> · <field name="booking_id"/></t>
+                            <i class="fa fa-map-marker text-muted me-1" title="Destination"/><field name="destination_port_id"/>
+                            <t t-if="record.booking_id.raw_value">
+                                <span class="text-muted mx-1">·</span><i class="fa fa-ship text-muted me-1" title="Booking"/><field name="booking_id"/>
+                            </t>
                         </div>
-                        <footer>
-                            <field name="yard_slot" class="small"/>
+                        <div t-if="record.yard_slot.raw_value" class="small">
+                            <i class="fa fa-th text-muted me-1" title="Yard slot"/><field name="yard_id"/> <field name="yard_slot"/>
+                            <span t-att-class="'ms-1 badge ' + (record.waiting_days.raw_value &gt; 7 ? 'text-bg-danger' : (record.waiting_days.raw_value &gt; 4 ? 'text-bg-warning' : 'text-bg-light border'))">
+                                <t t-esc="record.waiting_days.raw_value"/> d
+                            </span>
+                        </div>
+                        <footer class="pt-2">
+                            <field name="partner_id" widget="many2one_avatar" class="text-truncate"/>
                             <field name="activity_ids" widget="kanban_activity" class="ms-auto"/>
                         </footer>
                     </t>
@@ -60,55 +107,110 @@
                     <button name="action_mark_ready" type="object" string="Ready for vanning" class="btn-primary"
                             invisible="state != 'in_yard'"/>
                     <button name="action_export_cancel_done" type="object" string="Export cancellation done"
-                            invisible="state != 'vanned'"/>
+                            class="btn-primary" invisible="state != 'vanned'"/>
                     <button name="action_close" type="object" string="Close" invisible="state != 'transit'"/>
-                    <field name="state" widget="statusbar"/>
+                    <field name="state" widget="statusbar"
+                           statusbar_visible="new,pickup,in_yard,ready,vanned,customs,bl,payment,transit,closed"/>
                 </header>
+                <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="not inspection_failed">
+                    <i class="fa fa-exclamation-triangle" title="Warning"/>
+                    <span><b>Failed inspection.</b> The car can still be shipped: this is a warning only. See the Inspection tab.</span>
+                </div>
+                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="not repair_open">
+                    <i class="fa fa-wrench" title="Note"/><span>A repair job is still open for this car.</span>
+                </div>
+                <div class="alert alert-info mb-0 d-flex align-items-center gap-2" role="alert"
+                     invisible="state not in ('in_yard', 'ready') or export_papers_ready or shipping_method != 'container'">
+                    <i class="fa fa-file-text-o" title="Note"/><span>Export papers are not ready yet. The car cannot be marked ready for vanning.</span>
+                </div>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
-                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-money">
+                        <button name="action_ui_trips" type="object" class="oe_stat_button" icon="fa-truck">
+                            <field name="trip_count" widget="statinfo" string="Trips"/>
+                        </button>
+                        <button name="action_ui_yard_stays" type="object" class="oe_stat_button" icon="fa-th">
+                            <field name="yard_stay_count" widget="statinfo" string="Yard stays"/>
+                        </button>
+                        <button name="action_ui_inspections" type="object" class="oe_stat_button" icon="fa-search">
+                            <field name="inspection_count" widget="statinfo" string="Inspections"/>
+                        </button>
+                        <button name="action_ui_repairs" type="object" class="oe_stat_button" icon="fa-wrench"
+                                invisible="not repair_count">
+                            <field name="repair_count" widget="statinfo" string="Repairs"/>
+                        </button>
+                        <button name="action_ui_charges" type="object" class="oe_stat_button" icon="fa-list-ul"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
+                            <field name="charge_count" widget="statinfo" string="To invoice"/>
+                        </button>
+                        <button name="action_ui_invoices" type="object" class="oe_stat_button" icon="fa-pencil-square-o"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <field name="invoice_count" widget="statinfo" string="Invoices"/>
+                        </button>
+                        <button name="action_ui_complaints" type="object" class="oe_stat_button" icon="fa-comments-o"
+                                invisible="not complaint_count">
+                            <field name="complaint_count" widget="statinfo" string="Complaints"/>
+                        </button>
+                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-line-chart"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <div class="o_stat_info">
-                                <field name="profit" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_value"><field name="profit" widget="monetary"/></span>
                                 <span class="o_stat_text">Gross profit</span>
                             </div>
                         </button>
                     </div>
                     <widget name="web_ribbon" title="Failed inspection" bg_color="text-bg-danger" invisible="not inspection_failed"/>
+                    <widget name="web_ribbon" title="Loaded" bg_color="text-bg-primary" invisible="inspection_failed or not loaded"/>
+                    <widget name="web_ribbon" title="Closed" bg_color="text-bg-success" invisible="inspection_failed or loaded or state != 'closed'"/>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-secondary" invisible="active"/>
+                    <field name="active" invisible="1"/>
+                    <field name="inspection_failed" invisible="1"/>
+                    <field name="repair_open" invisible="1"/>
                     <div class="oe_title">
                         <label for="chassis_number"/>
-                        <h1><field name="chassis_number" placeholder="Chassis number"/></h1>
+                        <h1><field name="chassis_number" class="font-monospace" placeholder="e.g. NZE161-3051221"/></h1>
+                        <h4 class="text-muted fw-normal" invisible="not model_id">
+                            <field name="model_id" readonly="1" class="oe_inline" options="{'no_open': True}"/>
+                            <span invisible="not year"> · <field name="year" readonly="1" class="oe_inline" options="{'enable_formatting': false}"/></span>
+                            <span invisible="not color"> · <field name="color" readonly="1" class="oe_inline"/></span>
+                        </h4>
+                    </div>
+                    <div class="o_ufi_journey d-flex align-items-center gap-3 mb-3" invisible="not id">
+                        <span class="text-muted small text-nowrap">Journey</span>
+                        <field name="journey_progress" widget="progressbar" nolabel="1" class="flex-grow-1"/>
                     </div>
                     <group>
-                        <group string="Car">
-                            <field name="partner_id"/>
-                            <field name="make_id"/>
+                        <group string="Car and customer">
+                            <field name="partner_id" widget="many2one_avatar"/>
+                            <field name="make_id" options="{'no_create': True}"/>
                             <field name="model_id"/>
-                            <field name="year"/>
+                            <field name="year" options="{'enable_formatting': false}"/>
                             <field name="color"/>
-                            <field name="purchase_status"/>
-                        </group>
-                        <group string="Shipping">
-                            <field name="shipping_method"/>
-                            <field name="destination_port_id"/>
-                            <field name="booking_id"/>
-                            <field name="container_number"/>
-                            <field name="bl_number"/>
-                            <field name="export_papers_ready"/>
-                            <field name="export_cancel_done"/>
-                        </group>
-                        <group string="Auction">
+                            <field name="purchase_status" widget="badge"/>
                             <field name="auction_house_id"/>
                             <field name="lot_number"/>
+                        </group>
+                        <group string="Shipping">
+                            <field name="shipping_method" widget="radio" options="{'horizontal': true}"/>
+                            <field name="destination_port_id"/>
+                            <field name="booking_id"/>
+                            <field name="container_number" invisible="not container_number"/>
+                            <field name="bl_number"/>
+                            <field name="export_papers_ready" widget="boolean_toggle"/>
+                            <field name="export_cancel_done" widget="boolean_toggle"/>
                         </group>
                         <group string="Yard">
                             <field name="yard_id"/>
                             <field name="yard_slot"/>
                             <field name="checkin_date"/>
-                            <field name="waiting_days"/>
-                            <field name="inspection_result"/>
-                            <field name="inspection_failed" invisible="1"/>
-                            <field name="repair_open"/>
-                            <field name="loaded" invisible="not booking_id"/>
+                            <label for="waiting_days" string="Days in yard"/>
+                            <div><field name="waiting_days" class="oe_inline"/> days</div>
+                        </group>
+                        <group string="Inspection and loading">
+                            <field name="inspection_result" widget="badge"
+                                   decoration-success="inspection_result == 'passed'"
+                                   decoration-danger="inspection_result == 'failed'"/>
+                            <field name="loaded" invisible="not booking_id" widget="boolean_toggle"/>
+                            <field name="loading_sequence" invisible="not booking_id"/>
                             <field name="terminal_receipt" invisible="shipping_method != 'roro'"/>
                         </group>
                     </group>
@@ -117,69 +219,81 @@
                             <field name="trip_line_ids" readonly="1">
                                 <list>
                                     <field name="trip_id"/>
-                                    <field name="trip_type"/>
+                                    <field name="trip_type" widget="badge"/>
                                     <field name="from_location"/>
                                     <field name="to_location"/>
-                                    <field name="charge"/>
-                                    <field name="cost_share"/>
+                                    <field name="charge" sum="Total"/>
+                                    <field name="cost_share" sum="Total"/>
                                     <field name="damage_notes"/>
                                 </list>
                             </field>
                         </page>
                         <page string="Yard" name="yard">
                             <field name="yard_stay_ids" readonly="1">
-                                <list>
+                                <list decoration-muted="state in ('out', 'cancel')">
                                     <field name="yard_id"/>
                                     <field name="slot"/>
-                                    <field name="state"/>
+                                    <field name="state" widget="badge" decoration-success="state == 'in'" decoration-info="state == 'expected'"/>
                                     <field name="checkin_date"/>
                                     <field name="checkout_date"/>
                                     <field name="days_parked"/>
-                                    <field name="chargeable_days"/>
+                                    <field name="chargeable_days" decoration-danger="chargeable_days &gt; 0"/>
                                     <field name="unexpected"/>
                                 </list>
                             </field>
                         </page>
                         <page string="Inspection and repair" name="inspection">
                             <field name="inspection_ids" context="{'default_vehicle_id': id}">
-                                <list editable="bottom">
+                                <list editable="bottom" decoration-danger="result == 'failed'" decoration-success="result == 'passed'">
                                     <field name="inspection_company_id"/>
                                     <field name="date"/>
-                                    <field name="result"/>
+                                    <field name="result" widget="badge" decoration-success="result == 'passed'" decoration-danger="result == 'failed'"/>
                                     <field name="vendor_fee"/>
                                     <field name="customer_price"/>
                                     <field name="notes"/>
                                 </list>
                             </field>
+                            <separator string="Repair jobs"/>
                             <field name="repair_ids" context="{'default_vehicle_id': id}">
                                 <list>
                                     <field name="name"/>
                                     <field name="workshop_id"/>
-                                    <field name="price"/>
-                                    <field name="expected_cost"/>
-                                    <field name="state"/>
+                                    <field name="price" sum="Total"/>
+                                    <field name="expected_cost" sum="Total"/>
+                                    <field name="state" widget="badge" decoration-success="state == 'done'" decoration-warning="state == 'in_progress'"/>
                                 </list>
                             </field>
                         </page>
-                        <page string="Lines to invoice" name="charges">
+                        <page string="Billing" name="charges"
+                              groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
                             <field name="charge_ids" readonly="1">
-                                <list>
+                                <list decoration-muted="state != 'to_invoice'">
                                     <field name="date"/>
                                     <field name="name"/>
                                     <field name="product_id"/>
                                     <field name="amount" sum="Total"/>
-                                    <field name="state"/>
+                                    <field name="state" widget="badge" decoration-warning="state == 'to_invoice'" decoration-success="state == 'invoiced'"/>
                                     <field name="invoice_id"/>
                                 </list>
                             </field>
-                            <group>
-                                <field name="revenue"/>
-                                <field name="cost"/>
-                                <field name="profit"/>
+                            <group class="o_ufi_totals" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                                <group>
+                                    <field name="revenue" string="Revenue (posted)"/>
+                                    <field name="cost" string="Cost of sales (posted)"/>
+                                    <field name="profit" class="fw-bold"/>
+                                </group>
                             </group>
                         </page>
-                        <page string="Complaints" name="complaints">
-                            <field name="complaint_ids" readonly="1"/>
+                        <page string="Complaints" name="complaints" invisible="not complaint_ids">
+                            <field name="complaint_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="subject"/>
+                                    <field name="category_id"/>
+                                    <field name="stage" widget="badge"/>
+                                    <field name="sla_deadline"/>
+                                </list>
+                            </field>
                         </page>
                     </notebook>
                 </sheet>
@@ -193,18 +307,30 @@
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
             <search>
-                <field name="chassis_number"/>
+                <field name="chassis_number" string="Chassis / lot / customer"
+                       filter_domain="['|', '|', ('chassis_number', 'ilike', self), ('lot_number', 'ilike', self), ('partner_id', 'ilike', self)]"/>
                 <field name="partner_id"/>
                 <field name="lot_number"/>
                 <field name="booking_id"/>
                 <field name="container_number"/>
                 <field name="bl_number"/>
+                <field name="destination_port_id"/>
+                <filter name="active_journey" string="Not closed" domain="[('state', '!=', 'closed')]"/>
+                <separator/>
                 <filter name="in_yard" string="In yard" domain="[('state', '=', 'in_yard')]"/>
                 <filter name="ready" string="Ready for vanning" domain="[('state', '=', 'ready')]"/>
-                <filter name="failed" string="Failed inspection" domain="[('inspection_failed', '=', True)]"/>
                 <filter name="no_booking" string="Not on a booking" domain="[('booking_id', '=', False)]"/>
+                <separator/>
+                <filter name="failed" string="Failed inspection" domain="[('inspection_failed', '=', True)]"/>
+                <filter name="repair" string="Repair open" domain="[('repair_open', '=', True)]"/>
+                <filter name="no_papers" string="Papers missing" domain="[('export_papers_ready', '=', False), ('state', 'in', ('in_yard', 'ready'))]"/>
                 <filter name="missing_make" string="Make or model missing"
                         domain="['|', '|', ('make_id', '=', False), ('model_id', '=', False), ('make_id.name', 'ilike', 'unknown')]"/>
+                <separator/>
+                <filter name="container" string="Container" domain="[('shipping_method', '=', 'container')]"/>
+                <filter name="roro" string="RoRo" domain="[('shipping_method', '=', 'roro')]"/>
+                <separator/>
+                <filter name="my_activities" string="My activities" domain="[('activity_user_id', '=', uid)]"/>
                 <separator/>
                 <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
                 <group>
@@ -212,6 +338,8 @@
                     <filter name="group_partner" string="Customer" context="{'group_by': 'partner_id'}"/>
                     <filter name="group_port" string="Destination port" context="{'group_by': 'destination_port_id'}"/>
                     <filter name="group_booking" string="Booking" context="{'group_by': 'booking_id'}"/>
+                    <filter name="group_yard" string="Yard" context="{'group_by': 'yard_id'}"/>
+                    <filter name="group_make" string="Make" context="{'group_by': 'make_id'}"/>
                 </group>
             </search>
         </field>
@@ -221,31 +349,47 @@
         <field name="name">ufi.vehicle.pivot</field>
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
-            <pivot>
+            <pivot sample="1">
                 <field name="state" type="col"/>
                 <field name="partner_id" type="row"/>
             </pivot>
         </field>
     </record>
 
+    <record id="ufi_vehicle_view_graph" model="ir.ui.view">
+        <field name="name">ufi.vehicle.graph</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <graph type="bar" stacked="1" sample="1">
+                <field name="destination_port_id"/>
+                <field name="state"/>
+            </graph>
+        </field>
+    </record>
+
     <record id="action_ufi_vehicle" model="ir.actions.act_window">
         <field name="name">Car journey</field>
         <field name="res_model">ufi.vehicle</field>
-        <field name="view_mode">kanban,list,form,pivot,activity</field>
+        <field name="view_mode">kanban,list,form,pivot,graph,activity</field>
+        <field name="context">{'search_default_active_journey': 1}</field>
         <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add the first customer car</p>
             <p>One board for the car's whole journey, from auction pickup to closed. The stage moves by itself.</p></field>
     </record>
     <record id="action_ufi_vehicle_ready" model="ir.actions.act_window">
         <field name="name">Ready for vanning</field>
         <field name="res_model">ufi.vehicle</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">list,kanban,form</field>
         <field name="domain">[('state', 'in', ('in_yard', 'ready')), ('booking_id', '=', False)]</field>
-        <field name="context">{'search_default_group_partner': 1, 'search_default_group_port': 1}</field>
+        <field name="context">{'search_default_group_port': 1, 'search_default_group_partner': 1}</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No car is waiting for a container</p>
+            <p>Cars in the yard that are not on a booking show here, by destination port and customer.</p></field>
     </record>
     <record id="action_ufi_vehicle_search" model="ir.actions.act_window">
         <field name="name">Chassis search (all history)</field>
         <field name="res_model">ufi.vehicle</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">list,kanban,form</field>
         <field name="context">{'active_test': False}</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Type a chassis number, lot number or customer</p>
+            <p>Finds every car ever handled, also closed and archived ones.</p></field>
     </record>
 </odoo>

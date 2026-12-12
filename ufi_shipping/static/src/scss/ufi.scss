@@ -1,0 +1,28 @@
+// Shared look for the UFI screens (kanban cards, booking space bars, journey bar).
+.o_ufi_kanban {
+    .o_kanban_record {
+        border-radius: 8px;
+    }
+
+    .badge {
+        font-weight: 500;
+    }
+}
+
+.o_ufi_bar {
+    height: 8px;
+    border-radius: 4px;
+    background-color: var(--bs-tertiary-bg, #eef0f3);
+}
+
+.o_form_view {
+    .o_ufi_journey, .o_ufi_space {
+        max-width: 640px;
+
+        .o_progressbar .o_progress {
+            flex-grow: 1;
+            height: 10px;
+            border-radius: 5px;
+        }
+    }
+}

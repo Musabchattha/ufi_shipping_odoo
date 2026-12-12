@@ -6,6 +6,7 @@
     <menuitem id="menu_ufi_dashboard" name="Dashboard" sequence="1"
               web_icon="ufi_shipping,static/description/icon_dashboard.png"
               groups="group_ufi_sales,group_ufi_operations,group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_dashboard_overview" name="Overview" parent="menu_ufi_dashboard" action="action_ufi_dashboard" sequence="0"/>
     <menuitem id="menu_ufi_dashboard_journey" name="Car journey" parent="menu_ufi_dashboard" action="action_ufi_vehicle" sequence="1"/>
     <menuitem id="menu_ufi_dashboard_overdue" name="Overdue invoices" parent="menu_ufi_dashboard" action="action_ufi_overdue_invoices" sequence="2"
               groups="group_ufi_accounts,group_ufi_management"/>

@@ -9,11 +9,11 @@
                 <field name="partner_id"/>
                 <field name="inspection_company_id"/>
                 <field name="date"/>
-                <field name="result" widget="badge"/>
+                <field name="result" widget="badge" decoration-success="result == 'passed'" decoration-danger="result == 'failed'" decoration-info="result == 'pending'"/>
                 <field name="vendor_fee" sum="Total"/>
                 <field name="customer_price" sum="Total"/>
-                <field name="vendor_billed"/>
-                <field name="invoiced"/>
+                <field name="vendor_billed" widget="boolean_toggle" readonly="1"/>
+                <field name="invoiced" widget="boolean_toggle" readonly="1"/>
             </list>
         </field>
     </record>
@@ -70,21 +70,21 @@
     <record id="action_ufi_inspection" model="ir.actions.act_window">
         <field name="name">Inspections</field>
         <field name="res_model">ufi.inspection</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">kanban,list,form,pivot</field>
     </record>
 
     <record id="ufi_repair_view_list" model="ir.ui.view">
         <field name="name">ufi.repair.list</field>
         <field name="model">ufi.repair</field>
         <field name="arch" type="xml">
-            <list>
+            <list decoration-muted="state in ('done', 'cancel')">
                 <field name="vehicle_id"/>
                 <field name="partner_id"/>
                 <field name="name"/>
                 <field name="workshop_id"/>
                 <field name="price" sum="Total"/>
                 <field name="expected_cost" sum="Total"/>
-                <field name="state" widget="badge"/>
+                <field name="state" widget="badge" decoration-info="state == 'draft'" decoration-warning="state == 'in_progress'" decoration-success="state == 'done'"/>
             </list>
         </field>
     </record>
@@ -121,6 +121,6 @@
     <record id="action_ufi_repair" model="ir.actions.act_window">
         <field name="name">Repair jobs</field>
         <field name="res_model">ufi.repair</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">kanban,list,form</field>
     </record>
 </odoo>

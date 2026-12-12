@@ -73,3 +73,64 @@ class TestUfiUi(AccountTestInvoicingCommon):
         self.assertFalse(freight.taxes_id.filtered(lambda t: t.company_id == company))
         self.assertEqual(transport.property_account_income_id, transport_income)
         self.assertIn(self.company_data["default_tax_sale"], transport.taxes_id)
+
+    def test_dashboard_data(self):
+        """The dashboard loads for an admin and for a yard user, each seeing only what the role may read."""
+        data = self.env["ufi.dashboard"].get_data()
+        keys = {t["key"] for t in data["tiles"]}
+        self.assertTrue({"yard", "ready", "free", "cutoff", "trips", "charges"} <= keys)
+        self.assertEqual(len(data["journey"]), 9)
+        self.assertEqual(len(data["profit"]), 6)
+        yard_user = self.env["res.users"].create({
+            "name": "Yard", "login": "yard_dash",
+            "group_ids": [Command.set([self.env.ref("ufi_shipping.group_ufi_yard").id])],
+            "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+        data = self.env["ufi.dashboard"].with_user(yard_user).get_data()
+        self.assertNotIn("charges", {t["key"] for t in data["tiles"]})
+
+    def test_sample_data_load_and_remove(self):
+        Sample = self.env["ufi.sample.data"]
+        if Sample.is_loaded():
+            Sample.unload()
+        self.assertTrue(Sample.load())
+        self.assertFalse(Sample.load(), "Loading twice does nothing")
+        booking = self.env.ref("ufi_sample.bkg_mba")
+        self.assertEqual(booking.car_count, 6)
+        self.assertEqual(booking.space_status, "filling")
+        self.assertTrue(booking.action_ui_cars()["domain"])
+        car = self.env.ref("ufi_sample.car_5")
+        self.assertTrue(car.inspection_failed)
+        self.assertEqual(car.inspection_count, 1)
+        self.assertGreater(car.journey_progress, 0)
+        partner = self.env.ref("ufi_sample.cust_mombasa")
+        self.assertEqual(partner.ufi_booking_count, 2)
+        data = self.env["ufi.dashboard"].get_data()
+        tiles = {t["key"]: t for t in data["tiles"]}
+        self.assertGreaterEqual(tiles["yard"]["value"], 10)
+        self.assertTrue(data["bookings"])
+        Sample.unload()
+        self.assertFalse(Sample.is_loaded())
+        self.assertFalse(self.env["ufi.vehicle"].search([("chassis_number", "=", "NT32-512009")]))
+
+    def test_counters_for_every_role(self):
+        """Smart-button counters on the car, booking and customer forms never fail for a role
+        that cannot read invoices or lines to invoice."""
+        Sample = self.env["ufi.sample.data"]
+        if Sample.is_loaded():
+            Sample.unload()  # demo databases load it in another company
+        Sample.load()
+        car = self.env.ref("ufi_sample.car_8")
+        booking = self.env.ref("ufi_sample.bkg_mba")
+        partner = self.env.ref("ufi_sample.cust_mombasa")
+        for group in ("sales", "operations", "yard", "accounts", "driver", "management"):
+            user = self.env["res.users"].create({
+                "name": group, "login": f"ui_{group}",
+                "group_ids": [Command.set([self.env.ref(f"ufi_shipping.group_ufi_{group}").id])],
+                "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+            partner.with_user(user).read(["ufi_booking_count", "ufi_charge_count", "ufi_complaint_count"])
+            if self.env["ufi.vehicle"].with_user(user).has_access("read"):
+                car.with_user(user).read(["trip_count", "yard_stay_count", "inspection_count", "repair_count",
+                                          "charge_count", "invoice_count", "complaint_count", "journey_progress"])
+            if self.env["ufi.booking"].with_user(user).has_access("read"):
+                booking.with_user(user).read(["customer_count", "charge_count", "invoice_count", "bill_count",
+                                              "drayage_count", "cutoff_status", "fill_percent"])

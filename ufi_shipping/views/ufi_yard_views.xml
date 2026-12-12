@@ -10,14 +10,14 @@
                 <field name="yard_id"/>
                 <field name="zone_id" optional="show"/>
                 <field name="slot"/>
-                <field name="state" widget="badge"/>
+                <field name="state" widget="badge" decoration-info="state == 'expected'" decoration-success="state == 'in'"/>
                 <field name="expected_date" optional="show"/>
                 <field name="source_trip_id" optional="show"/>
                 <field name="checkin_date"/>
                 <field name="checkout_date" optional="hide"/>
                 <field name="days_parked"/>
                 <field name="free_days" optional="show"/>
-                <field name="chargeable_days"/>
+                <field name="chargeable_days" decoration-danger="chargeable_days &gt; 0"/>
                 <field name="unexpected" optional="show"/>
                 <button name="action_check_out" type="object" string="Check out" icon="fa-sign-out" invisible="state != 'in'"/>
             </list>
@@ -75,6 +75,7 @@
                 <filter name="unexpected" string="Unexpected" domain="[('unexpected', '=', True)]"/>
                 <group>
                     <filter name="group_yard" string="Yard" context="{'group_by': 'yard_id'}"/>
+                    <filter name="group_zone" string="Zone" context="{'group_by': 'zone_id'}"/>
                     <filter name="group_partner" string="Customer" context="{'group_by': 'partner_id'}"/>
                 </group>
             </search>
@@ -83,14 +84,14 @@
     <record id="action_ufi_yard_expected" model="ir.actions.act_window">
         <field name="name">Expected arrivals</field>
         <field name="res_model">ufi.yard.stay</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">list,kanban,form</field>
         <field name="context">{'search_default_expected': 1}</field>
     </record>
     <record id="action_ufi_yard_parked" model="ir.actions.act_window">
         <field name="name">Cars in yard (parking)</field>
         <field name="res_model">ufi.yard.stay</field>
-        <field name="view_mode">list,form</field>
-        <field name="context">{'search_default_in': 1, 'search_default_group_yard': 1}</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="context">{'search_default_in': 1, 'search_default_group_zone': 1}</field>
     </record>
     <record id="action_ufi_yard_checkin" model="ir.actions.act_window">
         <field name="name">Gate check-in</field>

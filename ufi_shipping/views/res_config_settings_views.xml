@@ -32,6 +32,20 @@
                             </div>
                         </setting>
                     </block>
+                    <block title="Sample data" name="ufi_sample">
+                        <setting string="Sample cars, bookings and trips"
+                                 help="Fills the screens with made-up customers, cars, bookings, trips and lines to invoice so you can try the app. For test databases only. No accounting entry is posted.">
+                            <field name="ufi_sample_loaded" invisible="1"/>
+                            <div class="mt8">
+                                <button name="action_ufi_load_sample" type="object" string="Load sample data" icon="fa-magic"
+                                        class="btn-primary" invisible="ufi_sample_loaded"
+                                        confirm="Load made-up sample customers, cars and bookings? Use this on a test database only."/>
+                                <button name="action_ufi_remove_sample" type="object" string="Remove sample data" icon="fa-trash"
+                                        class="btn-secondary" invisible="not ufi_sample_loaded"
+                                        confirm="Remove every sample record created by 'Load sample data'?"/>
+                            </div>
+                        </setting>
+                    </block>
                 </app>
             </xpath>
         </field>

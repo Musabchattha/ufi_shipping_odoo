@@ -1,0 +1,235 @@
+.o_ufi_dashboard {
+    background-color: var(--bs-tertiary-bg, #f6f7f9);
+
+    .o_ufi_tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 12px;
+    }
+
+    .o_ufi_tile {
+        --ufi-tone: #017e84;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 16px;
+        text-align: start;
+        background: var(--bs-body-bg, #fff);
+        border: 1px solid var(--bs-border-color, #dee2e6);
+        border-radius: 10px;
+        transition: box-shadow .15s ease, transform .15s ease;
+
+        &:hover {
+            box-shadow: 0 4px 14px rgba(0, 0, 0, .08);
+            transform: translateY(-1px);
+        }
+    }
+
+    .o_ufi_tile_icon {
+        flex: 0 0 44px;
+        height: 44px;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        color: var(--ufi-tone);
+        background-color: color-mix(in srgb, var(--ufi-tone) 14%, transparent);
+    }
+
+    .o_ufi_tile_body {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .o_ufi_tile_value {
+        font-size: 1.6rem;
+        font-weight: 700;
+        line-height: 1.1;
+        color: var(--bs-emphasis-color, #111);
+    }
+
+    .o_ufi_tile_label {
+        font-weight: 600;
+    }
+
+    .o_ufi_tile_sub {
+        font-size: .8rem;
+        color: var(--bs-secondary-color, #6c757d);
+        line-height: 1.25;
+    }
+
+    .o_ufi_tone_blue { --ufi-tone: #2f6fdb; }
+    .o_ufi_tone_green { --ufi-tone: #1e8a4c; }
+    .o_ufi_tone_red { --ufi-tone: #d23f3f; }
+    .o_ufi_tone_orange { --ufi-tone: #d9822b; }
+    .o_ufi_tone_teal { --ufi-tone: #017e84; }
+    .o_ufi_tone_purple { --ufi-tone: #7a4fc4; }
+
+    .o_ufi_card {
+        background: var(--bs-body-bg, #fff);
+        border: 1px solid var(--bs-border-color, #dee2e6);
+        border-radius: 10px;
+        padding: 14px 16px;
+    }
+
+    .o_ufi_card_head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 10px;
+
+        h5 {
+            margin: 0;
+            font-weight: 600;
+        }
+    }
+
+    .o_ufi_pipeline {
+        display: grid;
+        grid-template-columns: repeat(9, minmax(80px, 1fr));
+        gap: 8px;
+        overflow-x: auto;
+    }
+
+    .o_ufi_stage {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 4px;
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 8px;
+
+        &:hover {
+            background-color: var(--bs-tertiary-bg, #f6f7f9);
+            border-color: var(--bs-border-color, #dee2e6);
+        }
+    }
+
+    .o_ufi_stage_count {
+        font-size: 1.4rem;
+        font-weight: 700;
+    }
+
+    .o_ufi_stage_bar {
+        width: 36px;
+        height: 70px;
+        display: flex;
+        align-items: flex-end;
+        background-color: var(--bs-tertiary-bg, #eef0f3);
+        border-radius: 6px;
+        overflow: hidden;
+
+        span {
+            display: block;
+            width: 100%;
+            background-color: #017e84;
+            border-radius: 6px 6px 0 0;
+        }
+    }
+
+    .o_ufi_stage_label {
+        font-size: .8rem;
+        text-align: center;
+        color: var(--bs-secondary-color, #6c757d);
+    }
+
+    .o_ufi_trip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 4px;
+        border-bottom: 1px solid var(--bs-border-color-translucent, #eee);
+
+        &:hover { background-color: var(--bs-tertiary-bg, #f6f7f9); }
+        &:last-child { border-bottom: 0; }
+    }
+
+    .o_ufi_trip_type {
+        flex: 0 0 6px;
+        align-self: stretch;
+        border-radius: 3px;
+    }
+    .o_ufi_trip_truck { background-color: #2f6fdb; }
+    .o_ufi_trip_pickup { background-color: #1e8a4c; }
+    .o_ufi_trip_drayage { background-color: #d9822b; }
+
+    .o_ufi_columns {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-around;
+        gap: 8px;
+        height: 220px;
+    }
+
+    .o_ufi_column {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        flex: 1;
+        height: 100%;
+        gap: 4px;
+    }
+
+    .o_ufi_column_bars {
+        flex: 1;
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+        width: 100%;
+        justify-content: center;
+
+        span {
+            display: block;
+            width: 34%;
+            max-width: 26px;
+            border-radius: 4px 4px 0 0;
+        }
+    }
+
+    .o_ufi_col_rev, .o_ufi_key_rev { background-color: #2f6fdb; }
+    .o_ufi_col_cost, .o_ufi_key_cost { background-color: #d9822b; }
+
+    .o_ufi_key {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-inline-end: 4px;
+    }
+
+    .o_ufi_hbar {
+        display: grid;
+        grid-template-columns: 120px 1fr 40px;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 2px;
+        border-radius: 6px;
+
+        &:hover { background-color: var(--bs-tertiary-bg, #f6f7f9); }
+    }
+
+    .o_ufi_hbar_track {
+        height: 12px;
+        background-color: var(--bs-tertiary-bg, #eef0f3);
+        border-radius: 6px;
+        overflow: hidden;
+
+        span {
+            display: block;
+            height: 100%;
+            background-color: #017e84;
+            border-radius: 6px;
+        }
+    }
+
+    .o_ufi_hbar_value {
+        text-align: end;
+        font-weight: 600;
+    }
+}

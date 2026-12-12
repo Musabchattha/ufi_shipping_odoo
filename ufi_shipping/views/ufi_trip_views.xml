@@ -4,9 +4,11 @@
         <field name="name">ufi.trip.list</field>
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
-            <list>
-                <field name="name"/>
-                <field name="trip_type"/>
+            <list decoration-muted="state in ('done', 'cancel')" decoration-danger="is_late" sample="1">
+                <field name="is_late" column_invisible="1"/>
+                <field name="name" class="fw-bold"/>
+                <field name="trip_type" widget="badge" decoration-info="trip_type == 'truck'"
+                       decoration-success="trip_type == 'pickup'" decoration-warning="trip_type == 'drayage'"/>
                 <field name="date_start"/>
                 <field name="date_end" optional="hide"/>
                 <field name="driver_id"/>
@@ -18,7 +20,8 @@
                 <field name="car_count"/>
                 <field name="total_revenue" sum="Total" optional="show"/>
                 <field name="total_cost" sum="Total" optional="show"/>
-                <field name="state" widget="badge"/>
+                <field name="state" widget="badge" decoration-info="state == 'planned'"
+                       decoration-warning="state in ('picked_up', 'on_way')" decoration-success="state in ('delivered', 'done')"/>
             </list>
         </field>
     </record>
@@ -41,13 +44,38 @@
         <field name="name">ufi.trip.kanban</field>
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" class="o_kanban_mobile" quick_create="false">
+            <kanban default_group_by="state" class="o_kanban_mobile o_ufi_kanban" quick_create="false" sample="1"
+                    highlight_color="type_color">
+                <field name="trip_type"/>
+                <field name="is_late"/>
+                <field name="operator"/>
+                <field name="car_count"/>
+                <progressbar field="trip_type" colors='{"truck": "info", "pickup": "success", "drayage": "warning"}'/>
                 <templates>
                     <t t-name="card">
-                        <field name="name" class="fw-bold"/>
-                        <field name="trip_type"/>
-                        <div><field name="date_start"/></div>
-                        <div><field name="car_count"/> car(s)</div>
+                        <div class="d-flex justify-content-between align-items-start">
+                            <field name="name" class="fw-bold fs-6"/>
+                            <field name="trip_type" widget="badge"
+                                   decoration-info="trip_type == 'truck'" decoration-success="trip_type == 'pickup'"
+                                   decoration-warning="trip_type == 'drayage'"/>
+                        </div>
+                        <div class="small mt-1">
+                            <i class="fa fa-calendar text-muted me-1" title="Start"/><field name="date_start"/>
+                            <span t-if="record.is_late.raw_value" class="badge text-bg-danger ms-1">Late</span>
+                        </div>
+                        <div class="small">
+                            <t t-if="record.operator.raw_value == 'vendor'"><i class="fa fa-building-o text-muted me-1" title="Vendor"/><field name="vendor_id"/></t>
+                            <t t-else=""><i class="fa fa-user text-muted me-1" title="Driver"/><field name="driver_id"/></t>
+                        </div>
+                        <div class="small text-muted">
+                            <t t-if="record.truck_id.raw_value"><i class="fa fa-truck me-1" title="Truck"/><field name="truck_id"/></t>
+                            <t t-if="record.head_id.raw_value"><i class="fa fa-truck me-1" title="Head and trailer"/><field name="head_id"/> + <field name="trailer_id"/></t>
+                            <t t-if="record.booking_id.raw_value"> · <i class="fa fa-cube me-1" title="Booking"/><field name="booking_id"/></t>
+                        </div>
+                        <footer class="pt-2">
+                            <span class="badge text-bg-light border" t-if="record.trip_type.raw_value != 'drayage'"><i class="fa fa-car me-1"/><t t-esc="record.car_count.raw_value"/> car(s)</span>
+                            <field name="total_cost" widget="monetary" class="ms-auto small text-muted" groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_accounts"/>
+                        </footer>
                     </t>
                 </templates>
             </kanban>
@@ -70,12 +98,15 @@
                     <field name="state" widget="statusbar" statusbar_visible="draft,planned,picked_up,on_way,delivered,done"/>
                 </header>
                 <sheet>
+                    <widget name="web_ribbon" title="Late" bg_color="text-bg-danger" invisible="not is_late"/>
+                    <widget name="web_ribbon" title="Cancelled" bg_color="text-bg-secondary" invisible="state != 'cancel'"/>
+                    <field name="is_late" invisible="1"/>
                     <div class="oe_title">
                         <h1><field name="name" readonly="1"/></h1>
+                        <field name="trip_type" widget="radio" options="{'horizontal': true}" readonly="name != 'New'"/>
                     </div>
                     <group>
                         <group>
-                            <field name="trip_type" readonly="name != 'New'"/>
                             <field name="date_start"/>
                             <field name="date_end"/>
                             <field name="operator"/>
@@ -171,6 +202,7 @@
                 <field name="trailer_id"/>
                 <field name="line_ids" string="Chassis" filter_domain="[('line_ids.vehicle_id.chassis_number', 'ilike', self)]"/>
                 <filter name="my_trips" string="My trips" domain="[('driver_id.user_id', '=', uid)]"/>
+                <filter name="today" string="Today" domain="[('date_start', '&gt;=', context_today().strftime('%Y-%m-%d')), ('date_start', '&lt;', (context_today() + relativedelta(days=1)).strftime('%Y-%m-%d'))]"/>
                 <filter name="active_trips" string="Open" domain="[('state', 'in', ('planned', 'picked_up', 'on_way', 'delivered'))]"/>
                 <separator/>
                 <filter name="truck" string="Truck trips" domain="[('trip_type', '=', 'truck')]"/>
@@ -188,21 +220,21 @@
     <record id="action_ufi_trip" model="ir.actions.act_window">
         <field name="name">Truck trips</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'truck')]</field>
         <field name="context">{'default_trip_type': 'truck'}</field>
     </record>
     <record id="action_ufi_trip_pickup" model="ir.actions.act_window">
         <field name="name">Auction pickups</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'pickup')]</field>
         <field name="context">{'default_trip_type': 'pickup'}</field>
     </record>
     <record id="action_ufi_trip_drayage" model="ir.actions.act_window">
         <field name="name">Drayage</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'drayage')]</field>
         <field name="context">{'default_trip_type': 'drayage'}</field>
     </record>

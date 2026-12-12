@@ -37,7 +37,7 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         cls.cust_c = Partner.create({"name": "Karachi Motors"})
         cls.carrier = Partner.create({"name": "JAAFlogi", "ufi_is_carrier": True})
         cls.eaa = Partner.create({"name": "EAA", "ufi_is_inspection_company": True})
-        cls.port = env["ufi.port"].create({"name": "Karachi", "code": "PKKHI"})
+        cls.port = env["ufi.port"].create({"name": "Karachi", "code": "TSTKHI"})
         cls.yard = env["ufi.yard"].create({"name": "Main yard"})
         cls.make = env.ref("ufi_shipping.make_toyota")
         cls.model = env["ufi.car.model"].create({"name": "Corolla", "make_id": cls.make.id})
