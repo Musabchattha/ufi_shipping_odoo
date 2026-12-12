@@ -98,6 +98,18 @@ The money menus are split so nobody wonders which side they are on:
 
 Screenshots are in [`docs/screenshots`](docs/screenshots).
 
+### Container booking guide (six steps on one screen)
+
+Every booking opens on a six-step guide: **1 Book**, **2 Carrier bill**, **3 Empty container to the yard**, **4 Load the cars**, **5 Back to port and sail**, **6 Invoice customers and release the B/L**. Each step says in plain words what to do, shows the one button to press (and the few boxes to type, such as the booking number, container and seal numbers and the B/L number), and turns green when done. A step left behind (for example the carrier bill while loading goes ahead) turns orange, "Still to do".
+
+Each step has a **Money** line that says what was posted, with links to the entries:
+* Carrier bill: the carrier's cost goes into WIP (shipment costs in progress), not cost yet.
+* Close container: each loaded car takes its share from WIP into cost of sales (freight cost account).
+* Sailed: whatever is left in WIP (empty places) goes to the unused space account.
+* Invoices: revenue, cost and gross profit for the booking.
+
+If the carrier bill is confirmed after the container was closed or sailed, its cost is released from WIP at once, so nothing stays behind. "Empty container arrived" and "Container back at port" are one-button steps that mark the drayage legs done.
+
 ### Not built yet (still to do or to confirm)
 
 * Automatic posting of accruals on a schedule: the month-end accrual is a button that makes drafts, so Accounts checks before posting.
@@ -108,8 +120,8 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 28 automated tests (`ufi_shipping/tests`), which cover:
-numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 29 automated tests (`ufi_shipping/tests`), which cover:
+numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late).
 
 The same tests run on GitHub after every change (Actions tab).
 

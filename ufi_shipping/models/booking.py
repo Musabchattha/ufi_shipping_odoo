@@ -568,6 +568,7 @@ class UfiBookingCarrierBill(models.Model):
             bill = self.env["account.move"].create({
                 "move_type": "in_invoice", "partner_id": self.carrier_id.id, "company_id": self.company_id.id,
                 "journal_id": purchase_journal.id, "ref": self.carrier_reference,
+                "invoice_date": fields.Date.context_today(self),
                 "invoice_line_ids": [(0, 0, {
                     "product_id": product.id, "account_id": account.id, "quantity": 1,
                     "price_unit": self.carrier_cost, "ufi_booking_id": self.id,

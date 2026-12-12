@@ -114,3 +114,164 @@
         padding: 0 !important;
     }
 }
+
+// Booking: the six-step container guide
+.o_ufi_guide {
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 12px;
+    padding: 14px 16px 6px;
+    margin-bottom: 16px;
+    background-color: var(--bs-body-bg, #fff);
+
+    .o_field_html, .o_field_widget.o_field_html { margin-bottom: 0; }
+}
+
+.o_ufi_gbar {
+    display: flex;
+    gap: 0;
+    margin-bottom: 14px;
+
+    .o_ufi_gbar_item {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        position: relative;
+        font-size: 12px;
+        color: #6c757d;
+
+        &:not(:first-child)::before {
+            content: "";
+            position: absolute;
+            top: 17px;
+            right: 50%;
+            width: 100%;
+            height: 3px;
+            background-color: #dee2e6;
+            z-index: 0;
+        }
+    }
+
+    .o_ufi_gbar_num {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 15px;
+        background-color: #e9ecef;
+        color: #6c757d;
+        position: relative;
+        z-index: 1;
+        margin-bottom: 4px;
+    }
+
+    .o_ufi_g_done {
+        color: #1e7e34;
+        .o_ufi_gbar_num { background-color: #28a745; color: #fff; }
+        &::before { background-color: #28a745 !important; }
+    }
+    .o_ufi_g_now {
+        color: var(--bs-primary, #714b67);
+        font-weight: 600;
+        .o_ufi_gbar_num { background-color: var(--bs-primary, #714b67); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--bs-primary, #714b67) 25%, transparent); }
+    }
+    .o_ufi_g_skip .o_ufi_gbar_num { background-color: #f1f3f5; color: #adb5bd; }
+}
+
+.o_ufi_gstep {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+
+    > .o_field_widget { flex: 1 1 420px; min-width: 0; }
+
+    &:has(.o_ufi_g_now) {
+        border-color: color-mix(in srgb, var(--bs-primary, #714b67) 45%, transparent);
+        background-color: color-mix(in srgb, var(--bs-primary, #714b67) 5%, var(--bs-body-bg, #fff));
+    }
+    &:has(.o_ufi_g_done) .o_ufi_gtext,
+    &:has(.o_ufi_g_skip) .o_ufi_gtext,
+    &:has(.o_ufi_g_todo) .o_ufi_gdetail { display: none; }
+    &:has(.o_ufi_g_skip) { opacity: 0.6; }
+}
+
+.o_ufi_ghead {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+
+    .o_ufi_gnum {
+        flex: 0 0 30px;
+        height: 30px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        background-color: #e9ecef;
+        color: #6c757d;
+    }
+    &.o_ufi_g_done .o_ufi_gnum { background-color: #28a745; color: #fff; }
+    &.o_ufi_g_now .o_ufi_gnum { background-color: var(--bs-primary, #714b67); color: #fff; }
+
+    .o_ufi_gtitle { font-weight: 600; font-size: 1.05rem; }
+    .o_ufi_gpill {
+        font-size: 11px;
+        font-weight: 600;
+        border-radius: 10px;
+        padding: 1px 8px;
+        margin-inline-start: 6px;
+        background-color: #e9ecef;
+        color: #495057;
+        vertical-align: middle;
+    }
+    &.o_ufi_g_done .o_ufi_gpill { background-color: #d4edda; color: #1e7e34; }
+    &.o_ufi_g_now .o_ufi_gpill { background-color: var(--bs-primary, #714b67); color: #fff; }
+    .o_ufi_gtext { color: #495057; margin-top: 2px; }
+    .o_ufi_gdetail { margin-top: 4px; font-weight: 500; }
+    .o_ufi_gmoney {
+        margin-top: 6px;
+        font-size: 12.5px;
+        color: #495057;
+        background-color: #f8f9fa;
+        border-left: 3px solid #17a2b8;
+        padding: 4px 8px;
+        border-radius: 4px;
+    }
+}
+
+.o_ufi_gactions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+
+    .o_ufi_ginputs {
+        display: grid;
+        grid-template-columns: auto minmax(160px, 220px);
+        gap: 4px 10px;
+        align-items: center;
+
+        label { margin: 0; font-weight: 500; }
+        .o_field_widget { margin-bottom: 0; }
+    }
+}
+
+// a step left behind while later steps went ahead
+.o_ufi_gbar .o_ufi_g_late { color: #b26b00; .o_ufi_gbar_num { background-color: #f0ad4e; color: #fff; } }
+.o_ufi_ghead.o_ufi_g_late {
+    .o_ufi_gnum { background-color: #f0ad4e; color: #fff; }
+    .o_ufi_gpill { background-color: #fff3cd; color: #8a5300; }
+}
+.o_ufi_gstep:has(.o_ufi_g_late) { border-color: #f0ad4e; background-color: #fffaf0; }

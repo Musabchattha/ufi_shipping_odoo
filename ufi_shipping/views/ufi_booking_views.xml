@@ -40,36 +40,13 @@
         <field name="arch" type="xml">
             <form>
                 <header>
-                    <button name="action_confirm" type="object" string="Confirm booking" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus" class="btn-primary"
-                            invisible="state not in ('open', 'vanning') or (booking_type == 'container' and not free_places)"
-                            groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
-                    <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
-                            invisible="state not in ('closed', 'shipped', 'done') or not to_invoice_amount"
-                            groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
-                    <button name="action_create_carrier_bill" type="object" string="Create carrier bill" icon="fa-file-text-o"
-                            invisible="state in ('draft', 'cancel') or carrier_bill_id"
-                            groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
                     <field name="carrier_bill_id" invisible="1" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
-                    <button name="action_create_drayage" type="object" string="Plan drayage" icon="fa-truck" invisible="booking_type != 'container' or state not in ('open', 'vanning') or drayage_count"/>
-                    <button name="action_scan" type="object" string="Scan cars" icon="fa-barcode" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container' or not car_count or loaded_count == car_count"/>
-                    <button name="action_close_vanning" type="object" string="Close container" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container' or not loaded_count"/>
-                    <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary" invisible="state != 'open' or booking_type != 'roro'"/>
-                    <button name="action_export_done" type="object" string="Export papers done" invisible="state not in ('closed', 'shipped') or export_papers_done"/>
-                    <button name="action_issue_bl" type="object" string="Issue B/L" invisible="state not in ('closed', 'shipped') or bl_issued or not export_papers_done"/>
-                    <button name="action_release_bl" type="object" string="Release B/L" invisible="not bl_issued or bl_released"
-                            confirm="Release the B/L to the customer? If any invoice of this booking is not paid yet, this is an early release and it is recorded in your name."/>
-                    <button name="action_sail" type="object" string="Sailed" invisible="state != 'closed'"/>
                     <button name="action_create_demurrage" type="object" string="Charge demurrage" invisible="booking_type != 'container' or demurrage_charged or state != 'shipped'"/>
-                    <button name="action_done" type="object" string="Close booking" invisible="state != 'shipped' or not bl_released"/>
                     <button name="action_cancel" type="object" string="Cancel" invisible="state not in ('draft', 'open', 'vanning')"
                             confirm="Cancel this booking? Any cost held in WIP is booked as cancellation / dead freight."/>
                     <field name="bl_issued" invisible="1"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,open,vanning,closed,shipped,done"/>
                 </header>
-                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
-                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
-                </div>
                 <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="cutoff_status != 'passed'">
                     <i class="fa fa-clock-o" title="Note"/><span><b>Cut-off has passed.</b> Close the container or move the cars to another booking.</span>
                 </div>
@@ -132,6 +109,101 @@
                             <field name="carrier_id" readonly="1" class="oe_inline" invisible="not carrier_id" options="{'no_open': True}"/>
                             <span invisible="not pod_id">→</span>
                             <field name="pod_id" readonly="1" class="oe_inline" invisible="not pod_id" options="{'no_open': True}"/>
+                        </div>
+                    </div>
+                    <div class="o_ufi_guide" invisible="state == 'cancel'">
+                        <field name="guide_current" invisible="1"/>
+                        <field name="guide_bill_state" invisible="1"/>
+                        <field name="guide_leg2_done" invisible="1"/>
+                        <field name="guide_bar_html" nolabel="1" readonly="1"/>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h1" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state != 'draft'">
+                                <div class="o_ufi_ginputs">
+                                    <label for="carrier_reference" string="Carrier booking number"/>
+                                    <field name="carrier_reference" placeholder="e.g. MAEU123456"/>
+                                    <label for="cutoff" string="Cut-off"/>
+                                    <field name="cutoff"/>
+                                    <label for="carrier_cost" string="Shipping line's cost"/>
+                                    <field name="carrier_cost"/>
+                                </div>
+                                <button name="action_confirm" type="object" string="Confirm booking" icon="fa-check" class="btn-primary"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h2" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state in ('draft', 'cancel') or guide_bill_state == 'posted'"
+                                 groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin">
+                                <button name="action_create_carrier_bill" type="object" string="Create carrier bill" icon="fa-file-text-o"
+                                        class="btn-primary" invisible="guide_bill_state != 'none'"/>
+                                <button name="action_create_carrier_bill" type="object" string="Open the draft bill to confirm it" icon="fa-file-text-o"
+                                        class="btn-primary" invisible="guide_bill_state != 'draft'"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h3" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or container_out_date">
+                                <button name="action_create_drayage" type="object" string="Plan drayage" icon="fa-truck" invisible="drayage_count"/>
+                                <button name="action_guide_empty_arrived" type="object" string="Empty container arrived" icon="fa-check" class="btn-primary"
+                                        confirm="Record that the empty container is at the yard today? Leg 1 of the drayage trip is marked done."/>
+                                <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h4" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state not in ('open', 'vanning')">
+                                <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus"
+                                        class="btn-primary" invisible="(booking_type == 'container' and not free_places) or loaded_count"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus"
+                                        invisible="(booking_type == 'container' and not free_places) or not loaded_count"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_scan" type="object" string="Scan cars" icon="fa-barcode" class="btn-primary"
+                                        invisible="booking_type != 'container' or not car_count or loaded_count == car_count"/>
+                                <div class="o_ufi_ginputs" invisible="booking_type != 'container' or not loaded_count">
+                                    <label for="container_number" string="Container number"/>
+                                    <field name="container_number"/>
+                                    <label for="seal_number" string="Seal number"/>
+                                    <field name="seal_number"/>
+                                </div>
+                                <button name="action_close_vanning" type="object" string="Close container" icon="fa-lock" class="btn-primary"
+                                        invisible="booking_type != 'container' or not loaded_count"
+                                        confirm="Close the container? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car."/>
+                                <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary"
+                                        invisible="booking_type != 'roro' or state != 'open'"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h5" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state != 'closed' and not (state == 'shipped' and not bl_issued)">
+                                <button name="action_guide_container_returned" type="object" string="Container back at port" icon="fa-truck"
+                                        invisible="booking_type != 'container' or container_return_date or state != 'closed'"/>
+                                <button name="action_export_done" type="object" string="Export papers done" icon="fa-check" invisible="export_papers_done"/>
+                                <div class="o_ufi_ginputs" invisible="not export_papers_done or bl_issued">
+                                    <label for="bl_number" string="B/L number"/>
+                                    <field name="bl_number"/>
+                                </div>
+                                <button name="action_issue_bl" type="object" string="Issue B/L" icon="fa-file-o"
+                                        invisible="bl_issued or not export_papers_done" class="btn-primary"/>
+                                <button name="action_sail" type="object" string="Sailed" icon="fa-ship"
+                                        invisible="state != 'closed'" class="btn-primary"
+                                        confirm="Mark the vessel as sailed? Any cost still in WIP (empty places) is booked as unused space."/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h6" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state not in ('closed', 'shipped')">
+                                <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
+                                        invisible="not to_invoice_amount"
+                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_ui_invoices" type="object" string="Invoices" icon="fa-external-link"
+                                        invisible="not invoice_count"
+                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
+                                <button name="action_release_bl" type="object" string="Release B/L" icon="fa-unlock" invisible="not bl_issued or bl_released"
+                                        confirm="Release the B/L to the customer? If any invoice of this booking is not paid yet, this is an early release and it is recorded in your name."/>
+                                <button name="action_done" type="object" string="Close booking" icon="fa-flag-checkered" class="btn-primary"
+                                        invisible="state != 'shipped' or not bl_released"/>
+                            </div>
                         </div>
                     </div>
                     <div class="row g-3 mb-3 o_ufi_panels">

@@ -1,0 +1,324 @@
+"""The container booking guide: the whole life of one container on one screen, in six steps.
+
+1 Book  2 Carrier bill (to WIP)  3 Empty container to the yard  4 Load cars (WIP -> cost per car)
+5 Back to port and sail (unused space -> cost)  6 Invoice customers and release the B/L (revenue, profit)
+
+Each step says in plain words what to do, shows the one button to press, and has a "Money" line that
+says what was posted in accounting, with links to the entries.
+"""
+from markupsafe import Markup, escape
+
+from odoo import api, fields, models
+from odoo.exceptions import UserError
+
+STEPS = [
+    (1, "Book the container", "fa-cube",
+     "Reserve space with the shipping line. No customer or car is needed yet."),
+    (2, "Carrier bill", "fa-file-text-o",
+     "Enter the shipping line's bill. Its cost waits in WIP (shipment costs in progress), not in cost yet."),
+    (3, "Empty container to the yard", "fa-truck",
+     "The truck collects the empty container at the depot and brings it to the yard."),
+    (4, "Load the cars", "fa-car",
+     "Add cars until the cut-off, scan each car as it goes in, type the container and seal numbers, "
+     "then close the container."),
+    (5, "Back to port and sail", "fa-ship",
+     "The loaded container goes back to the port. Finish the export papers and B/L, then mark it sailed."),
+    (6, "Invoice customers and release the B/L", "fa-handshake-o",
+     "Invoice every customer on the booking. When they have paid, release the B/L and close the booking."),
+]
+RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
+STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "Not needed",
+                "late": "Still to do"}
+
+
+def _a(move, label=None):
+    return Markup('<a href="/odoo/account.move/%s">%s</a>') % (
+        move.id, label or (move.name if move.name and move.name != "/" else "draft"))
+
+
+class UfiBookingGuide(models.Model):
+    _inherit = "ufi.booking"
+
+    guide_bar_html = fields.Html("Steps", compute="_compute_guide", sanitize=False)
+    guide_h1 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_h2 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_h3 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_h4 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_h5 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_h6 = fields.Html(compute="_compute_guide", sanitize=False)
+    guide_current = fields.Integer("Current step", compute="_compute_guide")
+    guide_bill_state = fields.Selection([("none", "No bill"), ("draft", "Draft"), ("posted", "Posted")],
+                                        compute="_compute_guide")
+    guide_leg2_done = fields.Boolean(compute="_compute_guide")
+
+    # ------------------------------------------------------------------
+    def _guide_status(self):
+        """Done flags per step, and the step to do now."""
+        self.ensure_one()
+        bill = self._guide_bill()
+        container = self.booking_type == "container"
+        invoices = self.sudo()._ui_moves().filtered(lambda m: m.move_type == "out_invoice") if self.id else []
+        drafts = invoices.filtered(lambda m: m.state == "draft") if invoices else []
+        done = {
+            1: self.state not in ("draft", "cancel"),
+            2: bool(bill and bill.state == "posted"),
+            3: bool(self.container_out_date),
+            4: self.state in ("closed", "shipped", "done"),
+            5: self.state in ("shipped", "done"),
+            6: self.state == "done" or (self.state == "shipped" and self.bl_released
+                                        and not self.to_invoice_amount and not drafts),
+        }
+        if not container or (done[4] and not done[3]):
+            done[3] = None  # not needed (RoRo, or loaded without recording the empty container)
+        last_done = max([n for n in done if done[n]] or [0])
+        status = {}
+        current = 0
+        for n in range(1, 7):
+            if done[n] is None:
+                status[n] = "skip"
+            elif done[n]:
+                status[n] = "done"
+            elif n < last_done:
+                status[n] = "late"  # left behind: still to do, while later steps went ahead
+            elif not current:
+                status[n] = "now"
+                current = n
+            else:
+                status[n] = "todo"
+        return status, current or 7
+
+    def _guide_bill(self):
+        self.ensure_one()
+        if not self.id:
+            return self.env["account.move"]
+        return self.sudo().move_line_ids.move_id.filtered(
+            lambda m: m.move_type == "in_invoice" and m.state != "cancel" and m.partner_id == self.carrier_id)[:1]
+
+    @api.depends("state", "booking_type", "carrier_id", "carrier_reference", "cutoff", "carrier_cost", "max_cars",
+                 "vehicle_ids.loaded", "container_out_date", "container_return_date", "export_papers_done",
+                 "bl_number", "bl_issued", "bl_released", "move_line_ids", "wip_move_ids", "drayage_trip_ids",
+                 "drayage_trip_ids.leg_ids.state", "charge_ids.state", "customer_free_days")
+    def _compute_guide(self):
+        can_money = self.env["account.move"].has_access("read")
+        for rec in self:
+            status, current = rec._guide_status()
+            bill = rec._guide_bill()
+            rec.guide_bill_state = "none" if not bill else ("posted" if bill.state == "posted" else "draft")
+            legs = rec.drayage_trip_ids.leg_ids
+            rec.guide_leg2_done = bool(legs.filtered(lambda l: l.leg_type == "2_loaded" and l.state == "done"))
+            rec.guide_current = current
+            rec.guide_bar_html = rec._guide_bar(status)
+            for n, title, icon, text in STEPS:
+                if n == 3 and rec.booking_type != "container":
+                    text = RORO_STEP3
+                detail = rec._guide_detail(n)
+                money = rec._guide_money(n, bill) if can_money else Markup(
+                    "Accounting entries are shown to the Accounts team.")
+                rec[f"guide_h{n}"] = rec._guide_head(n, title, icon, text, detail, money, status[n])
+
+    # ------------------------------------------------------------------
+    def _guide_bar(self, status):
+        items = []
+        for n, title, icon, _text in STEPS:
+            st = status[n]
+            mark = Markup('<i class="fa fa-check"/>') if st == "done" else (
+                Markup('<i class="fa fa-minus"/>') if st == "skip" else str(n))
+            items.append(Markup(
+                '<div class="o_ufi_gbar_item o_ufi_g_%s"><span class="o_ufi_gbar_num">%s</span>'
+                '<span class="o_ufi_gbar_label">%s</span></div>') % (st, mark, title))
+        return Markup('<div class="o_ufi_gbar">%s</div>') % Markup("").join(items)
+
+    def _guide_head(self, n, title, icon, text, detail, money, st):
+        num = Markup('<i class="fa fa-check"/>') if st == "done" else str(n)
+        return Markup(
+            '<div class="o_ufi_ghead o_ufi_g_%(st)s">'
+            '<span class="o_ufi_gnum">%(num)s</span>'
+            '<div class="o_ufi_gbody">'
+            '<div class="o_ufi_gtitle"><i class="fa %(icon)s me-1"/>%(title)s '
+            '<span class="o_ufi_gpill">%(label)s</span></div>'
+            '<div class="o_ufi_gtext">%(text)s</div>'
+            '%(detail)s'
+            '<div class="o_ufi_gmoney"><i class="fa fa-money me-1" title="Money"/><b>Money:</b> %(money)s</div>'
+            '</div></div>') % {
+            "st": st, "num": num, "icon": icon, "title": title, "label": STATUS_LABEL[st], "text": text,
+            "detail": Markup('<div class="o_ufi_gdetail">%s</div>') % detail if detail else "",
+            "money": money,
+        }
+
+    def _fmt(self, amount):
+        return Markup("<b>%s</b>") % (f"{self.currency_id.symbol or ''} {amount:,.0f}".strip())
+
+    def _acc(self, account, fallback):
+        return Markup("<i>%s</i>") % (account.display_name if account else fallback)
+
+    def _guide_detail(self, n):
+        rec = self
+        if n == 1:
+            if rec.state == "draft":
+                missing = [label for field, label in (("carrier_reference", "carrier booking number"),
+                                                      ("cutoff", "cut-off"), ("carrier_cost", "shipping line's cost"))
+                           if not rec[field]]
+                if missing:
+                    return escape("Still to type below: " + ", ".join(missing) + ". Then press Confirm booking.")
+                return "Everything is typed. Press Confirm booking."
+            return escape(f"Booked with {rec.carrier_id.name or '-'}, number {rec.carrier_reference or '-'}.")
+        if n == 2:
+            st = rec.guide_bill_state
+            if st == "posted":
+                return "The carrier bill is confirmed."
+            if st == "draft":
+                return "A draft carrier bill exists. Open it, check it against the shipping line's invoice, then Confirm."
+            if rec.state == "draft":
+                return "After booking, press Create carrier bill when the shipping line's invoice arrives."
+            return "Press Create carrier bill when the shipping line's invoice arrives (any time before sailing)."
+        if n == 3:
+            if rec.booking_type != "container":
+                return False
+            if rec.container_out_date:
+                free = (f" Free days left: {rec.free_days_left}." if rec.customer_free_days else "")
+                return escape(f"Empty container arrived on {rec.container_out_date}.{free}")
+            if not rec.drayage_count:
+                return "Press Plan drayage to send a truck, then Empty container arrived when it is at the yard."
+            return "When the empty container is at the yard, press Empty container arrived."
+        if n == 4:
+            if rec.booking_type == "container":
+                text = f"{rec.car_count} of {rec.max_cars} places used, {rec.loaded_count} loaded."
+                if rec.state in ("open", "vanning") and rec.car_count and rec.loaded_count < rec.car_count:
+                    text += " Press Scan cars as each car goes in."
+                elif rec.state in ("open", "vanning") and rec.loaded_count:
+                    text += " Type the container and seal numbers, then press Close container."
+                return escape(text)
+            return escape(f"{rec.car_count} car(s) on this sailing.")
+        if n == 5:
+            parts = []
+            if rec.state in ("closed", "shipped", "done"):
+                parts.append("Export papers done" if rec.export_papers_done else "Export papers not done yet")
+                parts.append("B/L issued" if rec.bl_issued else ("B/L number typed, press Issue B/L" if rec.bl_number
+                                                                 else "B/L number not typed yet"))
+                if rec.booking_type == "container":
+                    parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_return_date
+                                 else "Container not back at port yet")
+            return escape(". ".join(parts) + ".") if parts else False
+        if n == 6:
+            if rec.state not in ("closed", "shipped", "done"):
+                return False
+            parts = []
+            if rec.to_invoice_amount:
+                parts.append(f"{rec.to_invoice_amount:,.0f} waiting to be invoiced: press Invoice booking")
+            if rec.id and self.env["account.move"].has_access("read"):
+                drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
+                if drafts:
+                    parts.append(f"{len(drafts)} draft invoice(s) to confirm: press Invoices")
+            parts.append("B/L released" if rec.bl_released else "B/L held until the customer pays")
+            return escape(". ".join(parts) + ".")
+        return False
+
+    def _guide_money(self, n, bill):
+        rec = self
+        c = rec.company_id
+        wip, cogs, unused = c.ufi_wip_account_id, c.ufi_freight_cost_account_id, c.ufi_unrecovered_account_id
+        setup = "" if rec._wip_accounts_ok() and unused else Markup(
+            ' <span class="text-danger">Set the WIP, freight cost and unused space accounts and the WIP journal '
+            'in UFI Settings first.</span>')
+        moves = rec.sudo().wip_move_ids
+        release = moves.filtered(lambda m: "WIP release" in (m.ref or ""))
+        left = moves - release
+        if n == 1:
+            return Markup("nothing is posted when you book. The expected carrier cost %s is a plan only.") % (
+                rec._fmt(rec.carrier_cost))
+        if n == 2:
+            if bill and bill.state == "posted":
+                return Markup("bill %s posted: %s into %s, owed to %s.") % (
+                    _a(bill), rec._fmt(bill.amount_untaxed), rec._acc(wip, "WIP"), rec.carrier_id.name)
+            if bill:
+                return Markup("a draft bill for %s is waiting (%s). Nothing is posted until you Confirm it.") % (
+                    rec._fmt(bill.amount_untaxed), _a(bill, "open it"))
+            return Markup("nothing yet. The bill will put %s into %s (not cost yet).%s") % (
+                rec._fmt(rec.carrier_cost), rec._acc(wip, "WIP"), setup)
+        if n == 3:
+            if rec.booking_type != "container":
+                return "no entry. Terminal charges are billed by the vendor."
+            return "no entry here. The truck cost is recorded on the drayage trip and billed by the vendor."
+        if n == 4:
+            if release:
+                amount = sum(release.line_ids.filtered(lambda l: l.account_id == wip).mapped("credit"))
+                links = Markup(", ").join(_a(m) for m in release)
+                return Markup("%s moved %s from %s to cost of sales %s: %s per loaded car.") % (
+                    links, rec._fmt(amount), rec._acc(wip, "WIP"), rec._acc(cogs, "freight cost"),
+                    rec._fmt(rec.wip_per_place))
+            per = rec.carrier_cost / rec.max_cars if rec.booking_type == "container" and rec.max_cars else 0
+            if rec.state in ("closed", "shipped", "done"):
+                return Markup("nothing moved yet, because the carrier bill is not confirmed. When you confirm it, "
+                              "its cost goes straight from %s to cost of sales %s for the loaded cars.%s") % (
+                    rec._acc(wip, "WIP"), rec._acc(cogs, "freight cost"), setup)
+            return Markup("when you close the container, each loaded car takes its share%s from %s into "
+                          "cost of sales %s, and the lines to invoice are created.%s") % (
+                Markup(" (about %s)") % rec._fmt(per) if per else "", rec._acc(wip, "WIP"),
+                rec._acc(cogs, "freight cost"), setup)
+        if n == 5:
+            if left:
+                amount = abs(sum(left.line_ids.filtered(lambda l: l.account_id == wip).mapped("balance")))
+                links = Markup(", ").join(_a(m) for m in left)
+                return Markup("%s moved the cost of unused space %s from %s to %s.") % (
+                    links, rec._fmt(amount), rec._acc(wip, "WIP"), rec._acc(unused, "unused space"))
+            if rec.state in ("shipped", "done"):
+                return Markup("no unused space. Nothing was left in WIP at sailing.")
+            return Markup("when you press Sailed, anything left in WIP (free places) moves to %s.") % (
+                rec._acc(unused, "unused space"))
+        if n == 6:
+            invoices = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice") if rec.id else []
+            if invoices:
+                links = Markup(", ").join(_a(m) for m in invoices)
+                text = Markup("invoices %s. Revenue %s, cost %s, gross profit %s.") % (
+                    links, rec._fmt(rec.revenue), rec._fmt(rec.cost), rec._fmt(rec.profit))
+                if invoices.filtered(lambda m: m.state == "draft"):
+                    text += Markup(" Draft invoices count once confirmed.")
+                return text
+            return Markup("Invoice booking makes one invoice per customer: the customer owes you, and the "
+                          "freight is booked as revenue. Profit = revenue minus the cost from steps 4 and 5.")
+        return ""
+
+    # ------------------------------------------------------------------
+    # one-button steps for the drayage legs
+    # ------------------------------------------------------------------
+    def _guide_leg(self, leg_type):
+        self.ensure_one()
+        if self.booking_type != "container":
+            raise UserError("RoRo has no container.")
+        if not self.drayage_trip_ids.filtered(lambda t: t.state != "cancel"):
+            self.action_create_drayage()
+        trip = self.drayage_trip_ids.filtered(lambda t: t.state != "cancel")[:1]
+        leg = trip.leg_ids.filtered(lambda l: l.leg_type == leg_type)[:1]
+        if not leg:
+            vals = ({"leg_type": "1_empty", "from_location": self.depot, "to_location": "Yard",
+                     "release_number": self.release_number} if leg_type == "1_empty" else
+                    {"leg_type": "2_loaded", "from_location": "Yard", "to_location": self.pol_id.name or "Port"})
+            vals.update(trip_id=trip.id, container_number=self.container_number)
+            leg = self.env["ufi.trip.leg"].create(vals)
+        if leg.state != "done":
+            leg.action_done()
+        return True
+
+    def action_guide_empty_arrived(self):
+        return self._guide_leg("1_empty")
+
+    def action_guide_container_returned(self):
+        return self._guide_leg("2_loaded")
+
+
+class AccountMoveGuide(models.Model):
+    """A carrier bill confirmed after the container closed: release its WIP at once, so nothing is left behind."""
+    _inherit = "account.move"
+
+    def _post(self, soft=True):
+        posted = super()._post(soft=soft)
+        bookings = posted.filtered(lambda m: m.move_type in ("in_invoice", "in_refund")).line_ids.ufi_booking_id
+        late = bookings.filtered(lambda b: b.state in ("closed", "shipped", "done") and b._wip_accounts_ok())
+        for booking in late.sudo():
+            booking.invalidate_recordset(["wip_balance"])
+            if booking.currency_id.is_zero(booking.wip_balance):
+                continue
+            booking._release_wip()
+            if booking.state in ("shipped", "done"):
+                booking._book_unused_space()
+        return posted

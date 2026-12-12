@@ -337,3 +337,69 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         self.assertTrue(c.overdue)
         self.env["ufi.complaint"]._cron_alert_overdue()
         self.assertTrue(c.activity_ids)
+
+    def test_booking_guide_six_steps(self):
+        """The booking guide walks the six container steps and its Money lines follow WIP -> cost.
+        A carrier bill confirmed after the container closed is released at once (nothing left in WIP)."""
+        booking = self._booking(max_cars=4)
+        booking.carrier_cost = 400000
+
+        def steps():
+            booking.invalidate_recordset()
+            return [(n, h) for n, h in enumerate([booking.guide_h1, booking.guide_h2, booking.guide_h3,
+                                                  booking.guide_h4, booking.guide_h5, booking.guide_h6], 1)]
+
+        self.assertEqual(booking.guide_current, 1)
+        self.assertIn("o_ufi_g_now", booking.guide_h1)
+        self.assertIn("nothing is posted", booking.guide_h1)
+        booking.action_confirm()
+        booking.invalidate_recordset()
+        self.assertEqual(booking.guide_current, 2)
+        self.assertEqual(booking.guide_bill_state, "none")
+        # step 3: one button records the empty container at the yard (drayage leg 1)
+        booking.action_guide_empty_arrived()
+        self.assertEqual(booking.container_out_date, fields.Date.context_today(booking))
+        self.assertEqual(booking.drayage_trip_ids.leg_ids.filtered(lambda l: l.leg_type == "1_empty").state, "done")
+        # load one car and close the container without a confirmed carrier bill
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 150000})]
+        car = self._car(self.cust_a, "GD1")
+        car.booking_id = booking
+        self._scan(booking, "GD1")
+        booking.write({"container_number": "GDC1", "seal_number": "GS1"})
+        booking.action_close_vanning()
+        booking.invalidate_recordset()
+        self.assertIn("o_ufi_g_late", booking.guide_h2, "The carrier bill is left behind: still to do")
+        self.assertEqual(booking.guide_current, 5)
+        self.assertIn("not confirmed", booking.guide_h4)
+        # the bill arrives late: confirming it releases one car's share into cost at once
+        bill = self.env["account.move"].browse(booking.action_create_carrier_bill()["res_id"])
+        self.assertTrue(bill.invoice_date)
+        bill.action_post()
+        booking.invalidate_recordset()
+        self.assertEqual(booking.guide_bill_state, "posted")
+        self.assertAlmostEqual(booking.wip_balance, 300000)  # 3 empty places still in WIP
+        self.assertAlmostEqual(booking.wip_per_place, 100000)
+        self.assertIn("100,000", booking.guide_h4)
+        # step 5: container back at port, papers, sail: unused space leaves WIP
+        booking.action_guide_container_returned()
+        self.assertTrue(booking.container_return_date)
+        booking.action_export_done()
+        booking.bl_number = "GD-BL"
+        booking.action_issue_bl()
+        booking.action_sail()
+        booking.invalidate_recordset()
+        self.assertAlmostEqual(booking.wip_balance, 0)
+        self.assertIn("unused space", booking.guide_h5)
+        self.assertIn("300,000", booking.guide_h5)
+        self.assertEqual(booking.guide_current, 6)
+        # step 6: invoice and release, then close
+        booking.action_ui_invoice()
+        invoice = booking._ui_moves().filtered(lambda m: m.move_type == "out_invoice")
+        self.assertTrue(invoice)
+        invoice.action_post()
+        booking.action_release_bl()
+        booking.action_done()
+        booking.invalidate_recordset()
+        self.assertEqual(booking.guide_current, 7)
+        self.assertTrue(all("o_ufi_g_done" in h for _n, h in steps()))
+        self.assertIn("gross profit", booking.guide_h6)
