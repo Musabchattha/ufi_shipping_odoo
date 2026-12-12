@@ -532,3 +532,51 @@ class UfiBookingReports(models.Model):
             "domain": [("account_id", "=", account.id), ("parent_state", "=", "posted")],
             "context": {"group_by": ["ufi_booking_id"]},
         }
+
+
+class UfiBookingCarrierBill(models.Model):
+    """The booking is the order to the shipping line: one button drafts the carrier's bill to WIP."""
+    _inherit = "ufi.booking"
+
+    carrier_bill_id = fields.Many2one("account.move", "Carrier bill", compute="_compute_carrier_bill")
+
+    @api.depends("move_line_ids", "move_line_ids.move_id.state", "carrier_id")
+    def _compute_carrier_bill(self):
+        for rec in self:
+            bills = rec.sudo().move_line_ids.move_id.filtered(
+                lambda m: m.move_type == "in_invoice" and m.state != "cancel" and m.partner_id == rec.carrier_id) \
+                if rec.id else self.env["account.move"]
+            rec.carrier_bill_id = bills[:1].id
+
+    def action_create_carrier_bill(self):
+        self.ensure_one()
+        if self.carrier_bill_id:
+            bill = self.carrier_bill_id
+        else:
+            if not self.carrier_id:
+                raise UserError("Choose the shipping line first.")
+            if self.carrier_cost <= 0:
+                raise UserError("Type the Expected carrier cost first (the price agreed with the shipping line).")
+            account = self.company_id.ufi_wip_account_id
+            if not account:
+                raise UserError("Set the 'Shipment costs in progress (WIP)' account in UFI Settings first.")
+            product = self.env["ufi.charge"]._find_product("freight", self.container_size)
+            purchase_journal = self.env["account.journal"].search([
+                ("type", "=", "purchase"), ("company_id", "=", self.company_id.id)], limit=1)
+            bill = self.env["account.move"].create({
+                "move_type": "in_invoice", "partner_id": self.carrier_id.id, "company_id": self.company_id.id,
+                "journal_id": purchase_journal.id, "ref": self.carrier_reference,
+                "invoice_line_ids": [(0, 0, {
+                    "product_id": product.id, "account_id": account.id, "quantity": 1,
+                    "price_unit": self.carrier_cost, "ufi_booking_id": self.id,
+                    "name": " / ".join(filter(None, [
+                        f"Freight {self.name}", self.carrier_reference,
+                        dict(self._fields["container_size"].selection).get(self.container_size), self.pod_id.name])),
+                })],
+            })
+            # keep the WIP account even if the product's own expense account differs
+            bill.invoice_line_ids.filtered("ufi_booking_id").account_id = account
+            self.message_post(body=f"Draft carrier bill created for {self.carrier_cost:,.2f}. "
+                                   "Check it against the shipping line's invoice, then confirm it.")
+        return {"type": "ir.actions.act_window", "res_model": "account.move", "res_id": bill.id,
+                "views": [[False, "form"]], "name": "Carrier bill"}

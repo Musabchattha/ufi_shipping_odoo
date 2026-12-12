@@ -197,6 +197,37 @@ class TestUfiUi(AccountTestInvoicingCommon):
         booking.action_issue_bl()
         self.assertTrue(booking.bl_issued)
 
+    def test_carrier_bill_and_container_receipt(self):
+        """Create carrier bill drafts the shipping line's bill to WIP; drayage legs fill the container dates."""
+        self.env.company.ufi_wip_account_id = self.company_data["default_account_assets"]
+        port = self.env["ufi.port"].create({"name": "CB port", "code": "CBPRT"})
+        carrier = self.env["res.partner"].create({"name": "CB line", "ufi_is_carrier": True})
+        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "CB-1",
+                                                  "pod_id": port.id, "container_size": "40"})
+        booking.action_confirm()
+        with self.assertRaises(UserError):
+            booking.action_create_carrier_bill()
+        booking.carrier_cost = 300000
+        bill = self.env["account.move"].browse(booking.action_create_carrier_bill()["res_id"])
+        self.assertEqual((bill.move_type, bill.state, bill.partner_id), ("in_invoice", "draft", carrier))
+        line = bill.invoice_line_ids
+        self.assertEqual(line.ufi_booking_id, booking)
+        self.assertEqual(line.account_id, self.env.company.ufi_wip_account_id)
+        self.assertEqual(line.price_unit, 300000)
+        self.assertEqual(booking.carrier_bill_id, bill)
+        self.assertEqual(booking.action_create_carrier_bill()["res_id"], bill.id, "A second press opens the same bill")
+        # empty container in, loaded container back
+        booking.action_create_drayage()
+        trip = booking.drayage_trip_ids
+        leg1 = trip.leg_ids.filtered(lambda l: l.leg_type == "1_empty")
+        leg1.container_number = "MSKU1234567"
+        leg1.action_done()
+        self.assertEqual(booking.container_out_date, fields.Date.context_today(booking))
+        self.assertEqual(booking.container_number, "MSKU1234567")
+        leg2 = self.env["ufi.trip.leg"].create({"trip_id": trip.id, "leg_type": "2_loaded"})
+        leg2.action_done()
+        self.assertEqual(booking.container_return_date, fields.Date.context_today(booking))
+
     def test_sample_data_load_and_remove(self):
         Sample = self.env["ufi.sample.data"]
         if Sample.is_loaded():

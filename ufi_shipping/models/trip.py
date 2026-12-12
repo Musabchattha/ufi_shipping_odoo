@@ -312,3 +312,19 @@ class UfiTripLeg(models.Model):
 
     def action_done(self):
         self.write({"state": "done", "date": fields.Datetime.now()})
+        # the booking learns when the empty arrived and when the loaded container went back (demurrage clock)
+        today = fields.Date.context_today(self)
+        for leg in self.filtered(lambda l: l.trip_id.booking_id):
+            booking = leg.trip_id.booking_id
+            vals = {}
+            if leg.container_number and not booking.container_number:
+                vals["container_number"] = leg.container_number
+            if leg.leg_type == "1_empty" and not booking.container_out_date:
+                vals["container_out_date"] = today
+            if leg.leg_type == "2_loaded" and not booking.container_return_date:
+                vals["container_return_date"] = today
+            if vals:
+                booking.write(vals)
+            what = ("Empty container arrived at the yard" if leg.leg_type == "1_empty"
+                    else "Loaded container returned to the port")
+            booking.message_post(body=f"{what}{' (' + leg.container_number + ')' if leg.container_number else ''}.")

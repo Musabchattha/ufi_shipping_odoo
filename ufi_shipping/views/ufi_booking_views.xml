@@ -47,6 +47,10 @@
                     <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
                             invisible="state not in ('closed', 'shipped', 'done') or not to_invoice_amount"
                             groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
+                    <button name="action_create_carrier_bill" type="object" string="Create carrier bill" icon="fa-file-text-o"
+                            invisible="state in ('draft', 'cancel') or carrier_bill_id"
+                            groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
+                    <field name="carrier_bill_id" invisible="1" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
                     <button name="action_create_drayage" type="object" string="Plan drayage" icon="fa-truck" invisible="booking_type != 'container' or state not in ('open', 'vanning') or drayage_count"/>
                     <button name="action_scan" type="object" string="Scan cars" icon="fa-barcode" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container' or not car_count or loaded_count == car_count"/>
                     <button name="action_close_vanning" type="object" string="Close container" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container' or not loaded_count"/>
