@@ -12,6 +12,11 @@
                         Dr cost / Cr Accrued costs on the month end, and reversed on the 1st. Both entries are created as
                         drafts so you can check them before posting.</span>
                 </div>
+                <div class="alert alert-warning d-flex gap-2" role="alert" invisible="journal_id and accrued_account_id">
+                    <i class="fa fa-exclamation-triangle" title="Setup"/>
+                    <span>Choose the journal and the Accrued costs account below. To fill them in every month,
+                        set them once in UFI Settings &gt; Accounts and defaults.</span>
+                </div>
                 <group>
                     <group>
                         <field name="date"/>

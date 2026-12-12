@@ -242,7 +242,7 @@ class UfiSampleData(models.AbstractModel):
             "pod_id": ports["port_khi"].id, "etd": today - timedelta(days=6), "eta": today + timedelta(days=18),
             "cutoff": now - timedelta(days=9), "container_size": "40", "max_cars": 4, "carrier_cost": 380000,
             "container_number": "BHCU 220871 4", "seal_number": "SL-993120", "state": "shipped",
-            "bl_number": "BHLKHI2611042", "export_papers_done": True,
+            "bl_number": "BHLKHI2611042", "bl_issued": True, "export_papers_done": True,
             "container_out_date": today - timedelta(days=14), "container_return_date": today - timedelta(days=9),
             "customer_free_days": 7}, [("cust_karachi", "whole", 520000)], [18, 19])
         rr = booking("bkg_roro", {"booking_type": "roro", "carrier_id": roro.id, "carrier_reference": "PRC-1209",
@@ -320,7 +320,7 @@ class UfiSampleData(models.AbstractModel):
     @api.model
     def unload(self):
         data = self.env["ir.model.data"].sudo().search([("module", "=", SAMPLE_MODULE)])
-        by_model = {}
+        by_model, kept = {}, []
         for row in data:
             by_model.setdefault(row.model, []).append(row.res_id)
         for model in REMOVE_ORDER + [m for m in by_model if m not in REMOVE_ORDER]:
@@ -340,10 +340,23 @@ class UfiSampleData(models.AbstractModel):
                 self.env["ufi.charge"].sudo().search([("vehicle_id", "in", records.ids)]).unlink()
                 self.env["ufi.yard.stay"].sudo().search([("vehicle_id", "in", records.ids)]).unlink()
                 self.env["ufi.trip.line"].sudo().search([("vehicle_id", "in", records.ids)]).unlink()
-            records.unlink()
+            try:
+                with self.env.cr.savepoint():
+                    records.unlink()
+            except Exception:  # noqa: BLE001 - some records are used by real work: remove one by one
+                for rec in records:
+                    try:
+                        with self.env.cr.savepoint():
+                            rec.unlink()
+                    except Exception:  # noqa: BLE001
+                        # used by real records (e.g. the sample yard now holds real cars): keep it as real data
+                        kept.append(f"{rec._description}: {rec.display_name}")
         data.unlink()
-        _logger.info("UFI sample data removed")
-        return True
+        if kept:
+            _logger.info("UFI sample data removed; kept because real records use them: %s", ", ".join(kept))
+        else:
+            _logger.info("UFI sample data removed")
+        return kept or True
 
 
 class ResConfigSettings(models.TransientModel):
@@ -367,5 +380,10 @@ class ResConfigSettings(models.TransientModel):
 
     def action_ufi_remove_sample(self):
         self._ufi_check_admin()
-        self.env["ufi.sample.data"].sudo().unload()
-        return {"type": "ir.actions.client", "tag": "reload"}
+        kept = self.env["ufi.sample.data"].sudo().unload()
+        reload = {"type": "ir.actions.client", "tag": "reload"}
+        if isinstance(kept, list):
+            return {"type": "ir.actions.client", "tag": "display_notification", "params": {
+                "title": "Sample data removed", "sticky": True, "type": "warning", "next": reload,
+                "message": "Kept because your own records use them: " + ", ".join(kept)}}
+        return reload

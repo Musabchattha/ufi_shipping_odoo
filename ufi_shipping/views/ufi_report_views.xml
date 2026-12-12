@@ -85,5 +85,6 @@
         <field name="model_id" ref="model_ufi_booking"/>
         <field name="state">code</field>
         <field name="code">action = model.action_open_wip_report()</field>
+        <field name="group_ids" eval="[Command.set([ref('group_ufi_accounts'), ref('group_ufi_management'), ref('group_ufi_admin')])]"/>
     </record>
 </odoo>

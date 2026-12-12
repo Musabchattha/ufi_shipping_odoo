@@ -148,6 +148,55 @@ class TestUfiUi(AccountTestInvoicingCommon):
         self.assertEqual(second.charge_id.amount, 4500)
         self.assertEqual(first.charge_id.amount, 9000)
 
+    def test_rundown_fixes(self):
+        """Issues found in the full run-down: roles can open their lists, pickups expect the car at the
+        yard, Add cars offers the waiting cars, staff land on the UFI main menu."""
+        def user(group, login):
+            return self.env["res.users"].create({
+                "name": login, "login": login, "group_ids": [Command.set([self.env.ref(group).id])],
+                "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+        yard = user("ufi_shipping.group_ufi_yard", "rd_yard")
+        self.assertEqual(yard.action_id.id, self.env.ref("ufi_shipping.action_ufi_home").id)
+        spec = {"vendor_billed": {}, "invoiced": {}, "follow_up": {}, "display_name": {}}
+        self.env["ufi.inspection"].with_user(yard).web_search_read([], spec, limit=5)
+        accounts = user("ufi_shipping.group_ufi_accounts", "rd_acc")
+        self.env["ufi.repair"].with_user(accounts).web_search_read([("vendor_billed", "=", False)],
+                                                                   {"vendor_billed": {}}, limit=5)
+        # pickup line goes to the yard by default, so the car is expected at the gate
+        partner = self.env["res.partner"].create({"name": "RD cust"})
+        make = self.env["ufi.car.make"].create({"name": "RD make"})
+        model = self.env["ufi.car.model"].create({"name": "RD model", "make_id": make.id})
+        port = self.env["ufi.port"].create({"name": "RD port", "code": "RDPRT"})
+        self.env["ufi.yard"].create({"name": "RD yard"})
+        car = self.env["ufi.vehicle"].create({"chassis_number": "RD-1", "partner_id": partner.id, "make_id": make.id,
+                                              "model_id": model.id, "destination_port_id": port.id})
+        driver = self.env["ufi.driver"].create({"name": "RD driver"})
+        trip = self.env["ufi.trip"].create({"trip_type": "pickup", "driver_id": driver.id,
+                                            "line_ids": [Command.create({"vehicle_id": car.id})]})
+        self.assertTrue(trip.line_ids.to_yard_id)
+        trip.action_plan()
+        checkin = self.env["ufi.yard.checkin"].create({"chassis_number": "rd-1"})
+        self.assertEqual(checkin.found_status, "expected")
+        self.assertEqual(checkin.yard_id, trip.line_ids.to_yard_id)
+        checkin.action_check_in()
+        self.assertFalse(car.current_stay_id.unexpected)
+        # Add cars lists the waiting car with a tick box
+        carrier = self.env["res.partner"].create({"name": "RD line", "ufi_is_carrier": True})
+        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "RD", "pod_id": port.id})
+        booking.action_confirm()
+        wizard = self.env["ufi.booking.add.cars"].with_context(default_booking_id=booking.id).create({"freight_price": 1000})
+        line = wizard.line_ids.filtered(lambda l: l.vehicle_id == car)
+        self.assertTrue(line)
+        line.pick = True
+        wizard.action_add()
+        self.assertEqual(car.booking_id, booking)
+        # B/L: the next step asks for the number before Issue B/L
+        booking.write({"state": "closed", "export_papers_done": True})
+        self.assertIn("B/L number", booking.next_step)
+        booking.bl_number = "RD-BL"
+        booking.action_issue_bl()
+        self.assertTrue(booking.bl_issued)
+
     def test_sample_data_load_and_remove(self):
         Sample = self.env["ufi.sample.data"]
         if Sample.is_loaded():

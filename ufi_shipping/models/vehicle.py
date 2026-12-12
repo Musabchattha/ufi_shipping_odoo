@@ -155,6 +155,9 @@ class UfiVehicle(models.Model):
             if rec.state != "new" and (not rec.make_id or not rec.model_id):
                 raise UserError(f"Car {rec.chassis_number}: pick the make and model before it leaves New request (P3.3).")
 
+    def action_papers_ready(self):
+        self.write({"export_papers_ready": True})
+
     def action_mark_ready(self):
         for rec in self:
             if rec.state != "in_yard":

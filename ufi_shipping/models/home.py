@@ -51,6 +51,9 @@ def _new(model, name, context=None):
 
 # "Start here" buttons: (groups, model that must be creatable, label, what it starts, icon, action or xml id)
 STARTS = [
+    (("management",), "ufi.vehicle", "See today's dashboard",
+     "Numbers, alerts and containers closing soon, for the whole business.", "fa-tachometer",
+     "ufi_shipping.action_ufi_dashboard"),
     (("sales", "operations"), "ufi.vehicle", "Register a new car",
      "A customer bought a car at auction. Start every car here.", "fa-plus-circle",
      _new("ufi.vehicle", "New car")),
@@ -146,7 +149,7 @@ class UfiHome(models.AbstractModel):
         for groups, model, label, text, icon, action in STARTS:
             if not any(user.has_group(f"ufi_shipping.group_ufi_{g}") for g in groups):
                 continue
-            if not self.env[model].has_access("create" if not model.endswith("wizard") else "read"):
+            if not self.env[model].has_access("read" if label in ("See my trips", "See today's dashboard") else "create"):
                 continue
             if isinstance(action, str):
                 action = self.env.ref(action).id
@@ -163,3 +166,34 @@ class UfiHome(models.AbstractModel):
                                          "views": [[False, "list"], [False, "kanban"], [False, "form"]]}})
         return {"user": self.env.user.name, "starts": starts, "steps": steps, "company": self.env.company.name, "areas": areas,
                 "can_search_cars": self.env["ufi.vehicle"].has_access("read")}
+
+
+UFI_GROUPS = ("sales", "operations", "driver", "yard", "accounts", "management", "admin")
+
+
+class ResUsersUfiHome(models.Model):
+    _inherit = "res.users"
+
+    def _ufi_set_home(self):
+        """UFI staff open the UFI Shipping main menu when they log in (unless they chose another home)."""
+        action = self.env.ref("ufi_shipping.action_ufi_home", raise_if_not_found=False)
+        if not action:
+            return
+        groups = self.env["res.groups"]
+        for g in UFI_GROUPS:
+            groups |= self.env.ref(f"ufi_shipping.group_ufi_{g}", raise_if_not_found=False) or groups
+        users = self.sudo().filtered(lambda u: not u.action_id and not u.share and (u.all_group_ids & groups))
+        if users:
+            users.write({"action_id": action.id})
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        users = super().create(vals_list)
+        users._ufi_set_home()
+        return users
+
+    def write(self, vals):
+        res = super().write(vals)
+        if "group_ids" in vals:
+            self._ufi_set_home()
+        return res

@@ -104,8 +104,10 @@
         <field name="arch" type="xml">
             <form>
                 <header>
+                    <button name="action_papers_ready" type="object" string="Export papers ready" class="btn-primary" icon="fa-file-text-o"
+                            invisible="state not in ('new', 'pickup', 'in_yard') or export_papers_ready or shipping_method != 'container'"/>
                     <button name="action_mark_ready" type="object" string="Ready for vanning" class="btn-primary"
-                            invisible="state != 'in_yard'"/>
+                            invisible="state != 'in_yard' or (shipping_method == 'container' and not export_papers_ready)"/>
                     <button name="action_export_cancel_done" type="object" string="Export cancellation done"
                             class="btn-primary" invisible="state != 'vanned'"/>
                     <button name="action_close" type="object" string="Close" invisible="state != 'transit'"/>
@@ -138,7 +140,7 @@
                 </div>
                 <div class="alert alert-info mb-0 d-flex align-items-center gap-2" role="alert"
                      invisible="state not in ('in_yard', 'ready') or export_papers_ready or shipping_method != 'container'">
-                    <i class="fa fa-file-text-o" title="Note"/><span>Export papers are not ready yet. The car cannot be marked ready for vanning.</span>
+                    <i class="fa fa-file-text-o" title="Note"/><span>Export papers are not ready yet. When they are, press <b>Export papers ready</b>.</span>
                 </div>
                 <sheet>
                     <div class="oe_button_box" name="button_box">

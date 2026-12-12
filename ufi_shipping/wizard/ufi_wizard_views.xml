@@ -23,15 +23,26 @@
         <field name="model">ufi.yard.checkin</field>
         <field name="arch" type="xml">
             <form>
+                <field name="found_status" invisible="1"/>
                 <group>
                     <field name="chassis_number" placeholder="Type or scan the chassis number"/>
+                </group>
+                <div class="alert alert-success d-flex gap-2" role="status" invisible="found_status != 'expected'">
+                    <i class="fa fa-check-circle" title="Expected"/><field name="found_text" class="oe_inline"/></div>
+                <div class="alert alert-warning d-flex gap-2" role="status" invisible="found_status not in ('known', 'new')">
+                    <i class="fa fa-exclamation-triangle" title="Unexpected"/><field name="found_text" class="oe_inline"/></div>
+                <div class="alert alert-danger d-flex gap-2" role="alert" invisible="found_status != 'in'">
+                    <i class="fa fa-ban" title="Duplicate"/><field name="found_text" class="oe_inline"/></div>
+                <group>
                     <field name="yard_id"/>
                     <field name="zone_id"/>
-                    <field name="slot"/>
-                    <field name="condition_notes"/>
-                    <field name="partner_id"/>
-                    <field name="make_id" invisible="not partner_id"/>
-                    <field name="model_id" invisible="not partner_id"/>
+                    <field name="slot" placeholder="e.g. A-12"/>
+                    <field name="condition_notes" placeholder="Scratches, dents, missing parts seen at the gate"/>
+                </group>
+                <group string="New car (not in the system)" invisible="found_status != 'new'">
+                    <field name="partner_id" string="Customer"/>
+                    <field name="make_id" string="Make"/>
+                    <field name="model_id" string="Model"/>
                 </group>
                 <footer>
                     <button name="action_check_in" type="object" string="Check in" class="btn-primary"/>
@@ -70,21 +81,25 @@
                 </div>
                 <field name="booking_id" invisible="1"/>
                 <field name="booking_type" invisible="1"/>
-                <field name="vehicle_ids" nolabel="1" options="{'no_create': True}">
-                    <list>
-                        <field name="chassis_number" class="fw-bold"/>
+                <field name="vehicle_ids" invisible="1"/>
+                <div class="text-muted small mb-2">Tick <b>Add</b> for each car to load in this container. Cars that are ready come first.</div>
+                <field name="line_ids" nolabel="1">
+                    <list editable="bottom" create="0" delete="0" decoration-muted="not pick" decoration-bf="pick">
+                        <field name="pick" widget="boolean_toggle"/>
+                        <field name="vehicle_id" class="fw-bold" readonly="1" force_save="1"/>
                         <field name="partner_id" widget="many2one_avatar"/>
                         <field name="model_id"/>
-                        <field name="state" widget="badge"/>
+                        <field name="state" widget="badge" decoration-success="state == 'ready'" decoration-info="state == 'in_yard'"/>
                         <field name="yard_slot"/>
                         <field name="waiting_days" string="Days in yard"/>
                         <field name="export_papers_ready" widget="boolean_toggle" readonly="1" string="Papers"/>
                         <field name="inspection_result" widget="badge" decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                     </list>
                 </field>
+                <div class="mt-2"><b><field name="picked_count" class="oe_inline"/></b> car(s) picked.</div>
                 <group invisible="not new_customer_names">
                     <div colspan="2" class="text-muted">New customers on this booking (per car): <field name="new_customer_names" class="oe_inline"/></div>
-                    <field name="freight_price"/>
+                    <field name="freight_price" required="new_customer_names"/>
                     <field name="vanning_price"/>
                 </group>
                 <footer>

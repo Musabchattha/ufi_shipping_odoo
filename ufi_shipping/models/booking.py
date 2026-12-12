@@ -143,7 +143,7 @@ class UfiBooking(models.Model):
             if not account or not rec.id:
                 rec.wip_balance = 0.0
                 continue
-            lines = self.env["account.move.line"].search([
+            lines = self.env["account.move.line"].sudo().search([
                 ("ufi_booking_id", "=", rec.id), ("account_id", "=", account.id), ("parent_state", "=", "posted")])
             rec.wip_balance = sum(lines.mapped("balance"))
 
@@ -270,6 +270,8 @@ class UfiBooking(models.Model):
             rec.state = "closed"
             rec._notify_customers(f"Your cars were loaded on booking {rec.name} (container {rec.container_number or '-'}).")
 
+    bl_issued = fields.Boolean("B/L issued", copy=False, tracking=True)
+
     def action_export_done(self):
         self.write({"export_papers_done": True})
         self._sync_vehicle_states()
@@ -277,7 +279,8 @@ class UfiBooking(models.Model):
     def action_issue_bl(self):
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Type the B/L number first.")
+                raise UserError("Type the B/L number in the Customs and B/L tab first, then press Issue B/L again.")
+            rec.bl_issued = True
             rec._sync_vehicle_states()
             rec._notify_customers(f"B/L {rec.bl_number} is ready for booking {rec.name}.")
 
@@ -291,7 +294,7 @@ class UfiBooking(models.Model):
         is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin")
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Issue the B/L first.")
+                raise UserError("Type the B/L number and press Issue B/L first.")
             invoices = rec._customer_invoices()
             unpaid = rec.charge_ids.filtered(lambda c: c.state == "to_invoice")
             paid = invoices and not unpaid and all(m.payment_state in PAID_STATES for m in invoices)
@@ -311,7 +314,9 @@ class UfiBooking(models.Model):
             rec._book_unused_space()
             rec.state = "shipped"
             rec._sync_vehicle_states()
-            rec._notify_customers(f"Booking {rec.name} has sailed on {rec.vessel_id.name or 'the vessel'}. ETA {rec.eta or '-'}.")
+            vessel = f" on {rec.vessel_id.name}" if rec.vessel_id else ""
+            eta = f" Expected arrival: {rec.eta}." if rec.eta else ""
+            rec._notify_customers(f"Booking {rec.name} has sailed{vessel}.{eta}")
 
     def action_done(self):
         self.write({"state": "done"})

@@ -61,7 +61,7 @@ class UfiVehicleUi(models.Model):
             if rec.state == "in_yard" and rec.inspection_result == "none":
                 prefix = "Record the inspection (Inspections button). "
             if rec.state == "in_yard":
-                rec.next_step = ("Tick Export papers ready, then press Ready for vanning."
+                rec.next_step = ("When the export papers are ready, press Export papers ready, then Ready for vanning."
                                  if not rec.export_papers_ready and rec.shipping_method == "container"
                                  else "Press Ready for vanning, then add the car to a booking.")
             elif rec.state == "ready":
@@ -172,23 +172,35 @@ class UfiBookingUi(models.Model):
     def _compute_next_step(self):
         for rec in self:
             if rec.state == "draft":
-                step = "Type the carrier booking number, then press Confirm booking."
+                step = ("Type the carrier booking number" + (", the cut-off" if not rec.cutoff else "")
+                        + " and the shipping line's cost, then press Confirm booking.")
             elif rec.state == "open" and not rec.vehicle_ids:
                 step = "Press Add cars to put cars from the yard on this booking."
             elif rec.state == "open" and rec.booking_type == "container":
-                step = "Add more cars while places are free, plan the drayage trip, then Scan cars when loading starts."
+                step = ("Add more cars while places are free" + (", press Plan drayage for the container" if not rec.drayage_count else "")
+                        + ", then press Scan cars when loading starts.")
             elif rec.state == "open":
                 step = "When the cars are at the RoRo terminal with receipts, press Cars at terminal."
             elif rec.state == "vanning":
                 step = "Scan each car as it is loaded, type the container and seal numbers, then Close container."
-            elif rec.state == "closed":
-                step = "Export papers done, Issue B/L, then press Sailed when the vessel leaves."
-            elif rec.state == "shipped" and rec.to_invoice_amount:
-                step = "Press Invoice booking to bill every waiting line in one invoice per customer."
-            elif rec.state == "shipped" and rec.bl_unpaid:
-                step = "Release the B/L once the customer has paid. Then Close booking."
-            elif rec.state == "shipped":
-                step = "Everything is billed. Press Close booking when the cars have arrived."
+            elif rec.state in ("closed", "shipped"):
+                drafts = self.env["ufi.charge"].search_count([
+                    "|", ("booking_id", "=", rec.id), ("vehicle_id", "in", rec.vehicle_ids.ids),
+                    ("invoice_id.state", "=", "draft")]) if self.env["ufi.charge"].has_access("read") and rec.id else 0
+                if not rec.export_papers_done:
+                    step = "When the export cancellation papers are done, press Export papers done."
+                elif not rec.bl_issued:
+                    step = "Type the B/L number in the Customs and B/L tab, then press Issue B/L."
+                elif rec.state == "closed":
+                    step = "Press Sailed when the vessel leaves."
+                elif rec.to_invoice_amount:
+                    step = "Press Invoice booking to bill every waiting line in one invoice per customer."
+                elif drafts:
+                    step = "Open the draft invoice(s) (Invoices button) and press Confirm, then send them to the customer."
+                elif not rec.bl_released:
+                    step = "When the customer has paid, press Release B/L."
+                else:
+                    step = "Everything is billed and the B/L is released. Press Close booking when the cars have arrived."
             else:
                 step = False
             rec.next_step = step

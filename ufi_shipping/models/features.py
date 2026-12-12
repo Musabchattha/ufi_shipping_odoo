@@ -12,14 +12,14 @@ BILL_TYPES = ("in_invoice", "in_refund")
 
 
 def _billed_vehicle_ids(env, service_type):
-    lines = env["account.move.line"].search([
+    lines = env["account.move.line"].sudo().search([
         ("ufi_vehicle_id", "!=", False), ("parent_state", "=", "posted"), ("move_id.move_type", "in", BILL_TYPES),
         ("product_id.ufi_service_type", "=", service_type)])
     return set(lines.ufi_vehicle_id.ids)
 
 
 def _billed_trip_ids(env):
-    lines = env["account.move.line"].search([
+    lines = env["account.move.line"].sudo().search([
         ("ufi_trip_id", "!=", False), ("parent_state", "=", "posted"), ("move_id.move_type", "in", BILL_TYPES)])
     return set(lines.ufi_trip_id.ids)
 
@@ -81,21 +81,23 @@ class UfiAccrualWizard(models.TransientModel):
         """(description, service type, amount, car, trip) for each unbilled cost up to the date."""
         self.ensure_one()
         env, items = self.env, []
+        company = self.journal_id.company_id or env.company
+        mine = [("vehicle_id.company_id", "in", [company.id, False])]
         billed_insp = _billed_vehicle_ids(env, "inspection")
         for insp in env["ufi.inspection"].search([("result", "!=", "pending"), ("date", "<=", self.date),
-                                                  ("vendor_fee", ">", 0)]):
+                                                  ("vendor_fee", ">", 0)] + mine):
             if insp.vehicle_id.id not in billed_insp:
                 items.append((f"Inspection {insp.inspection_company_id.name} {insp.vehicle_id.chassis_number}",
                               "inspection", insp.vendor_fee, insp.vehicle_id, None))
         billed_rep = _billed_vehicle_ids(env, "repair")
-        for rep in env["ufi.repair"].search([("state", "=", "done"), ("expected_cost", ">", 0)]):
+        for rep in env["ufi.repair"].search([("state", "=", "done"), ("expected_cost", ">", 0)] + mine):
             if rep.vehicle_id.id not in billed_rep and (rep.write_date.date() <= self.date):
                 items.append((f"Repair {rep.name} {rep.vehicle_id.chassis_number}", "repair", rep.expected_cost,
                               rep.vehicle_id, None))
         billed_trips = _billed_trip_ids(env)
         end = fields.Datetime.to_datetime(self.date) + relativedelta(days=1)
         for trip in env["ufi.trip"].search([("state", "in", ("delivered", "done")), ("date_start", "<", end),
-                                            ("operator", "=", "vendor")]):
+                                            ("operator", "=", "vendor"), ("company_id", "=", company.id)]):
             if trip.id in billed_trips:
                 continue
             vendor_cost = sum(trip.cost_ids.filtered(lambda c: c.cost_type == "vendor").mapped("amount")) \

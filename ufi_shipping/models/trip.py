@@ -221,6 +221,33 @@ class UfiTripLine(models.Model):
 
     _vehicle_uniq = models.Constraint("UNIQUE(trip_id, vehicle_id)", "This car is already on the trip.")
 
+    def _default_yard(self):
+        """The yard cars go to when nothing else is said: the only yard, or the first one."""
+        return self.env["ufi.yard"].search([], limit=1)
+
+    @api.onchange("vehicle_id")
+    def _onchange_vehicle_route(self):
+        car = self.vehicle_id
+        if not car:
+            return
+        if self.trip_id.trip_type == "pickup":
+            if not self.from_location and car.auction_house_id:
+                self.from_location = car.auction_house_id.name
+            if not self.to_yard_id:
+                self.to_yard_id = self._default_yard()
+        elif car.current_stay_id and not self.from_location:
+            self.from_location = car.current_stay_id.yard_id.name
+            self.from_yard = True
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        # a car collected from an auction is expected at the yard, so it does not arrive "unexpected"
+        for line in lines.filtered(lambda l: l.trip_id.trip_type == "pickup" and not l.to_yard_id
+                                   and not l.to_location):
+            line.to_yard_id = line._default_yard()
+        return lines
+
     def _compute_cost_share(self):
         for trip in self.trip_id:
             split = trip._cost_per_vehicle()

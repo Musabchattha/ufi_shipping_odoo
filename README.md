@@ -36,6 +36,18 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### Fixes from the full run-down (version 1.4)
+
+* After a pickup, the car is now expected at the yard (the pickup line goes to the yard by default), so the gate no longer marks it "unexpected".
+* Gate check-in picks the yard for you and, as soon as the chassis is typed, says what it found: expected car, known car not planned, already in the yard, or a new car (then asks for customer, make and model).
+* Car: an **Export papers ready** button replaces the hidden switch; Ready for vanning only shows once papers are ready.
+* Add cars: the cars waiting for the port are listed straight away with an **Add** switch per car (before, the list was empty until you clicked "Add a line").
+* Booking: only the buttons that make sense now are shown (no Propose cars / Start vanning; Scan cars only once cars are on the plan, Close container only once a car is scanned, Issue B/L after export papers, Release B/L after Issue B/L, with a warning; Close booking after release). The next-step note covers every step to the end: B/L number, sailing, invoice, confirm the draft invoice, release, close.
+* Access: yard, accounts and management users could not open Inspections, Bill matching, Month-end accruals or the WIP report (access error). Fixed. UFI Accounts now includes Odoo's Invoicing rights and Management includes read-only accounting.
+* UFI staff open the UFI Shipping main menu when they log in (before: Discuss). Drivers get a "See my trips" start button, managers "See today's dashboard".
+* "Remove sample data" no longer fails once real work uses a sample yard or port: those are kept and listed.
+* Month-end accruals: a warning when the journal or Accrued costs account is missing; only the company's own costs are included.
+
 ### Main menu screen, re-inspection, help everywhere (version 1.3)
 
 * **Main menu screen:** opening the UFI Shipping app now shows a home screen. "Start here" buttons start each job of your role (register a car, plan a pickup, check a car in, record an inspection, book a container, invoice a customer, log a complaint; drivers see "My trips"). Under it, "How a car moves through UFI" shows the 8 steps of a car's journey, who does each one and how many cars wait there. Then one card per area with every list and a count of the work waiting. A box finds a car by chassis number. "Main menu" in the top bar comes back here.
@@ -74,7 +86,7 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 24 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 25 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).

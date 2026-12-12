@@ -107,7 +107,7 @@ class UfiInspection(models.Model):
         return self._form("ufi.inspection", new.id, "Re-inspection")
 
     def _bill_lines(self):
-        return self.env["account.move.line"].search([
+        return self.env["account.move.line"].sudo().search([
             ("ufi_vehicle_id", "in", self.vehicle_id.ids), ("parent_state", "=", "posted"),
             ("move_id.move_type", "in", ("in_invoice", "in_refund")),
             ("product_id.ufi_service_type", "=", "inspection")])
@@ -115,7 +115,7 @@ class UfiInspection(models.Model):
     def _compute_billing(self):
         billed = set(self._bill_lines().mapped("ufi_vehicle_id").ids) if self else set()
         for rec in self:
-            rec.invoiced = rec.charge_id.state == "invoiced"
+            rec.invoiced = rec.charge_id.sudo().state == "invoiced"
             rec.vendor_billed = rec.vehicle_id.id in billed
 
     def _search_invoiced(self, operator, value):
@@ -123,7 +123,7 @@ class UfiInspection(models.Model):
         return [("charge_id.state", "=" if positive else "!=", "invoiced")]
 
     def _search_vendor_billed(self, operator, value):
-        lines = self.env["account.move.line"].search([
+        lines = self.env["account.move.line"].sudo().search([
             ("ufi_vehicle_id", "!=", False), ("parent_state", "=", "posted"),
             ("move_id.move_type", "in", ("in_invoice", "in_refund")),
             ("product_id.ufi_service_type", "=", "inspection")])
