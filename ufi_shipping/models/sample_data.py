@@ -74,6 +74,9 @@ class UfiSampleData(models.AbstractModel):
             "module": SAMPLE_MODULE, "name": key, "model": record._name, "res_id": record.id, "noupdate": True})
         return record
 
+    def _sample(self, key):
+        return self.env.ref(f"{SAMPLE_MODULE}.{key}", raise_if_not_found=False) or self.env["ufi.inspection"]
+
     def _make(self, key, model, vals):
         return self._remember(key, self.env[model].create(vals))
 
@@ -188,7 +191,15 @@ class UfiSampleData(models.AbstractModel):
                 (8, "Replace windscreen", "done", 60000, 42000)]):
             self._make(f"repair_{i}", "ufi.repair", {
                 "vehicle_id": cars[car_i].id, "name": work, "workshop_id": workshop.id, "state": state,
-                "price": price, "expected_cost": cost})
+                "price": price, "expected_cost": cost,
+                "inspection_id": self._sample(f"insp_{car_i}").id if car_i in (5, 8) else False})
+        # car 8 shows the full loop: failed, windscreen replaced, re-inspection passed
+        first = self._sample("insp_8")
+        first.write({"result": "failed", "notes": "Cracked windscreen, not allowed for export.",
+                     "date": today - timedelta(days=5)})
+        self._make("insp_8_re", "ufi.inspection", {
+            "vehicle_id": cars[8].id, "inspection_company_id": inspector.id, "previous_id": first.id,
+            "date": today - timedelta(days=2), "result": "passed", "vendor_fee": 3000, "customer_price": 4500})
 
         # bookings -------------------------------------------------------
         def booking(key, vals, customers, car_idx):

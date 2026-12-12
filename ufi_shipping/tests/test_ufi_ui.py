@@ -35,7 +35,9 @@ class TestUfiUi(AccountTestInvoicingCommon):
     def test_menus_by_role(self):
         app = self.env.ref("ufi_shipping.menu_ufi_root")
         self.assertFalse(app.parent_id, "UFI Shipping is one main app")
-        roots = app.child_id
+        home = self.env.ref("ufi_shipping.menu_ufi_home")
+        self.assertEqual(app.action, home.action, "The app opens on the main menu cards")
+        roots = app.child_id - home
         self.assertEqual(len(roots), 8)
 
         def visible_roots(group_xmlid):
@@ -89,6 +91,62 @@ class TestUfiUi(AccountTestInvoicingCommon):
             "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
         data = self.env["ufi.dashboard"].with_user(yard_user).get_data()
         self.assertNotIn("charges", {t["key"] for t in data["tiles"]})
+
+    def test_main_menu_cards_by_role(self):
+        """The main menu shows one card per area the role can open, with counts of waiting work."""
+        data = self.env["ufi.home"].get_menu()
+        names = [a["name"] for a in data["areas"]]
+        self.assertEqual(names[0], "Dashboard")
+        self.assertEqual(len(names), 8)
+        yard = next(a for a in data["areas"] if a["name"] == "Yard")
+        insp = next(i for i in yard["items"] if i["name"] == "Inspections")
+        self.assertIsInstance(insp["count"], int)
+        self.assertTrue(all(i["action_id"] for a in data["areas"] for i in a["items"]))
+        driver = self.env["res.users"].create({
+            "name": "Driver", "login": "driver_home",
+            "group_ids": [Command.set([self.env.ref("ufi_shipping.group_ufi_driver").id])],
+            "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
+        data = self.env["ufi.home"].with_user(driver).get_menu()
+        self.assertEqual([a["name"] for a in data["areas"]], ["Pickup & Transport"])
+        self.assertEqual([i["name"] for i in data["areas"][0]["items"]], ["My trips"])
+
+    def test_reinspection_after_failure(self):
+        """Failed -> repair -> re-inspection (own price) -> passed clears the flag; history is kept."""
+        partner = self.env["res.partner"].create({"name": "Cust R"})
+        inspector = self.env["res.partner"].create({"name": "Insp R", "ufi_is_inspection_company": True})
+        make = self.env["ufi.car.make"].create({"name": "Make R"})
+        model = self.env["ufi.car.model"].create({"name": "Model R", "make_id": make.id})
+        car = self.env["ufi.vehicle"].create({"chassis_number": "REINSP-1", "partner_id": partner.id,
+                                              "make_id": make.id, "model_id": model.id})
+        first = self.env["ufi.inspection"].create({"vehicle_id": car.id, "inspection_company_id": inspector.id,
+                                                   "vendor_fee": 6000, "customer_price": 9000})
+        first.action_set_failed()
+        self.assertTrue(car.inspection_failed)
+        self.assertEqual(first.follow_up, "repair")
+        self.assertEqual(car.inspection_follow_up, "repair")
+        with self.assertRaises(UserError):
+            self.env["ufi.inspection"].create({"vehicle_id": car.id, "inspection_company_id": inspector.id}
+                                              ).action_reinspect()
+        repair = self.env["ufi.repair"].browse(car.action_ui_send_to_repair()["res_id"])
+        self.assertEqual(repair.inspection_id, first)
+        self.assertEqual(first.follow_up, "repairing")
+        repair.action_done()
+        self.assertTrue(repair.reinspection_due)
+        self.assertEqual(first.follow_up, "reinspect")
+        self.env.company.write({"ufi_reinspection_fee_set": True, "ufi_reinspection_fee": 3000,
+                                "ufi_reinspection_price": 4500})
+        second = self.env["ufi.inspection"].browse(repair.action_reinspect()["res_id"])
+        self.assertEqual((second.previous_id, second.attempt, second.customer_price), (first, 2, 4500))
+        self.assertEqual(first.follow_up, "booked")
+        self.assertEqual(first.action_reinspect()["res_id"], second.id, "Booking twice opens the same one")
+        self.assertTrue(car.inspection_failed, "Still failed until the re-inspection passes")
+        second.action_set_passed()
+        self.assertFalse(car.inspection_failed)
+        self.assertEqual(car.inspection_result, "passed")
+        self.assertEqual(len(car.inspection_ids), 2)
+        self.assertIn("Re-inspection", second.charge_id.name)
+        self.assertEqual(second.charge_id.amount, 4500)
+        self.assertEqual(first.charge_id.amount, 9000)
 
     def test_sample_data_load_and_remove(self):
         Sample = self.env["ufi.sample.data"]

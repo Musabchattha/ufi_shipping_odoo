@@ -189,7 +189,9 @@ class UfiDashboard(models.AbstractModel):
         if self._can("ufi.vehicle"):
             failed = env["ufi.vehicle"].search([("inspection_failed", "=", True), ("state", "!=", "closed")], limit=2)
             for car in failed:
-                add("Inspection", "red", f"{car.chassis_number} failed inspection: warning only, can still ship",
+                todo = {"repair": "fix the car, then re-inspect", "repairing": "repair in progress","reinspect": "repair done, book the re-inspection",
+                        "booked": "re-inspection booked"}.get(car.inspection_follow_up, "warning only")
+                add("Inspection", "red", f"{car.chassis_number} failed inspection: {todo}",
                     _action(car.chassis_number, "ufi.vehicle", [("id", "=", car.id)],
                             views=[[False, "form"]]) | {"res_id": car.id})
         if self._can("ufi.yard.stay"):

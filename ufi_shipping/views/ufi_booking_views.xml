@@ -417,6 +417,10 @@
         <field name="res_model">ufi.booking</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="context">{'search_default_filling': 1, 'search_default_container': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No container has free space</p>
+            <p>Book a container in Shipping &gt; Container bookings. It shows here until it is full or the cut-off passes.</p>
+        </field>
     </record>
     <record id="action_ufi_booking_eta" model="ir.actions.act_window">
         <field name="name">Shipments by ETA</field>
@@ -424,6 +428,10 @@
         <field name="view_mode">list,form,calendar</field>
         <field name="domain">[('state', 'in', ('closed', 'shipped'))]</field>
         <field name="context">{'search_default_group_eta': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Nothing on the water</p>
+            <p>A booking appears here once its container is closed or has sailed, sorted by ETA.</p>
+        </field>
     </record>
     <record id="action_ufi_booking_roro" model="ir.actions.act_window">
         <field name="name">RoRo bookings</field>
@@ -431,5 +439,9 @@
         <field name="view_mode">kanban,list,form,calendar</field>
         <field name="domain">[('booking_type', '=', 'roro')]</field>
         <field name="context">{'default_booking_type': 'roro', 'default_max_cars': 0}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No RoRo bookings yet</p>
+            <p>Press New to book a RoRo sailing. Cars go on board one by one, with no container.</p>
+        </field>
     </record>
 </odoo>

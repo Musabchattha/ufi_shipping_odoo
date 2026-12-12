@@ -19,6 +19,10 @@ class ResCompany(models.Model):
     ufi_parking_rate = fields.Monetary("Default parking rate per day", currency_field="currency_id")
     ufi_vanning_check_days = fields.Integer("Warn when cut-off is within (days)", default=2)
     ufi_licence_warning_days = fields.Integer("Warn before licence / shaken expiry (days)", default=30)
+    ufi_reinspection_fee_set = fields.Boolean("Own prices for re-inspections",
+                                              help="Off: a re-inspection starts with the same fee and price as the failed one.")
+    ufi_reinspection_fee = fields.Monetary("Re-inspection fee (inspection company)", currency_field="currency_id")
+    ufi_reinspection_price = fields.Monetary("Re-inspection price to customer", currency_field="currency_id")
 
 
 class ResConfigSettings(models.TransientModel):
@@ -33,3 +37,6 @@ class ResConfigSettings(models.TransientModel):
     ufi_parking_rate = fields.Monetary(related="company_id.ufi_parking_rate", readonly=False)
     ufi_vanning_check_days = fields.Integer(related="company_id.ufi_vanning_check_days", readonly=False)
     ufi_licence_warning_days = fields.Integer(related="company_id.ufi_licence_warning_days", readonly=False)
+    ufi_reinspection_fee_set = fields.Boolean(related="company_id.ufi_reinspection_fee_set", readonly=False)
+    ufi_reinspection_fee = fields.Monetary(related="company_id.ufi_reinspection_fee", readonly=False)
+    ufi_reinspection_price = fields.Monetary(related="company_id.ufi_reinspection_price", readonly=False)

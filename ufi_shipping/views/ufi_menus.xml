@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <!-- One main app "UFI Shipping"; its 8 menus, in the order a car moves, are shown by role (P3.2). -->
-    <menuitem id="menu_ufi_root" name="UFI Shipping" sequence="5"
+    <menuitem id="menu_ufi_root" name="UFI Shipping" sequence="5" action="action_ufi_home"
               web_icon="ufi_shipping,static/description/icon.png"
+              groups="group_ufi_sales,group_ufi_operations,group_ufi_driver,group_ufi_yard,group_ufi_accounts,group_ufi_management,group_ufi_admin"/>
+
+    <!-- 0. Main menu: cards for every area (the app opens here) -->
+    <menuitem id="menu_ufi_home" name="Main menu" sequence="0" parent="menu_ufi_root" action="action_ufi_home"
               groups="group_ufi_sales,group_ufi_operations,group_ufi_driver,group_ufi_yard,group_ufi_accounts,group_ufi_management,group_ufi_admin"/>
 
     <!-- 1. Dashboard -->

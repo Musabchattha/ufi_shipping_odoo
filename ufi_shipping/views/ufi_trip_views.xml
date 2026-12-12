@@ -97,6 +97,9 @@
                     <button name="action_reset" type="object" string="Back to draft" invisible="state != 'cancel'"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,planned,picked_up,on_way,delivered,done"/>
                 </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
                 <sheet>
                     <widget name="web_ribbon" title="Late" bg_color="text-bg-danger" invisible="not is_late"/>
                     <widget name="web_ribbon" title="Cancelled" bg_color="text-bg-secondary" invisible="state != 'cancel'"/>
@@ -223,6 +226,10 @@
         <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'truck')]</field>
         <field name="context">{'default_trip_type': 'truck'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No truck trips yet</p>
+            <p>Press New to plan a truck trip: pick the truck (or head and trailer), the driver and the cars.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_pickup" model="ir.actions.act_window">
         <field name="name">Auction pickups</field>
@@ -230,6 +237,10 @@
         <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'pickup')]</field>
         <field name="context">{'default_trip_type': 'pickup'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No auction pickups yet</p>
+            <p>Press New to send a driver to an auction. Add the cars to collect; each car moves to Auction pickup.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_drayage" model="ir.actions.act_window">
         <field name="name">Drayage</field>
@@ -237,17 +248,29 @@
         <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'drayage')]</field>
         <field name="context">{'default_trip_type': 'drayage'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No drayage yet</p>
+            <p>Press New to plan a container move. One drayage job has two legs: out and back.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_availability" model="ir.actions.act_window">
         <field name="name">Availability board</field>
         <field name="res_model">ufi.trip</field>
         <field name="view_mode">calendar,list,form</field>
         <field name="domain">[('state', '!=', 'cancel')]</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No trips planned</p>
+            <p>Planned trips show here by day so you can see free trucks and drivers.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_mine" model="ir.actions.act_window">
         <field name="name">My trips</field>
         <field name="res_model">ufi.trip</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="context">{'search_default_my_trips': 1, 'search_default_active_trips': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No trips for you</p>
+            <p>When the office plans a trip for you it shows here. Open it, then press Start and Done.</p>
+        </field>
     </record>
 </odoo>

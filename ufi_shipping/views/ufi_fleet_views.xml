@@ -54,6 +54,10 @@
         <field name="name">Trucks, heads and trailers</field>
         <field name="res_model">ufi.fleet.unit</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No trucks yet</p>
+            <p>Press New to add a rigid truck, a tractor head or a trailer with its shaken and insurance dates.</p>
+        </field>
     </record>
 
     <record id="ufi_driver_view_list" model="ir.ui.view">
@@ -127,5 +131,9 @@
         <field name="name">Drivers</field>
         <field name="res_model">ufi.driver</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No drivers yet</p>
+            <p>Press New to add a driver with licence details. Link the driver to a user so they see their own trips.</p>
+        </field>
     </record>
 </odoo>

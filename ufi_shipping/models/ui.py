@@ -52,7 +52,14 @@ class UfiVehicleUi(models.Model):
             "payment": "Waiting for the customer's payment.",
             "transit": "The car is on its way. Press Close when it has arrived.",
         }
+        follow = {"repair": "Inspection failed: press Send to repair, then Book re-inspection. ",
+                  "repairing": "Repair in progress: when it is done, press Book re-inspection. ",
+                  "reinspect": "Repair done: press Book re-inspection. ",
+                  "booked": "Re-inspection booked: enter its result when done. "}
         for rec in self:
+            prefix = follow.get(rec.inspection_follow_up, "") if rec.state in ("in_yard", "ready") else ""
+            if rec.state == "in_yard" and rec.inspection_result == "none":
+                prefix = "Record the inspection (Inspections button). "
             if rec.state == "in_yard":
                 rec.next_step = ("Tick Export papers ready, then press Ready for vanning."
                                  if not rec.export_papers_ready and rec.shipping_method == "container"
@@ -62,6 +69,8 @@ class UfiVehicleUi(models.Model):
                                  if not rec.booking_id else f"On booking {rec.booking_id.name}: waits for loading.")
             else:
                 rec.next_step = steps.get(rec.state, False)
+            if prefix:
+                rec.next_step = prefix + (rec.next_step or "")
 
     def _compute_ui_counts(self):
         ids = self.ids
@@ -322,6 +331,25 @@ class UfiTripUi(models.Model):
     _inherit = "ufi.trip"
 
     state = fields.Selection(group_expand="_ui_expand_states")
+    next_step = fields.Char(compute="_compute_next_step")
+
+    def _compute_next_step(self):
+        for rec in self:
+            if rec.state == "draft":
+                if not rec.line_ids and rec.trip_type != "drayage":
+                    step = "Add the cars to move in the Cars tab, then choose the driver (or a vendor)."
+                elif not rec.driver_id and not rec.vendor_id:
+                    step = "Choose the driver and truck, or a transport vendor, then press Plan."
+                else:
+                    step = "Press Plan. The driver will see the trip in My trips."
+            else:
+                step = {
+                    "planned": "When the driver has the cars, press Picked up.",
+                    "picked_up": "Press On the way when the truck leaves, or Delivered when it arrives.",
+                    "on_way": "When the cars arrive, press Delivered. Cars going to the yard then wait for gate check-in.",
+                    "delivered": "Add any trip costs (fuel, tolls), then press Done to create the lines to invoice.",
+                }.get(rec.state, False)
+            rec.next_step = step
 
     @api.model
     def _ui_expand_states(self, states, domain):
@@ -339,6 +367,15 @@ class UfiTripUi(models.Model):
 
 class UfiYardStayUi(models.Model):
     _inherit = "ufi.yard.stay"
+
+    next_step = fields.Char(compute="_compute_next_step")
+
+    def _compute_next_step(self):
+        for rec in self:
+            rec.next_step = {
+                "expected": "When the car is at the gate, press Check in and give it a parking place.",
+                "in": "Record the inspection from the car. Press Check out when the car leaves for vanning or delivery.",
+            }.get(rec.state, False)
 
     over_free_days = fields.Boolean(compute="_compute_over_free_days")
     make_model = fields.Char(compute="_compute_over_free_days")

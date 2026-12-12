@@ -106,6 +106,10 @@
         <field name="res_model">ufi.charge</field>
         <field name="view_mode">list,form</field>
         <field name="context">{'search_default_old': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Nothing waiting over 30 days</p>
+            <p>Good: every line to invoice is less than 30 days old.</p>
+        </field>
     </record>
     <record id="action_ufi_charge_invoice_wizard" model="ir.actions.act_window">
         <field name="name">Invoice a customer / booking / month</field>

@@ -25,6 +25,14 @@
                                 <div class="row"><label for="ufi_parking_rate" class="col-lg-5"/><field name="ufi_parking_rate"/></div>
                             </div>
                         </setting>
+                        <setting string="Re-inspection" help="Price of a re-inspection after a failed inspection."
+                                 id="ufi_reinspection">
+                            <field name="ufi_reinspection_fee_set"/>
+                            <div class="content-group" invisible="not ufi_reinspection_fee_set">
+                                <div class="row mt8"><label for="ufi_reinspection_fee" class="col-lg-5"/><field name="ufi_reinspection_fee"/></div>
+                                <div class="row"><label for="ufi_reinspection_price" class="col-lg-5"/><field name="ufi_reinspection_price"/></div>
+                            </div>
+                        </setting>
                         <setting string="Warnings">
                             <div class="content-group">
                                 <div class="row mt8"><label for="ufi_vanning_check_days" class="col-lg-5"/><field name="ufi_vanning_check_days"/></div>

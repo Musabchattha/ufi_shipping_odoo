@@ -98,11 +98,12 @@ class UfiVehicle(models.Model):
         for rec in self:
             rec.current_stay_id = rec.yard_stay_ids.filtered(lambda s: s.state == "in")[:1]
 
-    @api.depends("inspection_ids.result", "inspection_ids.date")
+    @api.depends("inspection_ids.result", "inspection_ids.date", "inspection_ids.attempt")
     def _compute_inspection_result(self):
+        # The latest attempt decides: a passed re-inspection clears the failed flag.
         for rec in self:
             done = rec.inspection_ids.filtered(lambda i: i.result in ("passed", "failed")).sorted(
-                lambda i: (i.date or fields.Date.today(), i.id))
+                lambda i: (i.date or fields.Date.today(), i.attempt, i.id))
             rec.inspection_result = done[-1:].result if done else "none"
             rec.inspection_failed = rec.inspection_result == "failed"
 

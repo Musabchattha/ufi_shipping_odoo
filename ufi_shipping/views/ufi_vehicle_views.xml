@@ -115,11 +115,25 @@
                 <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step or not id">
                     <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
                 </div>
-                <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="not inspection_failed">
+                <div class="alert alert-danger mb-0 d-flex flex-wrap align-items-center gap-2" role="alert" invisible="not inspection_failed">
                     <i class="fa fa-exclamation-triangle" title="Warning"/>
-                    <span><b>Failed inspection.</b> The car can still be shipped: this is a warning only. See the Inspection tab.</span>
+                    <span><b>Failed inspection.</b> The car can still be shipped (warning only).
+                        <span invisible="inspection_follow_up != 'repair'">Fix the car, then book a re-inspection.</span>
+                        <span invisible="inspection_follow_up != 'repairing'">Repair in progress. When it is done, book the re-inspection.</span>
+                        <span invisible="inspection_follow_up != 'reinspect'">The repair is done: book the re-inspection.</span>
+                        <span invisible="inspection_follow_up != 'booked'">Re-inspection booked: enter its result when it is done.</span>
+                    </span>
+                    <span class="ms-auto d-flex gap-2">
+                        <button name="action_ui_send_to_repair" type="object" string="Send to repair" icon="fa-wrench"
+                                class="btn btn-sm btn-secondary" invisible="inspection_follow_up != 'repair'"/>
+                        <button name="action_ui_reinspect" type="object" string="Book re-inspection" icon="fa-repeat"
+                                class="btn btn-sm btn-primary" invisible="inspection_follow_up not in ('repair', 'repairing', 'reinspect')"/>
+                        <button name="action_ui_reinspect" type="object" string="Open re-inspection" icon="fa-search"
+                                class="btn btn-sm btn-primary" invisible="inspection_follow_up != 'booked'"/>
+                    </span>
+                    <field name="inspection_follow_up" invisible="1"/>
                 </div>
-                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="not repair_open">
+                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="not repair_open or inspection_follow_up == 'repairing'">
                     <i class="fa fa-wrench" title="Note"/><span>A repair job is still open for this car.</span>
                 </div>
                 <div class="alert alert-info mb-0 d-flex align-items-center gap-2" role="alert"
@@ -248,6 +262,7 @@
                         <page string="Inspection and repair" name="inspection">
                             <field name="inspection_ids" context="{'default_vehicle_id': id}">
                                 <list editable="bottom" decoration-danger="result == 'failed'" decoration-success="result == 'passed'">
+                                    <field name="attempt" string="Attempt" readonly="1"/>
                                     <field name="inspection_company_id"/>
                                     <field name="date"/>
                                     <field name="result" widget="badge" decoration-success="result == 'passed'" decoration-danger="result == 'failed'"/>
@@ -260,6 +275,7 @@
                             <field name="repair_ids" context="{'default_vehicle_id': id}">
                                 <list>
                                     <field name="name"/>
+                                    <field name="inspection_id" optional="show"/>
                                     <field name="workshop_id"/>
                                     <field name="price" sum="Total"/>
                                     <field name="expected_cost" sum="Total"/>

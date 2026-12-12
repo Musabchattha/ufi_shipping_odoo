@@ -36,6 +36,12 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### Main menu screen, re-inspection, help everywhere (version 1.3)
+
+* **Main menu screen:** opening the UFI Shipping app now shows a home screen. "Start here" buttons start each job of your role (register a car, plan a pickup, check a car in, record an inspection, book a container, invoice a customer, log a complaint; drivers see "My trips"). Under it, "How a car moves through UFI" shows the 8 steps of a car's journey, who does each one and how many cars wait there. Then one card per area with every list and a count of the work waiting. A box finds a car by chassis number. "Main menu" in the top bar comes back here.
+* **Re-inspection:** when an inspection fails, the inspection and the car show what to do: **Send to repair**, then **Book re-inspection**. The re-inspection is linked to the failed one (attempt 1, 2 ...), keeps the full history of the car, and the failed flag clears only when a re-inspection passes. It has its own fee and price, either copied from the failed one or set once in UFI Settings > Re-inspection, and its own line to invoice ("Re-inspection ... (attempt 2)").
+* **The app explains itself:** next-step notes now also on trips, yard stays, inspections and repairs; every list says what to do when it is empty ("No cars in the yard. Use Gate check-in when a car arrives.").
+
 ### Guided steps and new features (version 1.2)
 
 * **Next step** banner on every booking and car says what to do next (for example "Press Add cars", "Scan each car, then Close container", "Invoice booking").
@@ -68,7 +74,7 @@ Screenshots are in [`docs/screenshots`](docs/screenshots).
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 22 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 24 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, and the install step that links accounts and taxes.
 
 The same tests run on GitHub after every change (Actions tab).

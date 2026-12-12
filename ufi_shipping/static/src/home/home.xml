@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="ufi_shipping.Home">
+        <div class="o_action o_ufi_home h-100 overflow-auto">
+            <div class="container-fluid py-4 px-4" t-if="state.data">
+                <div class="o_ufi_home_head d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+                    <div>
+                        <div class="small text-primary">UFI Shipping / Main menu</div>
+                        <h2 class="mb-0">Hello, <t t-esc="state.data.user"/></h2>
+                        <div class="text-muted small"><t t-esc="state.data.company"/> · pick an area to start</div>
+                    </div>
+                    <form t-if="state.data.can_search_cars" class="o_ufi_home_search d-flex" t-on-submit="findCar">
+                        <input class="form-control" placeholder="Find a car by chassis number" t-model="state.chassis"/>
+                        <button class="btn btn-primary ms-2" type="submit"><i class="fa fa-search" title="Search"/></button>
+                    </form>
+                </div>
+                <!-- Start here: the first press for each job this role does -->
+                <div t-if="state.data.starts.length" class="mb-4">
+                    <h5 class="o_ufi_home_section"><i class="fa fa-play-circle me-2 text-primary"/>Start here</h5>
+                    <div class="o_ufi_home_starts">
+                        <button t-foreach="state.data.starts" t-as="start" t-key="start.label"
+                                class="o_ufi_home_start" t-on-click="() => this.actionService.doAction(start.action)">
+                            <i t-att-class="'fa ' + start.icon" title="Start"/>
+                            <span>
+                                <span class="o_ufi_home_start_label" t-esc="start.label"/>
+                                <span class="o_ufi_home_start_text" t-esc="start.text"/>
+                            </span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- The way a car goes, with how many cars wait at each step -->
+                <div t-if="state.data.steps.length" class="mb-4">
+                    <h5 class="o_ufi_home_section"><i class="fa fa-random me-2 text-primary"/>How a car moves through UFI
+                        <small class="text-muted fw-normal ms-2">click a step to see its cars</small></h5>
+                    <ol class="o_ufi_home_steps list-unstyled">
+                        <li t-foreach="state.data.steps" t-as="step" t-key="step.n">
+                            <button class="o_ufi_home_step" t-on-click="() => this.actionService.doAction(step.action)">
+                                <span class="o_ufi_home_step_n" t-esc="step.n"/>
+                                <span class="o_ufi_home_step_label" t-esc="step.label"/>
+                                <span class="o_ufi_home_step_who" t-esc="step.who"/>
+                                <span class="o_ufi_home_step_what" t-esc="step.what"/>
+                                <span t-att-class="'badge rounded-pill ' + (step.count ? 'text-bg-primary' : 'text-bg-light border')">
+                                    <t t-esc="step.count"/> car<t t-if="step.count != 1">s</t>
+                                </span>
+                            </button>
+                        </li>
+                    </ol>
+                </div>
+
+                <h5 class="o_ufi_home_section"><i class="fa fa-th-large me-2 text-primary"/>All areas</h5>
+                <div class="o_ufi_home_grid">
+                    <div t-foreach="state.data.areas" t-as="area" t-key="area.id"
+                         t-att-class="'o_ufi_home_card o_ufi_tone_' + area.tone">
+                        <button class="o_ufi_home_card_head" t-on-click="() => this.openArea(area)">
+                            <span class="o_ufi_tile_icon"><i t-att-class="'fa ' + area.icon"/></span>
+                            <span class="text-start">
+                                <span class="o_ufi_home_title" t-esc="area.name"/>
+                                <span class="o_ufi_home_text" t-esc="area.text"/>
+                            </span>
+                            <i class="fa fa-angle-right ms-auto text-muted" title="Open"/>
+                        </button>
+                        <ul class="list-unstyled mb-0">
+                            <li t-foreach="area.items" t-as="item" t-key="item.id">
+                                <button class="o_ufi_home_link" t-on-click="() => this.open(item)">
+                                    <span t-esc="item.name"/>
+                                    <span t-if="item.count !== null and item.count !== false"
+                                          t-att-class="'badge rounded-pill ms-auto ' + (item.count ? 'text-bg-primary' : 'text-bg-light border')"
+                                          t-att-title="item.hint">
+                                        <t t-esc="item.count"/>
+                                    </span>
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </t>
+</templates>

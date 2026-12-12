@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
+    <!-- Main menu: one card per area, the first screen of the app -->
+    <record id="action_ufi_home" model="ir.actions.client">
+        <field name="name">Main menu</field>
+        <field name="tag">ufi_home</field>
+    </record>
+
     <!-- Dashboard (Dashboard > Overview) -->
     <record id="action_ufi_dashboard" model="ir.actions.client">
         <field name="name">UFI Dashboard</field>
@@ -56,6 +62,8 @@
         <field name="arch" type="xml">
             <kanban default_group_by="result" quick_create="false" class="o_ufi_kanban" sample="1">
                 <field name="result"/>
+                <field name="attempt"/>
+                <field name="follow_up"/>
                 <field name="invoiced"/>
                 <field name="vendor_billed"/>
                 <templates>
@@ -67,7 +75,12 @@
                         </div>
                         <div class="small"><field name="partner_id"/></div>
                         <div class="small text-muted"><i class="fa fa-building-o me-1" title="Inspection company"/><field name="inspection_company_id"/> · <field name="date"/></div>
+                        <div t-if="record.attempt.raw_value &gt; 1" class="mt-1"><span class="badge text-bg-info"><i class="fa fa-repeat me-1" title="Re-inspection"/>Re-inspection <t t-esc="record.attempt.raw_value - 1"/></span></div>
                         <div t-if="record.notes.raw_value" class="small text-danger mt-1"><field name="notes"/></div>
+                        <div t-if="record.follow_up.raw_value == 'repair'" class="small mt-1"><i class="fa fa-wrench me-1 text-danger" title="Next step"/>Fix the car, then re-inspect</div>
+                        <div t-if="record.follow_up.raw_value == 'repairing'" class="small mt-1 text-warning"><i class="fa fa-wrench me-1" title="Repair"/>Repair in progress</div>
+                        <div t-if="record.follow_up.raw_value == 'reinspect'" class="small mt-1 fw-bold text-warning"><i class="fa fa-repeat me-1" title="Next step"/>Repair done: book re-inspection</div>
+                        <div t-if="record.follow_up.raw_value == 'booked'" class="small mt-1 text-muted"><i class="fa fa-calendar-check-o me-1" title="Booked"/>Re-inspection booked</div>
                         <footer class="pt-2">
                             <span t-att-class="'badge ' + (record.invoiced.raw_value ? 'text-bg-success' : 'text-bg-light border')">Invoiced</span>
                             <span t-att-class="'badge ms-1 ' + (record.vendor_billed.raw_value ? 'text-bg-success' : 'text-bg-light border')">Vendor bill</span>

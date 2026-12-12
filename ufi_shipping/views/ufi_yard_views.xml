@@ -33,6 +33,9 @@
                     <button name="action_check_out" type="object" string="Check out" invisible="state != 'in'"/>
                     <field name="state" widget="statusbar" statusbar_visible="expected,in,out"/>
                 </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
                 <sheet>
                     <widget name="web_ribbon" title="Unexpected" bg_color="text-bg-warning" invisible="not unexpected"/>
                     <group>
@@ -86,12 +89,20 @@
         <field name="res_model">ufi.yard.stay</field>
         <field name="view_mode">list,kanban,form</field>
         <field name="context">{'search_default_expected': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No cars expected</p>
+            <p>Cars on a pickup or truck trip to the yard show here until they are checked in at the gate.</p>
+        </field>
     </record>
     <record id="action_ufi_yard_parked" model="ir.actions.act_window">
         <field name="name">Cars in yard (parking)</field>
         <field name="res_model">ufi.yard.stay</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="context">{'search_default_in': 1, 'search_default_group_zone': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No cars in the yard</p>
+            <p>Use Gate check-in when a car arrives. It then shows here by zone.</p>
+        </field>
     </record>
     <record id="action_ufi_yard_checkin" model="ir.actions.act_window">
         <field name="name">Gate check-in</field>
