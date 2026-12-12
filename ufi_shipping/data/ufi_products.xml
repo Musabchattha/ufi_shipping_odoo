@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Shared service products: no fixed price. The price is typed on the booking, trip or job (P1.2). -->
+    <data noupdate="1">
+        <record id="product_ocean_freight_20" model="product.product">
+            <field name="name">Ocean freight 20ft</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">freight</field>
+            <field name="ufi_container_size">20</field>
+        </record>
+        <record id="product_ocean_freight_40" model="product.product">
+            <field name="name">Ocean freight 40ft</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">freight</field>
+            <field name="ufi_container_size">40</field>
+        </record>
+        <record id="product_roro_freight" model="product.product">
+            <field name="name">RoRo freight</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">roro_freight</field>
+        </record>
+        <record id="product_doc_fee" model="product.product">
+            <field name="name">Documentation fee</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">doc_fee</field>
+        </record>
+        <record id="product_seal_fee" model="product.product">
+            <field name="name">Seal fee</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">seal_fee</field>
+        </record>
+        <record id="product_inspection" model="product.product">
+            <field name="name">Inspection</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">inspection</field>
+        </record>
+        <record id="product_transport" model="product.product">
+            <field name="name">Transport</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">transport</field>
+        </record>
+        <record id="product_drayage" model="product.product">
+            <field name="name">Drayage</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">drayage</field>
+        </record>
+        <record id="product_auction_pickup" model="product.product">
+            <field name="name">Auction pickup</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">pickup</field>
+        </record>
+        <record id="product_repair" model="product.product">
+            <field name="name">Repair</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">repair</field>
+        </record>
+        <record id="product_customs" model="product.product">
+            <field name="name">Customs clearance</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">customs</field>
+        </record>
+        <record id="product_demurrage" model="product.product">
+            <field name="name">Demurrage</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">demurrage</field>
+        </record>
+        <record id="product_vanning" model="product.product">
+            <field name="name">Vanning</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">vanning</field>
+        </record>
+        <record id="product_box_cutting" model="product.product">
+            <field name="name">Box cutting</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">box_cutting</field>
+        </record>
+        <record id="product_parking" model="product.product">
+            <field name="name">Parking</field>
+            <field name="type">service</field>
+            <field name="list_price">0</field>
+            <field name="standard_price">0</field>
+            <field name="sale_ok" eval="True"/>
+            <field name="purchase_ok" eval="True"/>
+            <field name="ufi_service_type">parking</field>
+        </record>
+    </data>
+</odoo>

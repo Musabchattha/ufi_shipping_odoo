@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_booking_view_list" model="ir.ui.view">
+        <field name="name">ufi.booking.list</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <list decoration-warning="state == 'open' and days_to_cutoff &lt;= 2">
+                <field name="name"/>
+                <field name="booking_type"/>
+                <field name="carrier_id"/>
+                <field name="carrier_reference"/>
+                <field name="pod_id"/>
+                <field name="vessel_id" optional="show"/>
+                <field name="etd"/>
+                <field name="eta"/>
+                <field name="cutoff"/>
+                <field name="days_to_cutoff" optional="show"/>
+                <field name="container_size" optional="show"/>
+                <field name="container_number" optional="show"/>
+                <field name="car_count"/>
+                <field name="max_cars" optional="show"/>
+                <field name="free_places"/>
+                <field name="state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_form" model="ir.ui.view">
+        <field name="name">ufi.booking.form</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_confirm" type="object" string="Confirm booking" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_propose_cars" type="object" string="Propose cars" invisible="state not in ('open', 'vanning')"/>
+                    <button name="action_create_drayage" type="object" string="Drayage trip" invisible="booking_type != 'container' or state in ('draft', 'cancel')"/>
+                    <button name="action_start_vanning" type="object" string="Start vanning" invisible="state != 'open' or booking_type != 'container'"/>
+                    <button name="action_scan" type="object" string="Scan cars" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container'"/>
+                    <button name="action_close_vanning" type="object" string="Close container" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container'"/>
+                    <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary" invisible="state != 'open' or booking_type != 'roro'"/>
+                    <button name="action_export_done" type="object" string="Export papers done" invisible="state not in ('closed', 'shipped') or export_papers_done"/>
+                    <button name="action_issue_bl" type="object" string="Issue B/L" invisible="state not in ('closed', 'shipped')"/>
+                    <button name="action_release_bl" type="object" string="Release B/L" invisible="not bl_number or bl_released"/>
+                    <button name="action_sail" type="object" string="Sailed" invisible="state != 'closed'"/>
+                    <button name="action_create_demurrage" type="object" string="Charge demurrage" invisible="booking_type != 'container' or demurrage_charged or state in ('draft', 'cancel')"/>
+                    <button name="action_done" type="object" string="Close booking" invisible="state != 'shipped'"/>
+                    <button name="action_cancel" type="object" string="Cancel" invisible="state not in ('draft', 'open', 'vanning')"
+                            confirm="Cancel this booking? Any cost held in WIP is booked as cancellation / dead freight."/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,open,vanning,closed,shipped,done"/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_profit" type="object" class="oe_stat_button" icon="fa-line-chart">
+                            <div class="o_stat_info">
+                                <field name="profit" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_text">Gross profit</span>
+                            </div>
+                        </button>
+                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-archive">
+                            <div class="o_stat_info">
+                                <field name="wip_balance" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_text">Held in WIP</span>
+                            </div>
+                        </button>
+                    </div>
+                    <div class="oe_title">
+                        <h1><field name="name" readonly="1"/></h1>
+                    </div>
+                    <group>
+                        <group string="Booking">
+                            <field name="booking_type" readonly="state != 'draft'"/>
+                            <field name="carrier_id"/>
+                            <field name="carrier_reference"/>
+                            <field name="vessel_id"/>
+                            <field name="voyage"/>
+                            <field name="pol_id"/>
+                            <field name="pod_id"/>
+                        </group>
+                        <group string="Dates">
+                            <field name="etd"/>
+                            <field name="eta"/>
+                            <field name="cutoff"/>
+                            <field name="days_to_cutoff"/>
+                            <field name="notify_customers"/>
+                        </group>
+                        <group string="Container" invisible="booking_type != 'container'">
+                            <field name="container_size"/>
+                            <field name="depot"/>
+                            <field name="release_number"/>
+                            <field name="container_number"/>
+                            <field name="seal_number"/>
+                            <field name="max_cars"/>
+                            <field name="car_count"/>
+                            <field name="loaded_count"/>
+                            <field name="free_places"/>
+                        </group>
+                        <group string="Price and cost">
+                            <field name="suggested_price"/>
+                            <field name="carrier_cost"/>
+                            <field name="expected_revenue"/>
+                            <field name="expected_margin"/>
+                            <field name="revenue"/>
+                            <field name="cost"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Customers" name="customers">
+                            <field name="customer_line_ids">
+                                <list editable="bottom">
+                                    <field name="partner_id"/>
+                                    <field name="mode"/>
+                                    <field name="freight_price"/>
+                                    <field name="vanning_price"/>
+                                    <field name="doc_fee"/>
+                                    <field name="car_count"/>
+                                    <field name="charges_created"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Cars / vanning plan" name="cars">
+                            <div class="alert alert-warning" role="alert" invisible="not failed_inspection_count">
+                                <field name="failed_inspection_count" class="oe_inline"/> car(s) failed inspection. They can still be loaded (flag only).
+                            </div>
+                            <field name="vehicle_ids" context="{'default_booking_id': id}">
+                                <list decoration-danger="inspection_failed" decoration-success="loaded">
+                                    <field name="loading_sequence"/>
+                                    <field name="chassis_number"/>
+                                    <field name="partner_id"/>
+                                    <field name="make_id"/>
+                                    <field name="model_id"/>
+                                    <field name="yard_id"/>
+                                    <field name="yard_slot"/>
+                                    <field name="inspection_result"/>
+                                    <field name="inspection_failed" column_invisible="1"/>
+                                    <field name="terminal_receipt" column_invisible="parent.booking_type != 'roro'"/>
+                                    <field name="loaded"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Drayage" name="drayage" invisible="booking_type != 'container'">
+                            <field name="drayage_trip_ids" readonly="1"/>
+                        </page>
+                        <page string="Free days and demurrage" name="demurrage" invisible="booking_type != 'container'">
+                            <group>
+                                <group>
+                                    <field name="line_free_days"/>
+                                    <field name="customer_free_days"/>
+                                    <field name="demurrage_rate"/>
+                                </group>
+                                <group>
+                                    <field name="container_out_date"/>
+                                    <field name="container_return_date"/>
+                                    <field name="container_days"/>
+                                    <field name="free_days_left" decoration-danger="free_days_left &lt; 0"/>
+                                    <field name="demurrage_charged"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Customs and B/L" name="papers">
+                            <group>
+                                <group>
+                                    <field name="export_papers_done"/>
+                                    <field name="customs_reference"/>
+                                </group>
+                                <group>
+                                    <field name="bl_number"/>
+                                    <field name="bl_released"/>
+                                    <field name="bl_release_approved_by"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Invoicing and costs" name="billing">
+                            <field name="charge_ids" readonly="1">
+                                <list>
+                                    <field name="date"/>
+                                    <field name="partner_id"/>
+                                    <field name="vehicle_id"/>
+                                    <field name="name"/>
+                                    <field name="amount" sum="Total"/>
+                                    <field name="state"/>
+                                    <field name="invoice_id"/>
+                                </list>
+                            </field>
+                            <field name="wip_move_ids" readonly="1"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_search" model="ir.ui.view">
+        <field name="name">ufi.booking.search</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="carrier_reference"/>
+                <field name="container_number"/>
+                <field name="bl_number"/>
+                <field name="carrier_id"/>
+                <field name="pod_id"/>
+                <field name="customer_line_ids" string="Customer" filter_domain="[('customer_line_ids.partner_id', 'ilike', self)]"/>
+                <filter name="filling" string="Open, with free space" domain="[('state', 'in', ('open', 'vanning')), ('free_places', '>', 0)]"/>
+                <filter name="no_customer" string="No customer yet" domain="[('customer_line_ids', '=', False), ('state', 'not in', ('cancel', 'done'))]"/>
+                <filter name="sailed" string="Sailed" domain="[('state', '=', 'shipped')]"/>
+                <separator/>
+                <filter name="container" string="Container" domain="[('booking_type', '=', 'container')]"/>
+                <filter name="roro" string="RoRo" domain="[('booking_type', '=', 'roro')]"/>
+                <group>
+                    <filter name="group_port" string="Destination port" context="{'group_by': 'pod_id'}"/>
+                    <filter name="group_carrier" string="Shipping line" context="{'group_by': 'carrier_id'}"/>
+                    <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
+                    <filter name="group_eta" string="ETA" context="{'group_by': 'eta:week'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_calendar" model="ir.ui.view">
+        <field name="name">ufi.booking.calendar</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <calendar date_start="cutoff" color="carrier_id" mode="month">
+                <field name="pod_id"/>
+                <field name="free_places"/>
+            </calendar>
+        </field>
+    </record>
+
+    <record id="action_ufi_booking" model="ir.actions.act_window">
+        <field name="name">Bookings</field>
+        <field name="res_model">ufi.booking</field>
+        <field name="view_mode">list,form,calendar</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Book a container ahead</p>
+            <p>No customer is needed. Add customers and cars until the cut-off.</p></field>
+    </record>
+    <record id="action_ufi_booking_free_space" model="ir.actions.act_window">
+        <field name="name">Free space</field>
+        <field name="res_model">ufi.booking</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_filling': 1, 'search_default_container': 1}</field>
+    </record>
+    <record id="action_ufi_booking_eta" model="ir.actions.act_window">
+        <field name="name">Shipments by ETA</field>
+        <field name="res_model">ufi.booking</field>
+        <field name="view_mode">list,form,calendar</field>
+        <field name="domain">[('state', 'in', ('closed', 'shipped'))]</field>
+        <field name="context">{'search_default_group_eta': 1}</field>
+    </record>
+    <record id="action_ufi_booking_roro" model="ir.actions.act_window">
+        <field name="name">RoRo bookings</field>
+        <field name="res_model">ufi.booking</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('booking_type', '=', 'roro')]</field>
+        <field name="context">{'default_booking_type': 'roro', 'default_max_cars': 0}</field>
+    </record>
+</odoo>

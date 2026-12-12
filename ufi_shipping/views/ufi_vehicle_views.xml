@@ -1,0 +1,251 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_vehicle_view_list" model="ir.ui.view">
+        <field name="name">ufi.vehicle.list</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <list decoration-danger="inspection_failed" multi_edit="1">
+                <field name="chassis_number"/>
+                <field name="partner_id"/>
+                <field name="make_id"/>
+                <field name="model_id"/>
+                <field name="state" widget="badge"/>
+                <field name="destination_port_id"/>
+                <field name="yard_id" optional="show"/>
+                <field name="yard_slot" optional="show"/>
+                <field name="inspection_result" optional="show"/>
+                <field name="inspection_failed" column_invisible="1"/>
+                <field name="booking_id" optional="show"/>
+                <field name="container_number" optional="hide"/>
+                <field name="purchase_status" optional="hide"/>
+                <field name="waiting_days" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="ufi_vehicle_view_kanban" model="ir.ui.view">
+        <field name="name">ufi.vehicle.kanban</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="state" sample="1" quick_create="false">
+                <field name="inspection_failed"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between">
+                            <field name="chassis_number" class="fw-bold"/>
+                            <span t-if="record.inspection_failed.raw_value" class="badge text-bg-danger">Failed inspection</span>
+                        </div>
+                        <div><field name="make_id"/> <field name="model_id"/></div>
+                        <field name="partner_id" class="text-muted"/>
+                        <div class="small">
+                            <field name="destination_port_id"/>
+                            <t t-if="record.booking_id.raw_value"> · <field name="booking_id"/></t>
+                        </div>
+                        <footer>
+                            <field name="yard_slot" class="small"/>
+                            <field name="activity_ids" widget="kanban_activity" class="ms-auto"/>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="ufi_vehicle_view_form" model="ir.ui.view">
+        <field name="name">ufi.vehicle.form</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_mark_ready" type="object" string="Ready for vanning" class="btn-primary"
+                            invisible="state != 'in_yard'"/>
+                    <button name="action_export_cancel_done" type="object" string="Export cancellation done"
+                            invisible="state != 'vanned'"/>
+                    <button name="action_close" type="object" string="Close" invisible="state != 'transit'"/>
+                    <field name="state" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-money">
+                            <div class="o_stat_info">
+                                <field name="profit" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_text">Gross profit</span>
+                            </div>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Failed inspection" bg_color="text-bg-danger" invisible="not inspection_failed"/>
+                    <div class="oe_title">
+                        <label for="chassis_number"/>
+                        <h1><field name="chassis_number" placeholder="Chassis number"/></h1>
+                    </div>
+                    <group>
+                        <group string="Car">
+                            <field name="partner_id"/>
+                            <field name="make_id"/>
+                            <field name="model_id"/>
+                            <field name="year"/>
+                            <field name="color"/>
+                            <field name="purchase_status"/>
+                        </group>
+                        <group string="Shipping">
+                            <field name="shipping_method"/>
+                            <field name="destination_port_id"/>
+                            <field name="booking_id"/>
+                            <field name="container_number"/>
+                            <field name="bl_number"/>
+                            <field name="export_papers_ready"/>
+                            <field name="export_cancel_done"/>
+                        </group>
+                        <group string="Auction">
+                            <field name="auction_house_id"/>
+                            <field name="lot_number"/>
+                        </group>
+                        <group string="Yard">
+                            <field name="yard_id"/>
+                            <field name="yard_slot"/>
+                            <field name="checkin_date"/>
+                            <field name="waiting_days"/>
+                            <field name="inspection_result"/>
+                            <field name="inspection_failed" invisible="1"/>
+                            <field name="repair_open"/>
+                            <field name="loaded" invisible="not booking_id"/>
+                            <field name="terminal_receipt" invisible="shipping_method != 'roro'"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Trips" name="trips">
+                            <field name="trip_line_ids" readonly="1">
+                                <list>
+                                    <field name="trip_id"/>
+                                    <field name="trip_type"/>
+                                    <field name="from_location"/>
+                                    <field name="to_location"/>
+                                    <field name="charge"/>
+                                    <field name="cost_share"/>
+                                    <field name="damage_notes"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Yard" name="yard">
+                            <field name="yard_stay_ids" readonly="1">
+                                <list>
+                                    <field name="yard_id"/>
+                                    <field name="slot"/>
+                                    <field name="state"/>
+                                    <field name="checkin_date"/>
+                                    <field name="checkout_date"/>
+                                    <field name="days_parked"/>
+                                    <field name="chargeable_days"/>
+                                    <field name="unexpected"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Inspection and repair" name="inspection">
+                            <field name="inspection_ids" context="{'default_vehicle_id': id}">
+                                <list editable="bottom">
+                                    <field name="inspection_company_id"/>
+                                    <field name="date"/>
+                                    <field name="result"/>
+                                    <field name="vendor_fee"/>
+                                    <field name="customer_price"/>
+                                    <field name="notes"/>
+                                </list>
+                            </field>
+                            <field name="repair_ids" context="{'default_vehicle_id': id}">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="workshop_id"/>
+                                    <field name="price"/>
+                                    <field name="expected_cost"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Lines to invoice" name="charges">
+                            <field name="charge_ids" readonly="1">
+                                <list>
+                                    <field name="date"/>
+                                    <field name="name"/>
+                                    <field name="product_id"/>
+                                    <field name="amount" sum="Total"/>
+                                    <field name="state"/>
+                                    <field name="invoice_id"/>
+                                </list>
+                            </field>
+                            <group>
+                                <field name="revenue"/>
+                                <field name="cost"/>
+                                <field name="profit"/>
+                            </group>
+                        </page>
+                        <page string="Complaints" name="complaints">
+                            <field name="complaint_ids" readonly="1"/>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="ufi_vehicle_view_search" model="ir.ui.view">
+        <field name="name">ufi.vehicle.search</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="chassis_number"/>
+                <field name="partner_id"/>
+                <field name="lot_number"/>
+                <field name="booking_id"/>
+                <field name="container_number"/>
+                <field name="bl_number"/>
+                <filter name="in_yard" string="In yard" domain="[('state', '=', 'in_yard')]"/>
+                <filter name="ready" string="Ready for vanning" domain="[('state', '=', 'ready')]"/>
+                <filter name="failed" string="Failed inspection" domain="[('inspection_failed', '=', True)]"/>
+                <filter name="no_booking" string="Not on a booking" domain="[('booking_id', '=', False)]"/>
+                <filter name="missing_make" string="Make or model missing"
+                        domain="['|', '|', ('make_id', '=', False), ('model_id', '=', False), ('make_id.name', 'ilike', 'unknown')]"/>
+                <separator/>
+                <filter name="archived" string="Archived" domain="[('active', '=', False)]"/>
+                <group>
+                    <filter name="group_state" string="Journey stage" context="{'group_by': 'state'}"/>
+                    <filter name="group_partner" string="Customer" context="{'group_by': 'partner_id'}"/>
+                    <filter name="group_port" string="Destination port" context="{'group_by': 'destination_port_id'}"/>
+                    <filter name="group_booking" string="Booking" context="{'group_by': 'booking_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="ufi_vehicle_view_pivot" model="ir.ui.view">
+        <field name="name">ufi.vehicle.pivot</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="arch" type="xml">
+            <pivot>
+                <field name="state" type="col"/>
+                <field name="partner_id" type="row"/>
+            </pivot>
+        </field>
+    </record>
+
+    <record id="action_ufi_vehicle" model="ir.actions.act_window">
+        <field name="name">Car journey</field>
+        <field name="res_model">ufi.vehicle</field>
+        <field name="view_mode">kanban,list,form,pivot,activity</field>
+        <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add the first customer car</p>
+            <p>One board for the car's whole journey, from auction pickup to closed. The stage moves by itself.</p></field>
+    </record>
+    <record id="action_ufi_vehicle_ready" model="ir.actions.act_window">
+        <field name="name">Ready for vanning</field>
+        <field name="res_model">ufi.vehicle</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('state', 'in', ('in_yard', 'ready')), ('booking_id', '=', False)]</field>
+        <field name="context">{'search_default_group_partner': 1, 'search_default_group_port': 1}</field>
+    </record>
+    <record id="action_ufi_vehicle_search" model="ir.actions.act_window">
+        <field name="name">Chassis search (all history)</field>
+        <field name="res_model">ufi.vehicle</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'active_test': False}</field>
+    </record>
+</odoo>

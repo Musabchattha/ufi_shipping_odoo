@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_fleet_unit_view_list" model="ir.ui.view">
+        <field name="name">ufi.fleet.unit.list</field>
+        <field name="model">ufi.fleet.unit</field>
+        <field name="arch" type="xml">
+            <list decoration-danger="expiry_state == 'expired'" decoration-warning="expiry_state == 'soon'">
+                <field name="code"/>
+                <field name="unit_type"/>
+                <field name="trailer_type"/>
+                <field name="capacity_cars"/>
+                <field name="capacity_container"/>
+                <field name="plate"/>
+                <field name="shaken_expiry"/>
+                <field name="insurance_expiry"/>
+                <field name="expiry_state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_fleet_unit_view_form" model="ir.ui.view">
+        <field name="name">ufi.fleet.unit.form</field>
+        <field name="model">ufi.fleet.unit</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_trips" type="object" class="oe_stat_button" icon="fa-truck">
+                            <field name="trip_count" widget="statinfo" string="Trips"/>
+                        </button>
+                    </div>
+                    <div class="oe_title"><h1><field name="code" placeholder="TK-03 / TH-02 / TL-05"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="unit_type"/>
+                            <field name="trailer_type" invisible="unit_type == 'head'"/>
+                            <field name="capacity_cars" invisible="unit_type == 'head'"/>
+                            <field name="capacity_container" invisible="unit_type == 'head'"/>
+                            <field name="plate"/>
+                        </group>
+                        <group>
+                            <field name="shaken_expiry"/>
+                            <field name="insurance_expiry"/>
+                            <field name="expiry_state" widget="badge"/>
+                            <field name="active" invisible="1"/>
+                        </group>
+                    </group>
+                    <field name="analytic_note" placeholder="Notes"/>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_fleet_unit" model="ir.actions.act_window">
+        <field name="name">Trucks, heads and trailers</field>
+        <field name="res_model">ufi.fleet.unit</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="ufi_driver_view_list" model="ir.ui.view">
+        <field name="name">ufi.driver.list</field>
+        <field name="model">ufi.driver</field>
+        <field name="arch" type="xml">
+            <list decoration-danger="licence_state == 'expired'" decoration-warning="licence_state == 'soon'">
+                <field name="code"/>
+                <field name="name"/>
+                <field name="phone"/>
+                <field name="driver_type"/>
+                <field name="licence_class"/>
+                <field name="licence_expiry"/>
+                <field name="licence_state" widget="badge"/>
+                <field name="usual_truck_id"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_driver_view_form" model="ir.ui.view">
+        <field name="name">ufi.driver.form</field>
+        <field name="model">ufi.driver</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_trips" type="object" class="oe_stat_button" icon="fa-road">
+                            <field name="trip_count" widget="statinfo" string="Trips"/>
+                        </button>
+                    </div>
+                    <div class="oe_title">
+                        <field name="code" class="text-muted"/>
+                        <h1><field name="name" placeholder="Driver name"/></h1>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="phone"/>
+                            <field name="driver_type"/>
+                            <field name="vendor_id" invisible="driver_type != 'vendor'"/>
+                            <field name="employee_id" invisible="driver_type != 'in_house'"/>
+                            <field name="user_id"/>
+                            <field name="usual_truck_id"/>
+                        </group>
+                        <group>
+                            <field name="licence_number"/>
+                            <field name="licence_class"/>
+                            <field name="licence_expiry"/>
+                            <field name="licence_state" widget="badge"/>
+                            <field name="active" invisible="1"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Trip history">
+                            <field name="trip_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="trip_type"/>
+                                    <field name="date_start"/>
+                                    <field name="car_count"/>
+                                    <field name="total_cost"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_driver" model="ir.actions.act_window">
+        <field name="name">Drivers</field>
+        <field name="res_model">ufi.driver</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>

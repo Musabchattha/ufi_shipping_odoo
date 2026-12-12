@@ -1,0 +1,69 @@
+# UFI Shipping for Odoo 19
+
+`ufi_shipping` is a custom Odoo 19 app for UFI Shipping. It follows the developer plan (P1, P2, P3) and the menu mockups. It runs on Odoo 19 Community and Enterprise and uses only the standard apps Invoicing/Accounting, Discuss and Employees.
+
+## What it does
+
+The app adds 8 top menus, in the order a car moves. Each person sees only the menus for their role.
+
+| Menu | What is inside |
+|---|---|
+| Dashboard | Car journey board, overdue invoices (only invoices past their due date), free space, shipments by ETA, lines waiting over 30 days |
+| Sales | Customers, complaints (owner, category, SLA deadline, overdue alert), freight rates (read only) |
+| Vehicles | One board for the car's journey, plus a chassis search that includes closed cars |
+| Pickup & Transport | Auction pickups (PU-), truck trips (TRP-), drayage (DRY-), availability board, "My trips" for drivers |
+| Yard | Gate check-in by chassis, expected arrivals, cars in yard with the parking clock, inspections, repair jobs, ready for vanning |
+| Shipping | Container bookings, free space, ready for vanning, RoRo bookings, tracking by ETA |
+| Billing | Lines to invoice, invoicing by customer, booking or month, customer invoices, vendor bills, reports (profit per booking and car, WIP, truck and trip report) |
+| UFI Settings | Accounts and defaults, service products, rate sheet, ports, vessels, yards, car makes and models, vendors, trucks and drivers, complaint categories |
+
+### Main rules built in
+
+* **Cars belong to customers. They are not products.** Each car has a chassis number, a customer and a journey stage. The stage moves forward by itself: New request > Auction pickup > In yard > Ready for vanning > Vanned > Customs > B/L > Payment > Transit > Closed. Purchase and registration status is a separate field, not a second board.
+* **Shared service products** (Ocean freight 20ft/40ft, RoRo freight, documentation, seal, inspection, transport, drayage, auction pickup, repair, customs, demurrage, vanning, box cutting, parking) carry only the income account, cost account and tax. Prices are typed on the booking, trip or job. On install, the app looks up account codes 400001-400007 and 500001-500007 and links them to the products wherever those codes exist. Freight and inspection get no sales tax. Customs and demurrage keep the default tax until it is confirmed, and the other services get the company's 10% sales tax.
+* **Bookings are made ahead**, with no customer needed. Each customer on a booking is either **whole container** (priced per container, one customer only) or **per car** (shared container, priced per car). A customer cannot be added at a freight price of 0. A container holds 1 to 7 cars (7 by default, can be changed per booking). The rate sheet suggests a cost and price.
+* **WIP:** post the carrier bill line to the "Shipment costs in progress" account with the booking filled in. When the container is closed, the cost of each loaded car's place is moved to freight cost (500001) on that car. When the ship sails, the cost of unused places goes to the unused-space account. Cancelling a booking moves what is left in WIP the same way.
+* **Vanning:** "Propose cars" fills free places with ready cars of the booking's customers for the same port, oldest first. Every chassis is scanned. A car that is not on the plan is refused, and a car on the plan that was not scanned blocks closing. A failed inspection is a red flag only and never blocks loading.
+* **Lines to invoice:** finished trips, parking, inspections, repairs, freight, vanning, documentation fees, drayage and demurrage each create a line to invoice. One invoice per customer collects the waiting lines, grouped by car. A line can be invoiced only once. Invoice lines keep the car, booking and trip.
+* **Profit** per booking, car and customer comes from posted invoice and bill lines that carry a booking, car or trip. Bills can be matched to cars with the "Match chassis numbers" button.
+* **Trips:** each trip uses either a rigid truck, or a tractor head plus a trailer. A trip is blocked if the truck, head, trailer or driver is already on another trip at the same time, or if a shaken, insurance or licence date has expired. Trip costs (fuel, tolls, plates, driver travel, vendor charges) are split over the cars on the trip. Drayage is one trip with two legs: the empty pickup, then the loaded return, which is added automatically when the container is closed.
+* **Yard:** trips create expected arrivals. Gate check-in flags unexpected cars and refuses duplicates. At check-out, a parking line is created for the days after the customer's free days.
+* **B/L release** is blocked until every invoice for the booking is paid. A UFI administrator can approve an early release, and their name is recorded on the booking.
+* **Demurrage:** the booking stores the free days from the shipping line and the free days given to the customer. "Charge demurrage" bills the extra days, split per car in a shared container.
+* **Customer messages:** when the ETD or ETA changes, or a booking is loaded, gets its B/L or sails, customers with an email address get a message from the booking. Emails only go out if outgoing mail is set up in Odoo.
+
+### Not built yet (still to do or to confirm)
+
+* Automatic month-end accruals (Dr 500xxx / Cr Accrued Costs). The account is in Settings, but the accrual entry is still made by hand.
+* Group loans (P1.10) and payroll deductions (P1.11). These are chart-of-accounts setup, not app code.
+* A graphical dashboard with figure tiles. The Dashboard menu has the corrected lists instead.
+* Moving data from the outside developers' current module. This app adds its own new records alongside it.
+* Every point marked "(to confirm)" in the plan, such as parking, repair, customs and demurrage taxes, equal or size-based cost splits, and RoRo terminal charge accounts. These stay as settings.
+
+## Tested
+
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 17 automated tests (`ufi_shipping/tests`), which cover:
+numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, and the install step that links accounts and taxes.
+
+The same tests run on GitHub after every change (Actions tab).
+
+## How to install on the TEST database (never live first)
+
+Custom apps like this one cannot be installed by uploading a file in Odoo Online. They must be placed on the server by whoever hosts the database. For ufishipping-dev1.odooafrica.com, that is the hosting company or the developers.
+
+1. **Send the code to the host.** Give them this repository, or download it with the green **Code > Download ZIP** button on GitHub. Ask them to put the `ufi_shipping` folder in the server's custom addons folder for the **test database only** and restart Odoo. On Odoo.sh, they add it to the test (staging) branch.
+2. **Turn on developer mode** in the test database: Settings > scroll to the bottom > **Activate the developer mode**.
+3. **Update the apps list:** Apps > **Update Apps List** > Update.
+4. **Install:** in Apps, remove the "Apps" filter, search **UFI Shipping**, and click **Activate**.
+5. **Set the accounts:** UFI Settings > Accounts and defaults. Choose the WIP account ("Shipment costs in progress"), freight cost account (500001), unused-space account, accrued costs account and the journal for WIP entries. Then click Save. Create the WIP and Accrued Costs accounts first in Accounting > Chart of Accounts if they do not exist yet.
+6. **Check the service products:** UFI Settings > Service products. Open each one and check the income account, expense account and taxes in the Accounting tab.
+7. **Give people their roles:** Settings > Users > open a user > **UFI Shipping** section. The roles are Sales, Operations, Drivers, Yard, Accounts and Management (Read only or Administrator).
+8. **Test** each request with the "Test" lines in the developer plan. Install on live only after the test database passes.
+
+To update after a change: the host replaces the folder and restarts Odoo. Then go to Apps > UFI Shipping > **Upgrade**.
+
+## For developers
+
+```
+odoo-bin -d test_db --addons-path=odoo/addons,/path/to/this/repo -i ufi_shipping --test-enable --test-tags /ufi_shipping --stop-after-init
+```

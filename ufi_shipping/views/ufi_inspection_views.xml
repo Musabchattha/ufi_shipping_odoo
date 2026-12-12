@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_inspection_view_list" model="ir.ui.view">
+        <field name="name">ufi.inspection.list</field>
+        <field name="model">ufi.inspection</field>
+        <field name="arch" type="xml">
+            <list decoration-danger="result == 'failed'" decoration-success="result == 'passed'">
+                <field name="vehicle_id"/>
+                <field name="partner_id"/>
+                <field name="inspection_company_id"/>
+                <field name="date"/>
+                <field name="result" widget="badge"/>
+                <field name="vendor_fee" sum="Total"/>
+                <field name="customer_price" sum="Total"/>
+                <field name="vendor_billed"/>
+                <field name="invoiced"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_inspection_view_form" model="ir.ui.view">
+        <field name="name">ufi.inspection.form</field>
+        <field name="model">ufi.inspection</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_set_passed" type="object" string="Passed" class="btn-primary" invisible="result != 'pending'"/>
+                    <button name="action_set_failed" type="object" string="Failed (flag only)" invisible="result != 'pending'"/>
+                    <field name="result" widget="statusbar"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="vehicle_id"/>
+                            <field name="chassis_number"/>
+                            <field name="partner_id"/>
+                            <field name="inspection_company_id"/>
+                            <field name="date"/>
+                        </group>
+                        <group>
+                            <field name="vendor_fee"/>
+                            <field name="customer_price"/>
+                            <field name="charge_id"/>
+                            <field name="vendor_billed"/>
+                            <field name="invoiced"/>
+                        </group>
+                    </group>
+                    <field name="notes" placeholder="Result details"/>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="ufi_inspection_view_search" model="ir.ui.view">
+        <field name="name">ufi.inspection.search</field>
+        <field name="model">ufi.inspection</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="chassis_number"/>
+                <field name="inspection_company_id"/>
+                <field name="partner_id"/>
+                <filter name="failed" string="Failed" domain="[('result', '=', 'failed')]"/>
+                <filter name="not_vendor_billed" string="Not matched to a vendor bill" domain="[('vendor_billed', '=', False)]"/>
+                <filter name="not_invoiced" string="Inspected, not invoiced" domain="[('result', '!=', 'pending'), ('invoiced', '=', False)]"/>
+                <group>
+                    <filter name="group_company" string="Inspection company" context="{'group_by': 'inspection_company_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="action_ufi_inspection" model="ir.actions.act_window">
+        <field name="name">Inspections</field>
+        <field name="res_model">ufi.inspection</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <record id="ufi_repair_view_list" model="ir.ui.view">
+        <field name="name">ufi.repair.list</field>
+        <field name="model">ufi.repair</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="vehicle_id"/>
+                <field name="partner_id"/>
+                <field name="name"/>
+                <field name="workshop_id"/>
+                <field name="price" sum="Total"/>
+                <field name="expected_cost" sum="Total"/>
+                <field name="state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_repair_view_form" model="ir.ui.view">
+        <field name="name">ufi.repair.form</field>
+        <field name="model">ufi.repair</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_start" type="object" string="Start" invisible="state != 'draft'"/>
+                    <button name="action_done" type="object" string="Done (create line to invoice)" class="btn-primary" invisible="state not in ('draft', 'in_progress')"/>
+                    <button name="action_cancel" type="object" string="Cancel" invisible="state in ('done', 'cancel')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,in_progress,done"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="vehicle_id"/>
+                            <field name="partner_id"/>
+                            <field name="workshop_id"/>
+                        </group>
+                        <group>
+                            <field name="price"/>
+                            <field name="expected_cost"/>
+                            <field name="charge_id"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_repair" model="ir.actions.act_window">
+        <field name="name">Repair jobs</field>
+        <field name="res_model">ufi.repair</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>
