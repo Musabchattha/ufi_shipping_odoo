@@ -24,6 +24,10 @@ class UfiBl(models.Model):
         "ufi.booking.container", "ufi_bl_container_rel", "bl_id", "container_id", "Containers",
         domain="[('booking_id.state', 'not in', ('draft', 'cancel'))]",
         help="Any containers, also from different bookings, with the same shipping line and destination.")
+    roro_booking_ids = fields.Many2many(
+        "ufi.booking", "ufi_bl_roro_rel", "bl_id", "booking_id", "RoRo bookings",
+        domain="[('booking_type', '=', 'roro'), ('state', 'not in', ('draft', 'cancel'))]",
+        help="RoRo has no container: add the RoRo booking itself.")
     booking_ids = fields.Many2many("ufi.booking", "ufi_bl_booking_rel", "bl_id", "booking_id", "Bookings",
                                    compute="_compute_booking_ids", store=True)
     carrier_id = fields.Many2one("res.partner", "Shipping line", compute="_compute_from_bookings", store=True,
@@ -58,10 +62,10 @@ class UfiBl(models.Model):
     _name_uniq = models.Constraint("UNIQUE(name, company_id)", "This B/L number already exists.")
 
     # ------------------------------------------------------------------
-    @api.depends("container_ids", "container_ids.booking_id")
+    @api.depends("container_ids", "container_ids.booking_id", "roro_booking_ids")
     def _compute_booking_ids(self):
         for rec in self:
-            rec.booking_ids = rec.container_ids.booking_id
+            rec.booking_ids = rec.container_ids.booking_id | rec.roro_booking_ids
 
     @api.depends("booking_ids")
     def _compute_from_bookings(self):
@@ -75,6 +79,7 @@ class UfiBl(models.Model):
                 rec.pod_id = rec.pod_id or first.pod_id
 
     @api.depends("container_ids", "container_ids.vehicle_ids.loaded", "container_ids.container_number",
+                 "roro_booking_ids.vehicle_ids.loaded",
                  "consignee_id")
     def _compute_counts(self):
         for rec in self:
@@ -82,11 +87,12 @@ class UfiBl(models.Model):
             rec.vehicle_ids = cars
             rec.car_count = len(cars)
             rec.container_count = len(rec.container_ids)
-            rec.container_list = ", ".join(rec.container_ids.mapped("name"))
+            rec.container_list = ", ".join(rec.container_ids.mapped("name") + [
+                f"{b.name} (RoRo)" for b in rec.roro_booking_ids])
 
     def _cars(self):
         self.ensure_one()
-        cars = self.container_ids.vehicle_ids.filtered("loaded")
+        cars = (self.container_ids.vehicle_ids | self.roro_booking_ids.vehicle_ids).filtered("loaded")
         if self.consignee_id:
             cars = cars.filtered(lambda v: v.partner_id == self.consignee_id)
         return cars
@@ -126,7 +132,7 @@ class UfiBl(models.Model):
                 and all(m.payment_state in PAID_STATES for m in posted)
             if rec.state == "draft":
                 step = ("Add the containers this B/L covers, check the number, then press Issue B/L."
-                        if not rec.container_ids else "Press Issue B/L when the shipping line has issued it.")
+                        if not rec.booking_ids else "Press Issue B/L when the shipping line has issued it.")
             elif rec.state == "issued" and rec.to_invoice_amount:
                 step = "Invoice the customers first (Invoice booking on each container), then wait for payment."
             elif rec.state == "issued" and not rec.paid:
@@ -138,7 +144,7 @@ class UfiBl(models.Model):
             rec.next_step = step
 
     # ------------------------------------------------------------------
-    @api.constrains("container_ids", "consignee_id")
+    @api.constrains("container_ids", "roro_booking_ids", "consignee_id")
     def _check_bookings(self):
         for rec in self:
             if len(rec.booking_ids.carrier_id) > 1:
@@ -171,8 +177,8 @@ class UfiBl(models.Model):
 
     def action_issue(self):
         for rec in self:
-            if not rec.container_ids:
-                raise UserError("Add at least one container to the B/L first.")
+            if not rec.booking_ids:
+                raise UserError("Add at least one container (or RoRo booking) to the B/L first.")
             not_loaded = rec.booking_ids.filtered(lambda b: b.state not in ("closed", "shipped", "done"))
             if not_loaded:
                 raise UserError("Close these containers before issuing the B/L: " + ", ".join(not_loaded.mapped("name")))
@@ -234,7 +240,9 @@ class UfiBookingBl(models.Model):
     def _ufi_used_containers(self):
         """Containers with loaded cars (or every container when none is loaded yet)."""
         self.ensure_one()
-        if not self.container_ids and self.booking_type == "container":
+        if self.booking_type != "container":
+            return self.env["ufi.booking.container"]
+        if not self.container_ids:
             self._ufi_first_container({"container_number": self.container_number, "seal_number": self.seal_number})
         return self.container_ids.filtered("loaded_count") or self.container_ids
 
@@ -247,7 +255,8 @@ class UfiBookingBl(models.Model):
                     "views": [[False, "form"]]}
         return {"type": "ir.actions.act_window", "res_model": "ufi.bl", "view_mode": "form",
                 "views": [[False, "form"]], "name": "New B/L",
-                "context": {"default_container_ids": [(6, 0, self._ufi_used_containers().ids)]}}
+                "context": {"default_container_ids": [(6, 0, self._ufi_used_containers().ids)]}
+                if self.booking_type == "container" else {"default_roro_booking_ids": [(6, 0, self.ids)]}}
 
     def action_issue_bl(self):
         """With a B/L record, issue goes through it (all its containers); otherwise the old way (number only)."""
@@ -261,9 +270,13 @@ class UfiBookingBl(models.Model):
                 bl = self.env["ufi.bl"].search([("name", "=", rec.bl_number), ("company_id", "=", rec.company_id.id)],
                                                limit=1) or self.env["ufi.bl"].create(
                     {"name": rec.bl_number, "container_ids": [(6, 0, rec._ufi_used_containers().ids)],
+                     "roro_booking_ids": [(6, 0, rec.filtered(lambda b: b.booking_type == "roro").ids)],
                      "company_id": rec.company_id.id})
                 if rec not in bl.booking_ids:
-                    bl.container_ids = [(4, c.id) for c in rec._ufi_used_containers()]
+                    if rec.booking_type == "roro":
+                        bl.roro_booking_ids = [(4, rec.id)]
+                    else:
+                        bl.container_ids = [(4, c.id) for c in rec._ufi_used_containers()]
                 if bl.state == "draft":
                     bl.action_issue()
         return True

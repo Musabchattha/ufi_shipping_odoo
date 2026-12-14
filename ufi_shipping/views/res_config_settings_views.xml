@@ -15,6 +15,8 @@
                                 <div class="row"><label for="ufi_unrecovered_account_id" class="col-lg-5"/><field name="ufi_unrecovered_account_id"/></div>
                                 <div class="row"><label for="ufi_accrued_cost_account_id" class="col-lg-5"/><field name="ufi_accrued_cost_account_id"/></div>
                                 <div class="row"><label for="ufi_wip_journal_id" class="col-lg-5"/><field name="ufi_wip_journal_id"/></div>
+                                <button name="action_ufi_setup_accounts" type="object" class="btn-link mt-2" icon="fa-magic"
+                                        string="Fill the empty ones for me (uses 500001 / 500007 if they exist, else creates them)"/>
                             </div>
                         </setting>
                     </block>

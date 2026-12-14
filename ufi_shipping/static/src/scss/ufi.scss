@@ -234,6 +234,7 @@
         background-color: #e9ecef;
         color: #495057;
         vertical-align: middle;
+        white-space: nowrap;
     }
     &.o_ufi_g_done .o_ufi_gpill { background-color: #d4edda; color: #1e7e34; }
     &.o_ufi_g_now .o_ufi_gpill { background-color: var(--bs-primary, #714b67); color: #fff; }

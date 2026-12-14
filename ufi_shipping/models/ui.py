@@ -326,7 +326,11 @@ class UfiBookingUi(models.Model):
         self.ensure_one()
         if not self.id:
             return self.env["account.move"]
-        return self.charge_ids.invoice_id | self.move_line_ids.move_id
+        # Invoice booking also bills the cars' own lines (parking, inspection...): count those invoices too
+        car_charges = self.env["ufi.charge"].sudo().search(
+            [("vehicle_id", "in", self.vehicle_ids.ids), ("invoice_id", "!=", False)]) if self.vehicle_ids else []
+        moves = self.charge_ids.invoice_id | self.move_line_ids.move_id
+        return moves | car_charges.invoice_id.with_env(self.env) if car_charges else moves
 
     def action_ui_cars(self):
         self.ensure_one()

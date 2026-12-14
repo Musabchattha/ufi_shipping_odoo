@@ -34,6 +34,9 @@ class UfiVanningScan(models.TransientModel):
             raise UserError(f"{chassis} is NOT on the vanning plan of {self.booking_id.name}. Do not load it.")
         if car.loaded:
             raise UserError(f"{chassis} is already scanned.")
+        if car.state in ("new", "pickup"):
+            raise UserError(f"{chassis} is not in the yard yet. Check it in at the gate first "
+                            "(Yard > Check in), then scan it.")
         box = self.container_id
         if not box and len(self.booking_id.container_ids) == 1:
             box = self.booking_id.container_ids

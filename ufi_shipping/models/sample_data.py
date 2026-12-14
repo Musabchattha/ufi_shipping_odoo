@@ -381,6 +381,7 @@ class ResConfigSettings(models.TransientModel):
     def action_ufi_load_sample(self):
         self._ufi_check_admin()
         self.env["ufi.sample.data"].sudo().load()
+        self.env.company.sudo()._ufi_setup_wip_accounts()  # a test database is ready to try the whole flow
         return {"type": "ir.actions.client", "tag": "reload"}
 
     def action_ufi_remove_sample(self):

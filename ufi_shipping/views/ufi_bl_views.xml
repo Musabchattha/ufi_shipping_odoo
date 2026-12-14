@@ -112,6 +112,15 @@
                                     <field name="state" widget="badge" string="Booking status"/>
                                 </list>
                             </field>
+                            <div class="text-muted mt-3">RoRo (no container): add the RoRo booking here.</div>
+                            <field name="roro_booking_ids" readonly="state not in ('draft',)" options="{'no_create': True}">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="vessel_id"/>
+                                    <field name="loaded_count" string="Cars loaded"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
                         </page>
                         <page string="Cars" name="cars">
                             <field name="vehicle_ids" readonly="1">

@@ -110,6 +110,8 @@ Each step has a **Money** line that says what was posted, with links to the entr
 
 **Several containers and the B/L (1.5).** A booking can hold several containers. Each one has its own number, seal, size, places and cars. Press **Add a container** in step 4, and when you scan a car, pick the container it goes into. The cost (WIP) is shared over all places of the booking. The **B/L** (Shipping > Bills of lading) is now its own record and can cover any containers, including ones from different bookings with the same shipping line and destination. Make B/L, Issue B/L and Release B/L work for every container on it, and payment is checked across all of them. Existing bookings get one container line each, and existing B/L numbers become B/L records when the module is updated.
 
+**Made easier after a full scenario run (1.5.1).** One button sets up the WIP accounts (step 2, or UFI Settings; sample data does it too). The carrier bill and the customer invoices can be confirmed right on the booking. Add cars asks whether a new customer pays per car or for the whole container. Scanning refuses a car that is not in the yard yet. RoRo bookings get a receipt list in step 4 and can have a B/L. A booking can only be closed when the carrier bill is confirmed and every line is invoiced and confirmed. The vendor bill window looks up to today by default.
+
 If the carrier bill is confirmed after the container was closed or sailed, its cost is released from WIP at once, so nothing stays behind. "Empty container arrived" and "Container back at port" are one-button steps that mark the drayage legs done.
 
 ### Not built yet (still to do or to confirm)
@@ -122,7 +124,7 @@ If the carrier bill is confirmed after the container was closed or sailed, its c
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 31 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 32 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, and a booking with several containers.
 
 The same tests run on GitHub after every change (Actions tab).

@@ -134,10 +134,21 @@
                             <field name="guide_h2" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="state in ('draft', 'cancel') or guide_bill_state == 'posted'"
                                  groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin">
+                                <field name="guide_setup_missing" invisible="1"/>
+                                <div class="o_ufi_ginputs" invisible="guide_bill_state != 'none'">
+                                    <label for="carrier_cost" string="Shipping line's cost"/>
+                                    <field name="carrier_cost"/>
+                                </div>
+                                <button name="action_guide_setup_accounts" type="object" string="Set up WIP accounts" icon="fa-magic"
+                                        class="btn-primary" invisible="not guide_setup_missing"
+                                        confirm="Link the WIP, freight cost and unused space accounts? Codes 149001, 500001, 500007 and 219001 are used if they exist, otherwise they are created. You can change them later in UFI Settings."/>
                                 <button name="action_create_carrier_bill" type="object" string="Create carrier bill" icon="fa-file-text-o"
-                                        class="btn-primary" invisible="guide_bill_state != 'none'"/>
-                                <button name="action_create_carrier_bill" type="object" string="Open the draft bill to confirm it" icon="fa-file-text-o"
-                                        class="btn-primary" invisible="guide_bill_state != 'draft'"/>
+                                        class="btn-primary" invisible="guide_bill_state != 'none' or guide_setup_missing"/>
+                                <button name="action_guide_confirm_carrier_bill" type="object" string="Confirm carrier bill" icon="fa-check"
+                                        class="btn-primary" invisible="guide_bill_state != 'draft'"
+                                        confirm="Confirm the carrier bill? Check first that the amount matches the shipping line's invoice. Its cost goes into WIP."/>
+                                <button name="action_create_carrier_bill" type="object" string="Open the bill" icon="fa-external-link"
+                                        invisible="guide_bill_state != 'draft'"/>
                             </div>
                         </div>
                         <div class="o_ufi_gstep">
@@ -181,6 +192,18 @@
                                 <button name="action_close_vanning" type="object" string="Close all containers" icon="fa-lock" class="btn-primary"
                                         invisible="booking_type != 'container' or not loaded_count or container_count &lt; 2"
                                         confirm="Close every container of this booking? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car. Empty places count as unused space at sailing."/>
+                                <div class="w-100" invisible="booking_type != 'roro' or not car_count">
+                                    <div class="small text-muted mb-1">Type the terminal receipt number for each car when it is handed in at the RoRo terminal.</div>
+                                    <field name="vehicle_ids" nolabel="1">
+                                        <list editable="bottom" create="0" delete="0">
+                                            <field name="chassis_number" readonly="1"/>
+                                            <field name="partner_id" readonly="1"/>
+                                            <field name="model_id" readonly="1"/>
+                                            <field name="terminal_receipt" placeholder="Receipt number"/>
+                                            <field name="state" widget="badge" readonly="1"/>
+                                        </list>
+                                    </field>
+                                </div>
                                 <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary"
                                         invisible="booking_type != 'roro' or state != 'open'"/>
                             </div>
@@ -206,6 +229,11 @@
                                 <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
                                         invisible="not to_invoice_amount"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
+                                <field name="guide_draft_invoices" invisible="1"/>
+                                <button name="action_guide_confirm_invoices" type="object" string="Confirm invoices" icon="fa-check" class="btn-primary"
+                                        invisible="not guide_draft_invoices"
+                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"
+                                        confirm="Confirm every draft invoice of this booking? Check the amounts first (Invoices button)."/>
                                 <button name="action_ui_invoices" type="object" string="Invoices" icon="fa-external-link"
                                         invisible="not invoice_count"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>

@@ -561,7 +561,8 @@ class UfiBookingCarrierBill(models.Model):
                 raise UserError("Type the Expected carrier cost first (the price agreed with the shipping line).")
             account = self.company_id.ufi_wip_account_id
             if not account:
-                raise UserError("Set the 'Shipment costs in progress (WIP)' account in UFI Settings first.")
+                raise UserError("The WIP accounts are not set yet. Press 'Set up WIP accounts' in step 2 of the "
+                                "booking (or in UFI Settings), then press Create carrier bill again.")
             product = self.env["ufi.charge"]._find_product("freight", self.container_size)
             purchase_journal = self.env["account.journal"].search([
                 ("type", "=", "purchase"), ("company_id", "=", self.company_id.id)], limit=1)

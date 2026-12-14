@@ -28,6 +28,12 @@ STEPS = [
      "Invoice every customer on the booking. When they have paid, release the B/L (for all its containers) "
      "and close the booking."),
 ]
+RORO_TEXT = {
+    1: ("Book the RoRo sailing", "Reserve space for the cars on a RoRo vessel. No customer or car is needed yet."),
+    4: ("Hand the cars in at the terminal",
+        "Add the cars, drive them to the RoRo terminal, type each terminal receipt, then press Cars at terminal."),
+    5: ("Papers and sail", "Finish the export papers, make the B/L, then mark it sailed."),
+}
 RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
 STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "Not needed",
                 "late": "Still to do"}
@@ -35,7 +41,7 @@ STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "
 
 def _a(move, label=None):
     return Markup('<a href="/odoo/account.move/%s">%s</a>') % (
-        move.id, label or (move.name if move.name and move.name != "/" else "draft"))
+        move.id, label or (move.name if move.name and move.name != "/" else "draft invoice"))
 
 
 class UfiBookingGuide(models.Model):
@@ -52,6 +58,8 @@ class UfiBookingGuide(models.Model):
     guide_bill_state = fields.Selection([("none", "No bill"), ("draft", "Draft"), ("posted", "Posted")],
                                         compute="_compute_guide")
     guide_leg2_done = fields.Boolean(compute="_compute_guide")
+    guide_setup_missing = fields.Boolean(compute="_compute_guide")
+    guide_draft_invoices = fields.Integer(compute="_compute_guide")
 
     # ------------------------------------------------------------------
     def _guide_status(self):
@@ -110,8 +118,14 @@ class UfiBookingGuide(models.Model):
             legs = rec.drayage_trip_ids.leg_ids
             rec.guide_leg2_done = bool(legs.filtered(lambda l: l.leg_type == "2_loaded" and l.state == "done"))
             rec.guide_current = current
+            rec.guide_draft_invoices = len(rec.sudo()._ui_moves().filtered(
+                lambda m: m.move_type == "out_invoice" and m.state == "draft")) if rec.id else 0
+            c = rec.company_id
+            rec.guide_setup_missing = not (rec._wip_accounts_ok() and c.ufi_unrecovered_account_id)
             rec.guide_bar_html = rec._guide_bar(status)
             for n, title, icon, text in STEPS:
+                if rec.booking_type != "container" and n in RORO_TEXT:
+                    title, text = RORO_TEXT[n]
                 if n == 3 and rec.booking_type != "container":
                     text = RORO_STEP3
                 detail = rec._guide_detail(n)
@@ -123,6 +137,8 @@ class UfiBookingGuide(models.Model):
     def _guide_bar(self, status):
         items = []
         for n, title, icon, _text in STEPS:
+            if self.booking_type != "container" and n in RORO_TEXT:
+                title = RORO_TEXT[n][0]
             st = status[n]
             mark = Markup('<i class="fa fa-check"/>') if st == "done" else (
                 Markup('<i class="fa fa-minus"/>') if st == "skip" else str(n))
@@ -170,7 +186,7 @@ class UfiBookingGuide(models.Model):
             if st == "posted":
                 return "The carrier bill is confirmed."
             if st == "draft":
-                return "A draft carrier bill exists. Open it, check it against the shipping line's invoice, then Confirm."
+                return "A draft carrier bill exists. Check the amount against the shipping line's invoice, then press Confirm carrier bill."
             if rec.state == "draft":
                 return "After booking, press Create carrier bill when the shipping line's invoice arrives."
             return "Press Create carrier bill when the shipping line's invoice arrives (any time before sailing)."
@@ -199,6 +215,8 @@ class UfiBookingGuide(models.Model):
             parts = []
             if rec.state in ("closed", "shipped", "done"):
                 parts.append("Export papers done" if rec.export_papers_done else "Export papers not done yet")
+                if not rec.export_papers_done:
+                    parts[-1] += ": press Export papers done when customs has cleared them"
                 bls = rec.bl_ids.filtered(lambda b: b.state != "cancel")
                 if rec.bl_issued:
                     parts.append(f"B/L {rec.bl_number} issued" + (
@@ -221,7 +239,7 @@ class UfiBookingGuide(models.Model):
             if rec.id and self.env["account.move"].has_access("read"):
                 drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
                 if drafts:
-                    parts.append(f"{len(drafts)} draft invoice(s) to confirm: press Invoices")
+                    parts.append(f"{len(drafts)} draft invoice(s): check them (Invoices), then press Confirm invoices")
             others = (rec.bl_ids.booking_ids - rec)
             together = f" (with {', '.join(others.mapped('name'))})" if others else ""
             parts.append(f"B/L released{together}" if rec.bl_released
@@ -234,8 +252,8 @@ class UfiBookingGuide(models.Model):
         c = rec.company_id
         wip, cogs, unused = c.ufi_wip_account_id, c.ufi_freight_cost_account_id, c.ufi_unrecovered_account_id
         setup = "" if rec._wip_accounts_ok() and unused else Markup(
-            ' <span class="text-danger">Set the WIP, freight cost and unused space accounts and the WIP journal '
-            'in UFI Settings first.</span>')
+            ' <span class="text-danger">The WIP accounts are not set yet: press Set up WIP accounts in step 2 '
+            '(one time only).</span>')
         moves = rec.sudo().wip_move_ids
         release = moves.filtered(lambda m: "WIP release" in (m.ref or ""))
         left = moves - release
@@ -277,6 +295,8 @@ class UfiBookingGuide(models.Model):
                 links = Markup(", ").join(_a(m) for m in left)
                 return Markup("%s moved the cost of unused space %s from %s to %s.") % (
                     links, rec._fmt(amount), rec._acc(wip, "WIP"), rec._acc(unused, "unused space"))
+            if rec.booking_type != "container":
+                return Markup("no unused space on RoRo: the whole cost was shared over the cars handed in.")
             if rec.state in ("shipped", "done"):
                 return Markup("no unused space. Nothing was left in WIP at sailing.")
             return Markup("when you press Sailed, anything left in WIP (free places) moves to %s.") % (
@@ -314,6 +334,56 @@ class UfiBookingGuide(models.Model):
         if leg.state != "done":
             leg.action_done()
         return True
+
+    def action_guide_setup_accounts(self):
+        if not (self.env.user.has_group("ufi_shipping.group_ufi_accounts")
+                or self.env.user.has_group("ufi_shipping.group_ufi_admin")):
+            raise UserError("Ask the accounts team to set up the WIP accounts.")
+        created = self.company_id.sudo()._ufi_setup_wip_accounts()
+        if created:
+            self.message_post(body="WIP accounts set up: " + ", ".join(created) + ".")
+        return True
+
+    def action_guide_confirm_carrier_bill(self):
+        """Confirm the draft carrier bill from the booking, without opening it."""
+        for rec in self:
+            bill = rec._guide_bill()
+            if not bill or bill.state != "draft":
+                raise UserError("There is no draft carrier bill to confirm.")
+            bill = bill.with_env(self.env)
+            if not bill.invoice_date:
+                bill.invoice_date = fields.Date.context_today(rec)
+            bill.action_post()
+        return True
+
+    def action_guide_confirm_invoices(self):
+        """Confirm every draft customer invoice of this booking in one go."""
+        for rec in self:
+            drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
+            if not drafts:
+                raise UserError("There is no draft invoice to confirm.")
+            for inv in drafts:
+                if not inv.invoice_date:
+                    inv.invoice_date = fields.Date.context_today(rec)
+            drafts.action_post()
+        return True
+
+    def action_done(self):
+        """Close the booking only when its money is complete, so profit is right."""
+        for rec in self:
+            problems = []
+            bill = rec._guide_bill()
+            if rec.booking_type == "container" and (not bill or bill.state != "posted"):
+                problems.append("the carrier bill is not confirmed (step 2)")
+            waiting = rec._ui_waiting_charges() if rec.id else []
+            if waiting:
+                problems.append("some lines are not invoiced yet: " + ", ".join(
+                    sorted(set(waiting.mapped(lambda c: c.name or c.service_type)))) + " (press Invoice booking)")
+            if rec.id and rec.sudo()._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft"):
+                problems.append("some customer invoices are still drafts (Confirm invoices)")
+            if problems:
+                raise UserError(f"{rec.name} cannot be closed yet: " + "; ".join(problems) + ".")
+        return super().action_done()
 
     def action_guide_empty_arrived(self):
         return self._guide_leg("1_empty")

@@ -101,9 +101,15 @@
                 </field>
                 <div class="mt-2"><b><field name="picked_count" class="oe_inline"/></b> car(s) picked.</div>
                 <group invisible="not new_customer_names">
-                    <div colspan="2" class="text-muted">New customers on this booking (per car): <field name="new_customer_names" class="oe_inline"/></div>
-                    <field name="freight_price" required="new_customer_names"/>
-                    <field name="vanning_price"/>
+                    <div colspan="2" class="text-muted">New on this booking: <b><field name="new_customer_names" class="oe_inline"/></b></div>
+                    <field name="can_whole" invisible="1"/>
+                    <field name="mode" widget="radio" invisible="not can_whole"/>
+                    <label for="freight_price" string="Freight price per car" invisible="can_whole and mode == 'whole'"/>
+                    <label for="freight_price" string="Freight price for the whole container" invisible="not can_whole or mode != 'whole'"/>
+                    <field name="freight_price" nolabel="1" required="new_customer_names"/>
+                    <label for="vanning_price" string="Vanning price per car" invisible="can_whole and mode == 'whole'"/>
+                    <label for="vanning_price" string="Vanning price for the container" invisible="not can_whole or mode != 'whole'"/>
+                    <field name="vanning_price" nolabel="1"/>
                 </group>
                 <footer>
                     <button name="action_add" type="object" string="Add to booking" class="btn-primary"/>

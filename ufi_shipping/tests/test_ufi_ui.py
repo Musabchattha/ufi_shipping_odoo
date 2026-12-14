@@ -377,3 +377,59 @@ class TestUfiUi(AccountTestInvoicingCommon):
                                wizard.total)
         self.assertTrue(all(m.state == "draft" for m in moves))
         moves.action_post()
+
+    def test_easy_scenarios(self):
+        """Run-down fixes: one-button WIP setup, carrier bill confirmed from the booking, whole container
+        chosen in Add cars, scan refuses a car not in the yard, RoRo gets a B/L, close needs complete money."""
+        company = self.env.company
+        company.write({"ufi_wip_account_id": False, "ufi_freight_cost_account_id": False,
+                       "ufi_unrecovered_account_id": False, "ufi_wip_journal_id": False})
+        port = self.env["ufi.port"].create({"name": "EZ port", "code": "EZPRT"})
+        carrier = self.env["res.partner"].create({"name": "EZ line", "ufi_is_carrier": True})
+        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "EZ-1",
+                                                  "pod_id": port.id, "carrier_cost": 200000})
+        booking.action_confirm()
+        self.assertTrue(booking.guide_setup_missing)
+        booking.action_guide_setup_accounts()
+        booking.invalidate_recordset()
+        self.assertFalse(booking.guide_setup_missing)
+        self.assertTrue(company.ufi_wip_account_id and company.ufi_wip_journal_id)
+        booking.action_create_carrier_bill()
+        booking.action_guide_confirm_carrier_bill()
+        booking.invalidate_recordset()
+        self.assertEqual(booking.guide_bill_state, "posted")
+        # whole container from the Add cars window
+        cust = self.env["res.partner"].create({"name": "EZ cust"})
+        make = self.env["ufi.car.make"].create({"name": "EZ make"})
+        model = self.env["ufi.car.model"].create({"name": "EZ model", "make_id": make.id})
+        cars = self.env["ufi.vehicle"].create([{"chassis_number": f"EZ{i}", "partner_id": cust.id, "make_id": make.id,
+                                                "model_id": model.id, "destination_port_id": port.id,
+                                                "state": "in_yard" if i else "pickup"} for i in range(2)])
+        wizard = self.env["ufi.booking.add.cars"].with_context(default_booking_id=booking.id).create(
+            {"booking_id": booking.id, "vehicle_ids": [Command.set(cars.ids)], "mode": "whole",
+             "freight_price": 500000})
+        self.assertTrue(wizard.can_whole)
+        wizard.action_add()
+        self.assertEqual(booking.customer_line_ids.mode, "whole")
+        scan = self.env["ufi.vanning.scan"]
+        with self.assertRaises(UserError):
+            scan.create({"booking_id": booking.id, "chassis_number": "EZ0"}).action_scan()  # still on the way
+        scan.create({"booking_id": booking.id, "chassis_number": "EZ1"}).action_scan()
+        # RoRo: the B/L takes the RoRo booking itself
+        roro = self.env["ufi.booking"].create({"booking_type": "roro", "carrier_id": carrier.id, "max_cars": 0,
+                                               "carrier_reference": "EZ-R", "pod_id": port.id})
+        roro.action_confirm()
+        action = roro.action_guide_bl()
+        self.assertEqual(action["context"], {"default_roro_booking_ids": [(6, 0, roro.ids)]})
+        bl = self.env["ufi.bl"].create({"name": "EZ-RORO-BL", "roro_booking_ids": [Command.set(roro.ids)]})
+        self.assertEqual(bl.booking_ids, roro)
+        roro.write({"state": "closed", "export_papers_done": True})
+        bl.action_issue()
+        self.assertTrue(roro.bl_issued)
+        # a booking with lines still to invoice cannot be closed
+        booking.write({"container_number": "EZCU1", "seal_number": "S"})
+        booking.vehicle_ids.filtered(lambda v: not v.loaded).booking_id = False
+        booking.action_close_vanning()
+        booking.write({"state": "shipped", "bl_released": True})
+        with self.assertRaises(UserError):
+            booking.action_done()

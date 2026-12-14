@@ -165,6 +165,10 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         booking.action_release_bl()  # admin approves early release
         self.assertEqual(booking.bl_release_approved_by, self.env.user)
         self.assertEqual(set(cars.mapped("state")), {"transit"})
+        with self.assertRaises(UserError):
+            booking.action_done()  # the parking line of CHA1 is not invoiced yet
+        booking.action_ui_invoice()
+        booking.action_guide_confirm_invoices()
         booking.action_done()
         self.assertEqual(set(cars.mapped("state")), {"closed"})
 

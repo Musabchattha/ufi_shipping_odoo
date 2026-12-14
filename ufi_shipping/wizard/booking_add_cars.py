@@ -17,8 +17,13 @@ class UfiBookingAddCars(models.TransientModel):
         domain="[('booking_id', '=', False), ('state', 'in', ('new', 'pickup', 'in_yard', 'ready')),"
                " ('shipping_method', '=', booking_type),"
                " '|', ('destination_port_id', '=', pod_id), ('destination_port_id', '=', False)]")
-    freight_price = fields.Monetary("Freight price per car (new customers)", currency_field="currency_id",
-                                    help="Used only for customers that are not on the booking yet.")
+    mode = fields.Selection([("per_car", "Per car (shared container, price per car)"),
+                             ("whole", "Whole container for this customer (one price)")],
+                            "How is the customer charged?", default="per_car", required=True)
+    can_whole = fields.Boolean(compute="_compute_new_customers")
+    freight_price = fields.Monetary("Freight price", currency_field="currency_id",
+                                    help="Per car, or for the whole container. Used only for customers that are "
+                                         "not on the booking yet.")
     vanning_price = fields.Monetary("Vanning price per car (new customers)", currency_field="currency_id")
     currency_id = fields.Many2one(related="booking_id.currency_id")
     new_customer_names = fields.Char(compute="_compute_new_customers")
@@ -58,6 +63,9 @@ class UfiBookingAddCars(models.TransientModel):
             new = picked.partner_id - rec.booking_id.customer_line_ids.partner_id
             rec.new_customer_names = ", ".join(new.mapped("name"))
             rec.picked_count = len(picked)
+            # whole container: one customer only, on an empty container booking
+            rec.can_whole = (rec.booking_type == "container" and len(new) == 1 and len(picked.partner_id) == 1
+                             and not rec.booking_id.customer_line_ids)
 
     def action_add(self):
         self.ensure_one()
@@ -74,9 +82,10 @@ class UfiBookingAddCars(models.TransientModel):
         if new_partners and self.freight_price <= 0:
             raise UserError("Type the freight price per car for the new customers: "
                             + ", ".join(new_partners.mapped("name")))
+        mode = self.mode if self.can_whole else "per_car"
         if new_partners:
             booking.customer_line_ids = [(0, 0, {
-                "partner_id": p.id, "mode": "per_car", "freight_price": self.freight_price,
+                "partner_id": p.id, "mode": mode, "freight_price": self.freight_price,
                 "vanning_price": self.vanning_price}) for p in new_partners]
         cars.write({"booking_id": booking.id})
         return {"type": "ir.actions.act_window_close"}

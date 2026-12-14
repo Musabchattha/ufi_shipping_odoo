@@ -23,7 +23,8 @@ class UfiVendorBillWizard(models.TransientModel):
                             "Work", required=True, default="inspection")
     vendor_id = fields.Many2one("res.partner", "Vendor", required=True)
     date_from = fields.Date("From", required=True, default=lambda self: _last_month()[0])
-    date_to = fields.Date("To", required=True, default=lambda self: _last_month()[1])
+    date_to = fields.Date("To", required=True, default=fields.Date.context_today,
+                          help="Up to today by default, so work done this month is offered too.")
     vendor_ref = fields.Char("Their statement / invoice number")
     preview_html = fields.Html(compute="_compute_preview", sanitize=False)
     total = fields.Monetary(compute="_compute_preview", currency_field="currency_id")
