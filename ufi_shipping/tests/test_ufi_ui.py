@@ -329,7 +329,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
             Sample.unload()
         Sample.load()
         booking = self.env.ref("ufi_sample.bkg_khi")
-        self.assertIn("Add more cars", booking.next_step)
+        self.assertIn("Scan each car", booking.next_step)
         self.assertIn("o_ufi_slot_free", booking.space_html)
         car = self.env.ref("ufi_sample.car_7")  # Durban customer, not on the booking yet
         car.destination_port_id = booking.pod_id
@@ -433,3 +433,44 @@ class TestUfiUi(AccountTestInvoicingCommon):
         booking.write({"state": "shipped", "bl_released": True})
         with self.assertRaises(UserError):
             booking.action_done()
+
+    def test_fewer_steps(self):
+        """One press per step: record carrier bill (made + confirmed), issue B/L (papers done + B/L made + issued),
+        Sailed records the container back at port, Invoice customers (made + confirmed), papers ready = ready."""
+        self.env.company.write({"ufi_wip_account_id": False, "ufi_wip_journal_id": False})
+        port = self.env["ufi.port"].create({"name": "FS port", "code": "FSPRT"})
+        carrier = self.env["res.partner"].create({"name": "FS line", "ufi_is_carrier": True})
+        cust = self.env["res.partner"].create({"name": "FS cust"})
+        make = self.env["ufi.car.make"].create({"name": "FS make"})
+        model = self.env["ufi.car.model"].create({"name": "FS model", "make_id": make.id})
+        yard = self.env["ufi.yard"].create({"name": "FS yard"})
+        car = self.env["ufi.vehicle"].create({"chassis_number": "FS1", "partner_id": cust.id, "make_id": make.id,
+                                              "model_id": model.id, "destination_port_id": port.id})
+        stay = self.env["ufi.yard.stay"].create({"vehicle_id": car.id, "yard_id": yard.id})
+        stay.action_check_in(slot="A-1")
+        car.action_papers_ready()
+        self.assertEqual(car.state, "ready")
+        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "FS-1",
+                                                  "pod_id": port.id, "carrier_cost": 70000, "max_cars": 1})
+        self.assertEqual(booking.state, "open")
+        booking.action_guide_record_carrier_bill()  # also sets up the missing WIP accounts
+        booking.invalidate_recordset()
+        self.assertEqual(booking.guide_bill_state, "posted")
+        self.assertAlmostEqual(booking.wip_balance, 70000)
+        booking.customer_line_ids = [Command.create({"partner_id": cust.id, "freight_price": 90000})]
+        car.booking_id = booking
+        self.env["ufi.vanning.scan"].create({"booking_id": booking.id, "chassis_number": "FS1"}).action_scan()
+        booking.write({"container_number": "FSCU1", "seal_number": "S1"})
+        booking.action_close_vanning()
+        booking.bl_number = "FS-BL-1"
+        booking.action_guide_issue_bl()
+        self.assertTrue(booking.export_papers_done and booking.bl_issued)
+        self.assertEqual(booking.bl_ids.name, "FS-BL-1")
+        booking.action_sail()
+        self.assertTrue(booking.container_return_date)
+        booking.action_guide_invoice_confirm()
+        invoices = booking._ui_moves().filtered(lambda m: m.move_type == "out_invoice")
+        self.assertEqual(set(invoices.mapped("state")), {"posted"})
+        booking.action_release_bl()
+        booking.action_done()
+        self.assertEqual(booking.state, "done")

@@ -105,11 +105,11 @@
             <form>
                 <header>
                     <button name="action_papers_ready" type="object" string="Export papers ready" class="btn-primary" icon="fa-file-text-o"
-                            invisible="state not in ('new', 'pickup', 'in_yard') or export_papers_ready or shipping_method != 'container'"/>
+                            invisible="state not in ('new', 'pickup', 'in_yard') or export_papers_ready or shipping_method != 'container'"
+                            help="Marks the papers ready. A car in the yard becomes Ready for vanning at the same time."/>
                     <button name="action_mark_ready" type="object" string="Ready for vanning" class="btn-primary"
-                            invisible="state != 'in_yard' or (shipping_method == 'container' and not export_papers_ready)"/>
-                    <button name="action_export_cancel_done" type="object" string="Export cancellation done"
-                            class="btn-primary" invisible="state != 'vanned'"/>
+                            invisible="state != 'in_yard' or shipping_method == 'container'"/>
+
                     <button name="action_close" type="object" string="Close" invisible="state != 'transit'"/>
                     <field name="state" widget="statusbar"
                            statusbar_visible="new,pickup,in_yard,ready,vanned,customs,bl,payment,transit,closed"/>

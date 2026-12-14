@@ -112,6 +112,8 @@ Each step has a **Money** line that says what was posted, with links to the entr
 
 **Made easier after a full scenario run (1.5.1).** One button sets up the WIP accounts (step 2, or UFI Settings; sample data does it too). The carrier bill and the customer invoices can be confirmed right on the booking. Add cars asks whether a new customer pays per car or for the whole container. Scanning refuses a car that is not in the yard yet. RoRo bookings get a receipt list in step 4 and can have a B/L. A booking can only be closed when the carrier bill is confirmed and every line is invoiced and confirmed. The vendor bill window looks up to today by default.
 
+**Fewer steps (1.5.2).** A whole booking now takes about 13 presses instead of about 24. Saving a booking with its carrier booking number confirms it. **Record carrier bill** makes and confirms the bill in one press, and sets up the WIP accounts the first time. Planning the drayage is no longer needed, because **Empty container arrived** does it. **Issue B/L** marks the export papers done and makes and issues the B/L for the booking's containers. **Sailed** records the container back at port. **Invoice customers** makes and confirms one invoice per customer. On a car, **Export papers ready** also makes it Ready for vanning. A truck trip finishes by itself when the last car is checked in at the gate, and **Delivered** finishes it in one press.
+
 If the carrier bill is confirmed after the container was closed or sailed, its cost is released from WIP at once, so nothing stays behind. "Empty container arrived" and "Container back at port" are one-button steps that mark the drayage legs done.
 
 ### Not built yet (still to do or to confirm)
@@ -124,7 +126,7 @@ If the carrier bill is confirmed after the container was closed or sailed, its c
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 32 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 33 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, and a booking with several containers.
 
 The same tests run on GitHub after every change (Actions tab).

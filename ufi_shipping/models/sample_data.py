@@ -94,6 +94,8 @@ class UfiSampleData(models.AbstractModel):
     def load(self):
         if self.is_loaded():
             return False
+        if not self.env.context.get("ufi_no_auto_confirm"):
+            return self.with_context(ufi_no_auto_confirm=True).load()
         env = self.env
         now = fields.Datetime.now()
         today = fields.Date.context_today(self)

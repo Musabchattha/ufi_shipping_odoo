@@ -15,24 +15,25 @@ STEPS = [
     (1, "Book the container", "fa-cube",
      "Reserve space with the shipping line. No customer or car is needed yet."),
     (2, "Carrier bill", "fa-file-text-o",
-     "Enter the shipping line's bill. Its cost waits in WIP (shipment costs in progress), not in cost yet."),
+     "Record the shipping line's bill. Its cost waits in WIP (shipment costs in progress), not in cost yet."),
     (3, "Empty container to the yard", "fa-truck",
-     "The truck collects the empty container at the depot and brings it to the yard."),
+     "The truck brings the empty container from the depot to the yard."),
     (4, "Load the cars", "fa-car",
      "Add cars until the cut-off, scan each car into its container, type the container and seal numbers, "
      "then close. Need more space? Add a container line below."),
-    (5, "Back to port and sail", "fa-ship",
-     "The loaded container goes back to the port. Finish the export papers, make the B/L (one B/L can cover "
-     "several containers), then mark it sailed."),
+    (5, "B/L and sail", "fa-ship",
+     "When customs has cleared the export papers, type the B/L number and press Issue B/L. "
+     "Press Sailed when the vessel leaves."),
     (6, "Invoice customers and release the B/L", "fa-handshake-o",
-     "Invoice every customer on the booking. When they have paid, release the B/L (for all its containers) "
-     "and close the booking."),
+     "Press Invoice customers: every customer gets one confirmed invoice. When they have paid, release the B/L, "
+     "then close the booking when the cars have arrived."),
 ]
 RORO_TEXT = {
     1: ("Book the RoRo sailing", "Reserve space for the cars on a RoRo vessel. No customer or car is needed yet."),
     4: ("Hand the cars in at the terminal",
         "Add the cars, drive them to the RoRo terminal, type each terminal receipt, then press Cars at terminal."),
-    5: ("Papers and sail", "Finish the export papers, make the B/L, then mark it sailed."),
+    5: ("B/L and sail", "When customs has cleared the export papers, type the B/L number and press Issue B/L. "
+                        "Press Sailed when the vessel leaves."),
 }
 RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
 STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "Not needed",
@@ -177,9 +178,9 @@ class UfiBookingGuide(models.Model):
                 missing = [label for field, label in (("carrier_reference", "carrier booking number"),
                                                       ("cutoff", "cut-off"), ("carrier_cost", "shipping line's cost"))
                            if not rec[field]]
-                if missing:
-                    return escape("Still to type below: " + ", ".join(missing) + ". Then press Confirm booking.")
-                return "Everything is typed. Press Confirm booking."
+                if "carrier booking number" in missing:
+                    return escape("Type the carrier booking number below and save: the booking is then confirmed.")
+                return "Save to confirm the booking."
             return escape(f"Booked with {rec.carrier_id.name or '-'}, number {rec.carrier_reference or '-'}.")
         if n == 2:
             st = rec.guide_bill_state
@@ -188,17 +189,16 @@ class UfiBookingGuide(models.Model):
             if st == "draft":
                 return "A draft carrier bill exists. Check the amount against the shipping line's invoice, then press Confirm carrier bill."
             if rec.state == "draft":
-                return "After booking, press Create carrier bill when the shipping line's invoice arrives."
-            return "Press Create carrier bill when the shipping line's invoice arrives (any time before sailing)."
+                return "After booking, press Record carrier bill when the shipping line's invoice arrives."
+            return ("When the shipping line's invoice arrives, check its amount below and press Record carrier bill "
+                    "(any time before sailing).")
         if n == 3:
             if rec.booking_type != "container":
                 return False
             if rec.container_out_date:
                 free = (f" Free days left: {rec.free_days_left}." if rec.customer_free_days else "")
                 return escape(f"Empty container arrived on {rec.container_out_date}.{free}")
-            if not rec.drayage_count:
-                return "Press Plan drayage to send a truck, then Empty container arrived when it is at the yard."
-            return "When the empty container is at the yard, press Empty container arrived."
+            return "When the empty container is at the yard, press Empty container arrived. (Optional: it starts the demurrage clock.)"
         if n == 4:
             if rec.booking_type == "container":
                 text = (f"{rec.container_count} containers, " if rec.container_count > 1 else "") \
@@ -216,30 +216,28 @@ class UfiBookingGuide(models.Model):
             if rec.state in ("closed", "shipped", "done"):
                 parts.append("Export papers done" if rec.export_papers_done else "Export papers not done yet")
                 if not rec.export_papers_done:
-                    parts[-1] += ": press Export papers done when customs has cleared them"
+                    parts[-1] += " (Issue B/L marks them done)"
                 bls = rec.bl_ids.filtered(lambda b: b.state != "cancel")
                 if rec.bl_issued:
                     parts.append(f"B/L {rec.bl_number} issued" + (
                         f" (covers {bls[:1].container_count} containers)" if bls[:1].container_count > 1 else ""))
                 elif bls:
-                    parts.append(f"B/L {bls[0].name} is a draft with {bls[0].container_count} container(s): "
-                                 "open it and press Issue B/L")
+                    parts.append(f"B/L {bls[0].name} is ready: press Issue B/L")
                 else:
-                    parts.append("No B/L yet: press Make B/L (one B/L can cover several containers)")
-                if rec.booking_type == "container":
-                    parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_return_date
-                                 else "Container not back at port yet")
+                    parts.append("Type the B/L number and press Issue B/L")
+                if rec.booking_type == "container" and rec.container_return_date:
+                    parts.append(f"Container back at port on {rec.container_return_date}")
             return escape(". ".join(parts) + ".") if parts else False
         if n == 6:
             if rec.state not in ("closed", "shipped", "done"):
                 return False
             parts = []
             if rec.to_invoice_amount:
-                parts.append(f"{rec.to_invoice_amount:,.0f} waiting to be invoiced: press Invoice booking")
+                parts.append(f"{rec.to_invoice_amount:,.0f} waiting to be invoiced: press Invoice customers")
             if rec.id and self.env["account.move"].has_access("read"):
                 drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
                 if drafts:
-                    parts.append(f"{len(drafts)} draft invoice(s): check them (Invoices), then press Confirm invoices")
+                    parts.append(f"{len(drafts)} draft invoice(s): press Invoice customers to confirm them")
             others = (rec.bl_ids.booking_ids - rec)
             together = f" (with {', '.join(others.mapped('name'))})" if others else ""
             parts.append(f"B/L released{together}" if rec.bl_released
@@ -310,7 +308,7 @@ class UfiBookingGuide(models.Model):
                 if invoices.filtered(lambda m: m.state == "draft"):
                     text += Markup(" Draft invoices count once confirmed.")
                 return text
-            return Markup("Invoice booking makes one invoice per customer: the customer owes you, and the "
+            return Markup("Invoice customers makes one confirmed invoice per customer: the customer owes you, and the "
                           "freight is booked as revenue. Profit = revenue minus the cost from steps 4 and 5.")
         return ""
 
@@ -408,3 +406,66 @@ class AccountMoveGuide(models.Model):
             if booking.state in ("shipped", "done"):
                 booking._book_unused_space()
         return posted
+
+
+class UfiBookingFewerSteps(models.Model):
+    """Fewer clicks: each guide step has one main button that does the whole step."""
+    _inherit = "ufi.booking"
+
+    # 1. a booking with a carrier booking number is booked: no separate Confirm press
+    @api.model_create_multi
+    def create(self, vals_list):
+        records = super().create(vals_list)
+        # sample data keeps the stages it was made with
+        if not self.env.context.get("ufi_no_auto_confirm"):
+            records._ufi_auto_confirm()
+        return records
+
+    def write(self, vals):
+        res = super().write(vals)
+        if ("carrier_reference" in vals or "carrier_id" in vals) and not self.env.context.get("ufi_no_auto_confirm"):
+            self._ufi_auto_confirm()
+        return res
+
+    def _ufi_auto_confirm(self):
+        ready = self.filtered(lambda b: b.state == "draft" and b.carrier_reference and b.carrier_id and b.pod_id)
+        if ready:
+            ready.with_context(tracking_disable=False).write({"state": "open"})
+
+    # 2. one press: the carrier bill is made, confirmed and its cost goes into WIP
+    def action_guide_record_carrier_bill(self):
+        self.ensure_one()
+        if self.guide_setup_missing:
+            self.action_guide_setup_accounts()
+        self.with_context(ufi_record_bill=True).action_create_carrier_bill()
+        self.invalidate_recordset(["move_line_ids"])
+        bill = self._guide_bill()
+        if bill and bill.state == "draft":
+            self.action_guide_confirm_carrier_bill()
+        return True
+
+    # 5. one press: export papers done + B/L made for this booking's containers + issued
+    def action_guide_issue_bl(self):
+        for rec in self:
+            if not rec.export_papers_done:
+                rec.action_export_done()
+            if not rec.bl_ids.filtered(lambda b: b.state in ("draft", "issued", "released")) and not rec.bl_number:
+                raise UserError("Type the B/L number first, then press Issue B/L.")
+            rec.action_issue_bl()
+        return True
+
+    def action_sail(self):
+        # the loaded container is at the port when the ship sails: record leg 2 if nobody did
+        for rec in self.filtered(lambda b: b.booking_type == "container" and not b.container_return_date
+                                 and b.state == "closed"):
+            rec._guide_leg("2_loaded")
+        return super().action_sail()
+
+    # 6. one press: invoice every waiting line and confirm the invoices
+    def action_guide_invoice_confirm(self):
+        self.ensure_one()
+        if self._ui_waiting_charges():
+            self.action_ui_invoice()
+        if self.sudo()._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft"):
+            self.action_guide_confirm_invoices()
+        return True

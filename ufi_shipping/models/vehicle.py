@@ -156,7 +156,9 @@ class UfiVehicle(models.Model):
                 raise UserError(f"Car {rec.chassis_number}: pick the make and model before it leaves New request (P3.3).")
 
     def action_papers_ready(self):
+        """Export papers ready: a car already in the yard is ready for vanning at once (one press)."""
         self.write({"export_papers_ready": True})
+        self.filtered(lambda v: v.state == "in_yard")._advance_to("ready")
 
     def action_mark_ready(self):
         for rec in self:

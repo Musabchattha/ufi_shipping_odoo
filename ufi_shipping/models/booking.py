@@ -274,6 +274,7 @@ class UfiBooking(models.Model):
 
     def action_export_done(self):
         self.write({"export_papers_done": True})
+        self.vehicle_ids.filtered("loaded").write({"export_cancel_done": True})
         self._sync_vehicle_states()
 
     def action_issue_bl(self):
@@ -580,7 +581,10 @@ class UfiBookingCarrierBill(models.Model):
             })
             # keep the WIP account even if the product's own expense account differs
             bill.invoice_line_ids.filtered("ufi_booking_id").account_id = account
-            self.message_post(body=f"Draft carrier bill created for {self.carrier_cost:,.2f}. "
-                                   "Check it against the shipping line's invoice, then confirm it.")
+            if self.env.context.get("ufi_record_bill"):
+                self.message_post(body=f"Carrier bill recorded and confirmed for {self.carrier_cost:,.2f} (into WIP).")
+            else:
+                self.message_post(body=f"Draft carrier bill created for {self.carrier_cost:,.2f}. "
+                                       "Check it against the shipping line's invoice, then confirm it.")
         return {"type": "ir.actions.act_window", "res_model": "account.move", "res_id": bill.id,
                 "views": [[False, "form"]], "name": "Carrier bill"}

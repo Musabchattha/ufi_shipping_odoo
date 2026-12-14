@@ -140,13 +140,16 @@ class UfiTrip(models.Model):
         self.write({"state": "on_way"})
 
     def action_delivered(self):
+        """Delivered finishes the trip: the lines to invoice are made in the same press."""
         self.write({"state": "delivered"})
+        self.action_done()
 
     def _check_arrived(self):
         for rec in self.filtered(lambda r: r.state in ("planned", "picked_up", "on_way")):
             to_yard = rec.line_ids.filtered("to_yard_id")
             if to_yard and all(l.vehicle_id.current_stay_id.source_trip_id == rec for l in to_yard):
                 rec.state = "delivered"
+                rec.action_done()  # every car is checked in at the gate: the trip is finished
 
     def action_done(self):
         for rec in self:

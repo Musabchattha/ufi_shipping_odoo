@@ -90,8 +90,8 @@
                 <header>
                     <button name="action_plan" type="object" string="Plan" class="btn-primary" invisible="state != 'draft'"/>
                     <button name="action_picked_up" type="object" string="Picked up" class="btn-primary" invisible="state != 'planned'"/>
-                    <button name="action_on_way" type="object" string="On the way" invisible="state != 'picked_up'"/>
-                    <button name="action_delivered" type="object" string="Delivered" class="btn-primary" invisible="state not in ('picked_up', 'on_way')"/>
+                    <button name="action_delivered" type="object" string="Delivered" class="btn-primary" invisible="state not in ('picked_up', 'on_way')"
+                            help="Finishes the trip and makes the lines to invoice. Cars checked in at the gate finish it by themselves."/>
                     <button name="action_done" type="object" string="Done (create lines to invoice)" class="btn-primary" invisible="state != 'delivered'"/>
                     <button name="action_cancel" type="object" string="Cancel" invisible="state in ('done', 'cancel')"/>
                     <button name="action_reset" type="object" string="Back to draft" invisible="state != 'cancel'"/>

@@ -241,8 +241,8 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         for car in cars:
             self.env["ufi.yard.checkin"].create({"chassis_number": car.chassis_number,
                                                  "yard_id": self.yard.id}).action_check_in()
-        self.assertEqual(trip.state, "delivered")
-        trip.action_done()
+        # the last gate check-in finishes the trip and makes its lines to invoice (no Delivered / Done press)
+        self.assertEqual(trip.state, "done")
         self.assertEqual(len(trip.charge_ids), 5)
         self.assertEqual(trip.charge_ids.partner_id, self.cust_a | self.cust_b | self.cust_c)
         self.assertEqual(set(c.state for c in cars), {"in_yard"})
@@ -353,10 +353,14 @@ class TestUfiFlow(AccountTestInvoicingCommon):
             return [(n, h) for n, h in enumerate([booking.guide_h1, booking.guide_h2, booking.guide_h3,
                                                   booking.guide_h4, booking.guide_h5, booking.guide_h6], 1)]
 
-        self.assertEqual(booking.guide_current, 1)
-        self.assertIn("o_ufi_g_now", booking.guide_h1)
+        # a booking saved with its carrier booking number is confirmed at once (no Confirm press)
+        self.assertEqual(booking.state, "open")
+        self.assertIn("o_ufi_g_done", booking.guide_h1)
         self.assertIn("nothing is posted", booking.guide_h1)
-        booking.action_confirm()
+        draft = self._booking(carrier_reference=False)
+        self.assertEqual((draft.state, draft.guide_current), ("draft", 1))
+        draft.carrier_reference = "LATER-1"
+        self.assertEqual(draft.state, "open")
         booking.invalidate_recordset()
         self.assertEqual(booking.guide_current, 2)
         self.assertEqual(booking.guide_bill_state, "none")

@@ -127,7 +127,6 @@
                                     <label for="carrier_cost" string="Shipping line's cost"/>
                                     <field name="carrier_cost"/>
                                 </div>
-                                <button name="action_confirm" type="object" string="Confirm booking" icon="fa-check" class="btn-primary"/>
                             </div>
                         </div>
                         <div class="o_ufi_gstep">
@@ -139,11 +138,9 @@
                                     <label for="carrier_cost" string="Shipping line's cost"/>
                                     <field name="carrier_cost"/>
                                 </div>
-                                <button name="action_guide_setup_accounts" type="object" string="Set up WIP accounts" icon="fa-magic"
-                                        class="btn-primary" invisible="not guide_setup_missing"
-                                        confirm="Link the WIP, freight cost and unused space accounts? Codes 149001, 500001, 500007 and 219001 are used if they exist, otherwise they are created. You can change them later in UFI Settings."/>
-                                <button name="action_create_carrier_bill" type="object" string="Create carrier bill" icon="fa-file-text-o"
-                                        class="btn-primary" invisible="guide_bill_state != 'none' or guide_setup_missing"/>
+                                <button name="action_guide_record_carrier_bill" type="object" string="Record carrier bill" icon="fa-file-text-o"
+                                        class="btn-primary" invisible="guide_bill_state != 'none'"
+                                        confirm="Record the shipping line's bill for the cost typed here? It is confirmed at once and its cost goes into WIP (not cost yet)."/>
                                 <button name="action_guide_confirm_carrier_bill" type="object" string="Confirm carrier bill" icon="fa-check"
                                         class="btn-primary" invisible="guide_bill_state != 'draft'"
                                         confirm="Confirm the carrier bill? Check first that the amount matches the shipping line's invoice. Its cost goes into WIP."/>
@@ -154,7 +151,6 @@
                         <div class="o_ufi_gstep">
                             <field name="guide_h3" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or container_out_date">
-                                <button name="action_create_drayage" type="object" string="Plan drayage" icon="fa-truck" invisible="drayage_count"/>
                                 <button name="action_guide_empty_arrived" type="object" string="Empty container arrived" icon="fa-check" class="btn-primary"
                                         confirm="Record that the empty container is at the yard today? Leg 1 of the drayage trip is marked done."/>
                                 <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count"/>
@@ -211,13 +207,14 @@
                         <div class="o_ufi_gstep">
                             <field name="guide_h5" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="state != 'closed' and not (state == 'shipped' and not bl_issued)">
-                                <button name="action_guide_container_returned" type="object" string="Container back at port" icon="fa-truck"
-                                        invisible="booking_type != 'container' or container_return_date or state != 'closed'"/>
-                                <button name="action_export_done" type="object" string="Export papers done" icon="fa-check" invisible="export_papers_done"/>
-                                <button name="action_guide_bl" type="object" string="Make B/L" icon="fa-file-o"
-                                        invisible="bl_issued or not export_papers_done or bl_count" class="btn-primary"/>
-                                <button name="action_guide_bl" type="object" string="Open B/L to issue it" icon="fa-file-o"
-                                        invisible="bl_issued or not bl_count" class="btn-primary"/>
+                                <div class="o_ufi_ginputs" invisible="bl_issued or bl_count">
+                                    <label for="bl_number" string="B/L number"/>
+                                    <field name="bl_number" placeholder="From the shipping line"/>
+                                </div>
+                                <button name="action_guide_issue_bl" type="object" string="Issue B/L" icon="fa-file-o" class="btn-primary"
+                                        invisible="bl_issued"
+                                        confirm="Customs has cleared the export papers and the shipping line has issued this B/L? The B/L is issued for this booking's containers (it stays held until the customer pays)."/>
+                                <button name="action_guide_bl" type="object" string="Open B/L" icon="fa-external-link" invisible="not bl_count"/>
                                 <button name="action_sail" type="object" string="Sailed" icon="fa-ship"
                                         invisible="state != 'closed'" class="btn-primary"
                                         confirm="Mark the vessel as sailed? Any cost still in WIP (empty places) is booked as unused space."/>
@@ -226,20 +223,16 @@
                         <div class="o_ufi_gstep">
                             <field name="guide_h6" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="state not in ('closed', 'shipped')">
-                                <button name="action_ui_invoice" type="object" string="Invoice booking" icon="fa-pencil-square-o" class="btn-primary"
-                                        invisible="not to_invoice_amount"
-                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
                                 <field name="guide_draft_invoices" invisible="1"/>
-                                <button name="action_guide_confirm_invoices" type="object" string="Confirm invoices" icon="fa-check" class="btn-primary"
-                                        invisible="not guide_draft_invoices"
+                                <button name="action_guide_invoice_confirm" type="object" string="Invoice customers" icon="fa-pencil-square-o" class="btn-primary"
+                                        invisible="not to_invoice_amount and not guide_draft_invoices"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"
-                                        confirm="Confirm every draft invoice of this booking? Check the amounts first (Invoices button)."/>
+                                        confirm="Make and confirm one invoice per customer for everything waiting on this booking and its cars? You can still add a credit note later if something is wrong."/>
                                 <button name="action_ui_invoices" type="object" string="Invoices" icon="fa-external-link"
                                         invisible="not invoice_count"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
                                 <button name="action_release_bl" type="object" string="Release B/L" icon="fa-unlock" invisible="not bl_issued or bl_released"
                                         confirm="Release the B/L? It is released for every container on it. If any invoice is not paid yet, this is an early release and it is recorded in your name."/>
-                                <button name="action_guide_bl" type="object" string="Open B/L" icon="fa-external-link" invisible="not bl_count"/>
                                 <button name="action_done" type="object" string="Close booking" icon="fa-flag-checkered" class="btn-primary"
                                         invisible="state != 'shipped' or not bl_released"/>
                             </div>
