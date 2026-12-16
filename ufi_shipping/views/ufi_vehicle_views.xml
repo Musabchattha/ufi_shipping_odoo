@@ -213,7 +213,11 @@
                             <field name="destination_port_id"/>
                             <field name="booking_id"/>
                             <field name="container_number" invisible="not container_number"/>
-                            <field name="bl_number"/>
+                            <field name="house_bl_id" readonly="1" invisible="not house_bl_id"/>
+                            <field name="master_bl_id" invisible="not master_bl_id"/>
+                            <field name="bl_number" invisible="house_bl_id or not bl_number"/>
+                            <field name="weight_kg"/>
+                            <field name="volume_m3"/>
                             <field name="export_papers_ready" widget="boolean_toggle"/>
                             <field name="export_cancel_done" widget="boolean_toggle"/>
                         </group>

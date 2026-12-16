@@ -184,7 +184,9 @@ class UfiDashboard(models.AbstractModel):
             held = env["ufi.booking"].search([("bl_number", "!=", False), ("bl_released", "=", False),
                                               ("state", "!=", "cancel")], limit=2)
             for b in held:
-                add("B/L held", "red", f"{b.name}: B/L {b.bl_number} waits for payment or approval",
+                add("B/L held", "red", f"{b.name}: B/L of " + (", ".join(
+                        b.house_bl_ids.filtered(lambda h: h.state == "issued").partner_id.mapped("name"))
+                        or b.bl_number) + " waits for payment or approval",
                     _action(b.name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
         if self._can("ufi.vehicle"):
             failed = env["ufi.vehicle"].search([("inspection_failed", "=", True), ("state", "!=", "closed")], limit=2)

@@ -46,7 +46,7 @@ class UfiVehicleUi(models.Model):
         steps = {
             "new": "Plan the auction pickup or a truck trip to bring the car to the yard.",
             "pickup": "Check the car in at the yard gate when it arrives.",
-            "vanned": "Loaded. The booking's Issue B/L step records the export papers.",
+            "vanned": "Loaded. The booking's Master B/L step records the export papers.",
             "customs": "Customs and B/L are handled on the booking.",
             "bl": "The B/L is ready. It is released when the customer pays.",
             "payment": "Waiting for the customer's payment.",
@@ -184,15 +184,15 @@ class UfiBookingUi(models.Model):
                     "|", ("booking_id", "=", rec.id), ("vehicle_id", "in", rec.vehicle_ids.ids),
                     ("invoice_id.state", "=", "draft")]) if self.env["ufi.charge"].has_access("read") and rec.id else 0
                 if not rec.bl_issued:
-                    step = "When customs has cleared the papers, type the B/L number and press Issue B/L."
+                    step = "When customs has cleared the papers, type the master B/L number and press Master B/L received."
                 elif rec.state == "closed":
                     step = "Press Sailed when the vessel leaves."
                 elif rec.to_invoice_amount or drafts:
                     step = "Press Invoice customers: one confirmed invoice per customer."
                 elif not rec.bl_released:
-                    step = "When the customer has paid, press Release B/L."
+                    step = "When a customer has paid, press Release paid B/Ls. The others stay held."
                 else:
-                    step = "Everything is billed and the B/L is released. Press Close booking when the cars have arrived."
+                    step = "Everything is billed and every customer's B/L is released. Press Close booking when the cars have arrived."
             else:
                 step = False
             rec.next_step = step

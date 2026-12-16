@@ -162,7 +162,9 @@ class TestUfiFlow(AccountTestInvoicingCommon):
             "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
         with self.assertRaises(UserError):
             booking.with_user(ops_user).action_release_bl()
-        booking.action_release_bl()  # admin approves early release
+        with self.assertRaises(UserError):
+            booking.action_release_bl()  # nobody has paid: never released by accident, not even by an admin
+        booking.house_bl_ids.action_release_early()  # admin approves early release
         self.assertEqual(booking.bl_release_approved_by, self.env.user)
         self.assertEqual(set(cars.mapped("state")), {"transit"})
         with self.assertRaises(UserError):
@@ -405,7 +407,7 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         invoice = booking._ui_moves().filtered(lambda m: m.move_type == "out_invoice")
         self.assertTrue(invoice)
         invoice.action_post()
-        booking.action_release_bl()
+        booking.house_bl_ids.action_release_early()
         booking.action_done()
         booking.invalidate_recordset()
         self.assertEqual(booking.guide_current, 7)
@@ -440,13 +442,15 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         self.assertTrue(all(bookings.mapped("bl_issued")))
         self.assertEqual(set(bookings.mapped("bl_number")), {"BL-MULTI-1"})
         self.assertEqual(set(bookings.vehicle_ids.mapped("state")), {"bl"})
-        self.assertEqual(set(bookings.vehicle_ids.mapped("bl_number")), {"BL-MULTI-1"})
-        self.assertFalse(bl.paid)
-        # releasing from one container releases the B/L, so the other container too (early release, recorded)
-        bookings[1].action_release_bl()
+        house = bl.house_ids
+        self.assertEqual(len(house), 1, "One customer, one B/L, over both containers")
+        self.assertEqual(house.vehicle_ids, bookings.vehicle_ids)
+        self.assertEqual(set(bookings.vehicle_ids.mapped("bl_number")), {house.name})
+        self.assertFalse(house.paid)
+        house.action_release_early()
         self.assertEqual(bl.state, "released")
         self.assertTrue(all(bookings.mapped("bl_released")))
-        self.assertEqual(bl.released_early_by, self.env.user)
+        self.assertEqual(house.released_early_by, self.env.user)
         # one B/L cannot mix destination ports
         other_port = self.env["ufi.port"].create({"name": "Other", "code": "TSTOTH"})
         other = self._booking(pod_id=other_port.id, carrier_reference="BLM-X")
@@ -454,6 +458,99 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         with self.assertRaises(ValidationError):
             self.env["ufi.bl"].create({"name": "BL-MIX",
                                        "container_ids": [Command.set((bookings[0] | other).container_ids.ids)]})
+
+    def test_master_and_customer_bls(self):
+        """The shipping line's master B/L covers the container; each customer gets a B/L for their own cars,
+        released when that customer has paid, while the others stay held."""
+        booking = self._booking(max_cars=5, carrier_reference="HBL-1")
+        booking.action_confirm()
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 100000}),
+                                     Command.create({"partner_id": self.cust_b.id, "freight_price": 90000})]
+        for partner, chassis in ((self.cust_a, "HB1"), (self.cust_a, "HB2"), (self.cust_b, "HB3")):
+            self._car(partner, chassis).booking_id = booking
+            self._scan(booking, chassis)
+        booking.write({"container_number": "HBLU1234567", "seal_number": "S9"})
+        booking.action_close_vanning()
+        booking.bl_number = "LINE-001"
+        booking.action_guide_issue_bl()
+        master = booking.bl_ids
+        self.assertEqual((master.name, master.state, master.house_summary), ("LINE-001", "issued", "0 of 2"))
+        house_a = master.house_ids.filtered(lambda h: h.partner_id == self.cust_a)
+        house_b = master.house_ids.filtered(lambda h: h.partner_id == self.cust_b)
+        self.assertEqual(set(house_a.vehicle_ids.mapped("chassis_number")), {"HB1", "HB2"})
+        self.assertEqual(house_b.vehicle_ids.chassis_number, "HB3")
+        self.assertNotEqual(house_a.name, house_b.name)
+        self.assertEqual(house_a.consignee_id, self.cust_a)
+        self.assertEqual(house_a.vehicle_ids[0].bl_number, house_a.name)
+        # the printed B/L shows this customer's cars only, and is no valid original while it is held
+        render = lambda h: self.env["ir.actions.report"]._render_qweb_html("ufi_shipping.report_house_bl", h.ids)[0].decode()
+        page = render(house_a)
+        self.assertIn("NOT RELEASED", page)
+        self.assertIn("HB1", page)
+        self.assertIn("Part of container", page)
+        for secret in ("HB3", self.cust_b.name, "LINE-001", "ORIGINAL 1"):
+            self.assertNotIn(secret, page)
+        # customer A pays: only A's B/L is released
+        booking.action_ui_invoice()
+        invoices = booking._ui_moves().filtered(lambda m: m.move_type == "out_invoice")
+        invoices.action_post()
+        inv_a = invoices.filtered(lambda m: m.partner_id == self.cust_a)
+        self.env["account.payment.register"].with_context(
+            active_model="account.move", active_ids=inv_a.ids).create({})._create_payments()
+        self.env.invalidate_all()
+        self.assertTrue(house_a.paid)
+        self.assertFalse(house_b.paid)
+        with self.assertRaises(UserError):
+            house_b.action_release()
+        booking.action_release_bl()
+        self.assertEqual((house_a.state, house_b.state, master.state), ("released", "issued", "issued"))
+        self.assertFalse(booking.bl_released)
+        self.assertEqual(set(house_a.vehicle_ids.mapped("state")), {"payment"})
+        self.assertEqual(house_b.vehicle_ids.state, "bl")
+        self.assertIn("1 of 2", booking.guide_h6)
+        page = render(house_a)
+        self.assertIn("ORIGINAL 1 of 3", page)
+        self.assertIn("ORIGINAL 3 of 3", page)
+        with self.assertRaises(UserError):
+            master.action_cancel()
+        # the last one, early: recorded, and the master follows
+        house_b.action_release_early()
+        self.assertEqual(house_b.released_early_by, self.env.user)
+        self.assertFalse(house_a.released_early_by)
+        self.assertEqual(master.state, "released")
+        self.assertTrue(booking.bl_released)
+
+    def test_customer_bl_split_and_cancel(self):
+        """One B/L per car for a customer with several buyers; a cancelled B/L frees its cars for a new one."""
+        booking = self._booking(max_cars=3, carrier_reference="HBL-2")
+        booking.action_confirm()
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 100000})]
+        for chassis in ("SP1", "SP2", "SP3"):
+            self._car(self.cust_a, chassis).booking_id = booking
+            self._scan(booking, chassis)
+        booking.write({"container_number": "SPLU1234567", "seal_number": "S9"})
+        booking.action_close_vanning()
+        booking.bl_number = "LINE-002"
+        booking.action_guide_issue_bl()
+        master = booking.bl_ids
+        master.house_ids.action_split()
+        self.env.invalidate_all()
+        houses = master.house_ids
+        self.assertEqual([len(h.vehicle_ids) for h in houses], [1, 1, 1])
+        self.assertEqual(set(houses.mapped("state")), {"issued"})
+        self.assertEqual(set(booking.vehicle_ids.mapped("bl_number")), set(houses.mapped("name")))
+        houses[0].action_cancel()
+        self.assertEqual(master.missing_car_count, 1)
+        (houses[1] | houses[2]).action_release_early()
+        self.assertFalse(booking.bl_released, "One car has no B/L yet")
+        self.assertEqual(master.state, "issued")
+        master.action_make_house()
+        self.assertEqual(master.missing_car_count, 0)
+        booking.house_bl_ids.filtered(lambda h: h.state == "issued").action_release_early()
+        self.assertEqual(master.state, "released")
+        # a car cannot go on another customer's B/L
+        with self.assertRaises(ValidationError):
+            self._car(self.cust_b, "SPX").house_bl_id = houses[1]
 
     def test_booking_with_several_containers(self):
         """One booking, two containers: cars are scanned into a container, each needs its own number and seal,

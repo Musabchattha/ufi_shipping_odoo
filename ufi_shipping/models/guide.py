@@ -23,17 +23,20 @@ STEPS = [
      "Add cars until the cut-off, scan each car into its container, type the container and seal numbers, "
      "then close. Need more space? Add a container line below."),
     (5, "B/L and sail", "fa-ship",
-     "When customs has cleared the export papers, type the B/L number and press Issue B/L. "
+     "When customs has cleared the export papers, type the shipping line's master B/L number and press "
+     "Master B/L received. Each customer then gets a B/L for their own cars. "
      "Press Sailed when the vessel leaves."),
-    (6, "Invoice customers and release the B/L", "fa-handshake-o",
-     "Press Invoice customers: every customer gets one confirmed invoice. When they have paid, release the B/L, "
+    (6, "Invoice customers and release their B/Ls", "fa-handshake-o",
+     "Press Invoice customers: every customer gets one confirmed invoice. When a customer has paid, release "
+     "that customer's B/L, "
      "then close the booking when the cars have arrived."),
 ]
 RORO_TEXT = {
     1: ("Book the RoRo sailing", "Reserve space for the cars on a RoRo vessel. No customer or car is needed yet."),
     4: ("Hand the cars in at the terminal",
         "Add the cars, drive them to the RoRo terminal, type each terminal receipt, then press Cars at terminal."),
-    5: ("B/L and sail", "When customs has cleared the export papers, type the B/L number and press Issue B/L. "
+    5: ("B/L and sail", "When customs has cleared the export papers, type the shipping line's master B/L number and press "
+     "Master B/L received. Each customer then gets a B/L for their own cars. "
                         "Press Sailed when the vessel leaves."),
 }
 RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
@@ -108,7 +111,7 @@ class UfiBookingGuide(models.Model):
 
     @api.depends("state", "booking_type", "carrier_id", "carrier_reference", "cutoff", "carrier_cost", "max_cars",
                  "vehicle_ids.loaded", "container_out_date", "container_return_date", "export_papers_done",
-                 "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "move_line_ids", "wip_move_ids", "drayage_leg_ids",
+                 "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "vehicle_ids.house_bl_id.state", "move_line_ids", "wip_move_ids", "drayage_leg_ids",
                  "drayage_leg_ids.state", "drayage_leg_ids.trip_id.state", "charge_ids.state", "customer_free_days",
                  "container_ids", "container_ids.max_cars", "container_ids.loaded_count",
                  "container_ids.empty_in_date", "container_ids.returned_date")
@@ -222,15 +225,15 @@ class UfiBookingGuide(models.Model):
             if rec.state in ("closed", "shipped", "done"):
                 parts.append("Export papers done" if rec.export_papers_done else "Export papers not done yet")
                 if not rec.export_papers_done:
-                    parts[-1] += " (Issue B/L marks them done)"
+                    parts[-1] += " (Master B/L received marks them done)"
                 bls = rec.bl_ids.filtered(lambda b: b.state != "cancel")
                 if rec.bl_issued:
-                    parts.append(f"B/L {rec.bl_number} issued" + (
+                    parts.append(f"Master B/L {rec.bl_number} received" + (
                         f" (covers {bls[:1].container_count} containers)" if bls[:1].container_count > 1 else ""))
                 elif bls:
-                    parts.append(f"B/L {bls[0].name} is ready: press Issue B/L")
+                    parts.append(f"Master B/L {bls[0].name} is entered: press Master B/L received")
                 else:
-                    parts.append("Type the B/L number and press Issue B/L")
+                    parts.append("Type the master B/L number and press Master B/L received")
                 if rec.booking_type == "container" and rec.container_return_date:
                     parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_count < 2
                                  else f"All containers at the port on {rec.container_return_date}")
@@ -248,10 +251,17 @@ class UfiBookingGuide(models.Model):
                 drafts = rec._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft")
                 if drafts:
                     parts.append(f"{len(drafts)} draft invoice(s): press Invoice customers to confirm them")
-            others = (rec.bl_ids.booking_ids - rec)
-            together = f" (with {', '.join(others.mapped('name'))})" if others else ""
-            parts.append(f"B/L released{together}" if rec.bl_released
-                         else f"B/L held until the customer pays{together}")
+            houses = rec.house_bl_ids
+            free = houses.filtered(lambda h: h.state == "released")
+            if rec.bl_released:
+                parts.append("Every customer's B/L is released")
+            elif free:
+                held = (houses - free).partner_id.mapped("name")
+                parts.append(f"{len(free)} of {len(houses)} customer B/Ls released, still held: {', '.join(held)}")
+            elif houses:
+                parts.append("Each customer's B/L is held until that customer pays")
+            else:
+                parts.append("The customers' B/Ls are made when the master B/L is received (step 5)")
             return escape(". ".join(parts) + ".")
         return False
 
@@ -455,7 +465,7 @@ class UfiBookingFewerSteps(models.Model):
             if not rec.export_papers_done:
                 rec.action_export_done()
             if not rec.bl_ids.filtered(lambda b: b.state in ("draft", "issued", "released")) and not rec.bl_number:
-                raise UserError("Type the B/L number first, then press Issue B/L.")
+                raise UserError("Type the master B/L number from the shipping line first.")
             rec.action_issue_bl()
         return True
 

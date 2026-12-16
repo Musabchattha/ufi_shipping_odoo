@@ -42,6 +42,11 @@
                             </div>
                         </setting>
                     </block>
+                    <block title="Customer B/L" name="ufi_bl">
+                        <setting string="Terms and conditions" help="Printed at the bottom of every B/L that UFI gives a customer.">
+                            <field name="ufi_bl_terms" placeholder="Paste your B/L terms here"/>
+                        </setting>
+                    </block>
                     <block title="Sample data" name="ufi_sample">
                         <setting string="Sample cars, bookings and trips"
                                  help="Fills the screens with made-up customers, cars, bookings, trips and lines to invoice so you can try the app. For test databases only. No accounting entry is posted.">

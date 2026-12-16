@@ -73,8 +73,8 @@ class UfiBooking(models.Model):
     # papers
     export_papers_done = fields.Boolean("Export cancellation papers done", tracking=True)
     customs_reference = fields.Char("Customs declaration number")
-    bl_number = fields.Char("B/L number", tracking=True)
-    bl_released = fields.Boolean("B/L released", readonly=True, tracking=True, copy=False)
+    bl_number = fields.Char("Master B/L number", tracking=True)
+    bl_released = fields.Boolean("All customer B/Ls released", readonly=True, tracking=True, copy=False)
     bl_release_approved_by = fields.Many2one("res.users", "Early release approved by", readonly=True, copy=False)
     notify_customers = fields.Boolean("Email customers on changes", default=True)
 
@@ -328,7 +328,7 @@ class UfiBooking(models.Model):
                 trip._charge_drayage(rec, trip.empty_customer_charge, "1_empty")
             rec._notify_customers(f"Your cars were loaded on booking {rec.name} (container {rec.container_number or '-'}).")
 
-    bl_issued = fields.Boolean("B/L issued", copy=False, tracking=True)
+    bl_issued = fields.Boolean("Master B/L received", copy=False, tracking=True)
 
     def action_export_done(self):
         self.write({"export_papers_done": True})
@@ -338,7 +338,7 @@ class UfiBooking(models.Model):
     def action_issue_bl(self):
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Type the B/L number in the Customs and B/L tab first, then press Issue B/L again.")
+                raise UserError("Type the B/L number in the Customs and B/L tab first, then press Master B/L received again.")
             rec.bl_issued = True
             rec._sync_vehicle_states()
             rec._notify_customers(f"B/L {rec.bl_number} is ready for booking {rec.name}.")
@@ -355,7 +355,7 @@ class UfiBooking(models.Model):
             or self.env.user.has_group("ufi_shipping.group_ufi_operator")
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Type the B/L number and press Issue B/L first.")
+                raise UserError("Type the master B/L number and press Master B/L received first.")
             invoices = rec._customer_invoices()
             unpaid = rec.charge_ids.filtered(lambda c: c.state == "to_invoice")
             paid = invoices and not unpaid and all(m.payment_state in PAID_STATES for m in invoices)
@@ -405,7 +405,12 @@ class UfiBooking(models.Model):
                 target = "customs"
             else:
                 continue
-            rec.vehicle_ids.filtered("loaded")._advance_to(target)
+            cars = rec.vehicle_ids.filtered("loaded")
+            if target == "bl":  # a customer whose own B/L is released is ahead of the others
+                ahead = cars.filtered(lambda c: c.house_bl_id.state == "released")
+                ahead._advance_to("transit" if rec.state == "shipped" else "payment")
+                cars -= ahead
+            cars._advance_to(target)
 
     # ------------------------------------------------------------------
     # Lines to invoice

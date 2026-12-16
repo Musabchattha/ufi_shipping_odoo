@@ -95,7 +95,7 @@ STEPS = [
     (("ready",), "Ready", "Yard", "Papers ready, waiting for a container"),
     (("vanned",), "Vanning", "Shipping", "Add cars to a booking, scan them in, close"),
     (("customs", "bl"), "Customs & B/L", "Shipping", "Export cancellation and bill of lading"),
-    (("payment",), "Invoice & payment", "Accounts", "Invoice the booking, release B/L when paid"),
+    (("payment",), "Invoice & payment", "Accounts", "Invoice the booking, release each customer's B/L when paid"),
     (("transit",), "On the way", "Shipping", "Track the ETA, close on arrival"),
 ]
 
@@ -142,8 +142,8 @@ class UfiHome(models.AbstractModel):
             _list(
                 "Containers ready for drayage to port", "ufi.booking.container", [("stage", "=", "ready")],
                 ("list", "kanban")))
-        add("ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "B/L to issue",
-            "Export papers done, type the B/L number, Issue B/L", "fa-file-text-o")
+        add("ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "Master B/L to record",
+            "Type the shipping line's B/L number: each customer's own B/L is then made", "fa-file-text-o")
         add("ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
             "Invoice a customer, or Invoice booking", "fa-pencil-square-o")
         if env["account.move"].has_access("read"):

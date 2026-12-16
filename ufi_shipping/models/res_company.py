@@ -24,6 +24,8 @@ class ResCompany(models.Model):
                                               help="Off: a re-inspection starts with the same fee and price as the failed one.")
     ufi_reinspection_fee = fields.Monetary("Re-inspection fee (inspection company)", currency_field="currency_id")
     ufi_reinspection_price = fields.Monetary("Re-inspection price to customer", currency_field="currency_id")
+    ufi_bl_terms = fields.Text("Terms printed on customer B/Ls",
+                               help="Printed at the bottom of every B/L that UFI gives a customer.")
 
     def _ufi_setup_wip_accounts(self):
         """Fill the empty WIP settings: use UFI's codes when they exist, else create the accounts.
@@ -75,6 +77,7 @@ class ResConfigSettings(models.TransientModel):
     ufi_wip_journal_id = fields.Many2one(related="company_id.ufi_wip_journal_id", readonly=False)
     ufi_parking_free_days = fields.Integer(related="company_id.ufi_parking_free_days", readonly=False)
     ufi_parking_rate = fields.Monetary(related="company_id.ufi_parking_rate", readonly=False)
+    ufi_bl_terms = fields.Text(related="company_id.ufi_bl_terms", readonly=False)
     ufi_vanning_check_days = fields.Integer(related="company_id.ufi_vanning_check_days", readonly=False)
     ufi_licence_warning_days = fields.Integer(related="company_id.ufi_licence_warning_days", readonly=False)
     ufi_reinspection_fee_set = fields.Boolean(related="company_id.ufi_reinspection_fee_set", readonly=False)

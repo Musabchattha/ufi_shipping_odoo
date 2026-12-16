@@ -58,7 +58,7 @@
                     <i class="fa fa-exclamation-triangle" title="Note"/><span><field name="failed_inspection_count" class="oe_inline"/> car(s) on this booking failed inspection. They can still be loaded (warning only).</span>
                 </div>
                 <div class="alert alert-info mb-0 d-flex align-items-center gap-2" role="alert" invisible="not bl_unpaid">
-                    <i class="fa fa-lock" title="Note"/><span>B/L <field name="bl_number" class="oe_inline" readonly="1"/> is held until the customer pays (or a manager approves early release).</span>
+                    <i class="fa fa-lock" title="Note"/><span>Master B/L <field name="bl_number" class="oe_inline" readonly="1"/> is here. Each customer's own B/L is held until that customer pays (or a manager approves early release).</span>
                 </div>
                 <sheet>
                     <div class="oe_button_box" name="button_box">
@@ -232,13 +232,13 @@
                             <field name="guide_h5" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="state != 'closed' and not (state == 'shipped' and not bl_issued)">
                                 <div class="o_ufi_ginputs" invisible="bl_issued or bl_count">
-                                    <label for="bl_number" string="B/L number"/>
+                                    <label for="bl_number" string="Master B/L number"/>
                                     <field name="bl_number" placeholder="From the shipping line"/>
                                 </div>
-                                <button name="action_guide_issue_bl" type="object" string="Issue B/L" icon="fa-file-o" class="btn-primary"
+                                <button name="action_guide_issue_bl" type="object" string="Master B/L received" icon="fa-file-o" class="btn-primary"
                                         invisible="bl_issued"
-                                        confirm="Customs has cleared the export papers and the shipping line has issued this B/L? The B/L is issued for this booking's containers (it stays held until the customer pays)."/>
-                                <button name="action_guide_bl" type="object" string="Open B/L" icon="fa-external-link" invisible="not bl_count"/>
+                                        confirm="Customs has cleared the export papers and the shipping line has given you this B/L? Each customer then gets a B/L for their own cars. It stays held until that customer pays."/>
+                                <button name="action_guide_bl" type="object" string="Open master B/L" icon="fa-external-link" invisible="not bl_count"/>
                                 <button name="action_plan_combined_drayage" type="object" string="Take to port, bring an empty back" icon="fa-truck"
                                         invisible="booking_type != 'container' or state != 'closed' or container_return_date"
                                         groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
@@ -258,11 +258,29 @@
                                 <button name="action_ui_invoices" type="object" string="Invoices" icon="fa-external-link"
                                         invisible="not invoice_count"
                                         groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
-                                <button name="action_release_bl" type="object" string="Release B/L" icon="fa-unlock" invisible="not bl_issued or bl_released"
-                                        confirm="Release the B/L? It is released for every container on it. If any invoice is not paid yet, this is an early release and it is recorded in your name."/>
+                                <button name="action_release_bl" type="object" string="Release paid B/Ls" icon="fa-unlock" invisible="not bl_issued or bl_released"/>
                                 <button name="action_done" type="object" string="Close booking" icon="fa-flag-checkered" class="btn-primary"
                                         invisible="state != 'shipped' or not bl_released"/>
                             </div>
+                            <field name="house_bl_ids" nolabel="1" readonly="1" invisible="not bl_issued">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="partner_id"/>
+                                    <field name="car_count" string="Cars"/>
+                                    <field name="currency_id" column_invisible="1"/>
+                                    <field name="amount_due"/>
+                                    <field name="paid"/>
+                                    <field name="state" widget="badge" decoration-info="state == 'draft'"
+                                           decoration-warning="state == 'issued'" decoration-success="state == 'released'"/>
+                                    <button name="action_release" type="object" string="Release" icon="fa-unlock"
+                                            invisible="state != 'issued' or not paid"/>
+                                    <button name="action_release_early" type="object" string="Release early" icon="fa-unlock"
+                                            invisible="state != 'issued' or paid"
+                                            groups="ufi_shipping.group_ufi_operator,ufi_shipping.group_ufi_admin"
+                                            confirm="This customer has not paid everything. Release the B/L anyway? It is recorded in your name."/>
+                                    <button name="action_print" type="object" string="Print" icon="fa-print"/>
+                                </list>
+                            </field>
                         </div>
                     </div>
                     <div class="row g-3 mb-3 o_ufi_panels">
@@ -402,7 +420,7 @@
                             <field name="bl_ids" readonly="1">
                                 <list>
                                     <field name="name"/>
-                                    <field name="consignee_id"/>
+                                    <field name="house_summary"/>
                                     <field name="container_count"/>
                                     <field name="container_list"/>
                                     <field name="state" widget="badge"/>

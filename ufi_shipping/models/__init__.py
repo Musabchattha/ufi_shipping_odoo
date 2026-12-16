@@ -19,5 +19,6 @@ from . import features
 from . import home
 from . import guide
 from . import bl
+from . import house_bl
 from . import container
 from . import destination

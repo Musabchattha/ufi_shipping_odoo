@@ -171,6 +171,12 @@ access_ufi_bl_sales,ufi_bl.sales,model_ufi_bl,group_ufi_sales,1,0,0,0
 access_ufi_bl_management,ufi_bl.management,model_ufi_bl,group_ufi_management,1,0,0,0
 access_ufi_bl_admin,ufi_bl.admin,model_ufi_bl,group_ufi_admin,1,1,1,1
 access_ufi_bl_base_user,ufi_bl.base_user,model_ufi_bl,base.group_user,1,0,0,0
+access_ufi_house_bl_operations,ufi_house_bl.operations,model_ufi_house_bl,group_ufi_operations,1,1,1,0
+access_ufi_house_bl_accounts,ufi_house_bl.accounts,model_ufi_house_bl,group_ufi_accounts,1,1,0,0
+access_ufi_house_bl_sales,ufi_house_bl.sales,model_ufi_house_bl,group_ufi_sales,1,0,0,0
+access_ufi_house_bl_management,ufi_house_bl.management,model_ufi_house_bl,group_ufi_management,1,0,0,0
+access_ufi_house_bl_admin,ufi_house_bl.admin,model_ufi_house_bl,group_ufi_admin,1,1,1,1
+access_ufi_house_bl_base_user,ufi_house_bl.base_user,model_ufi_house_bl,base.group_user,1,0,0,0
 access_ufi_booking_container_operations,ufi_booking_container.operations,model_ufi_booking_container,group_ufi_operations,1,1,1,1
 access_ufi_booking_container_accounts,ufi_booking_container.accounts,model_ufi_booking_container,group_ufi_accounts,1,1,0,0
 access_ufi_booking_container_admin,ufi_booking_container.admin,model_ufi_booking_container,group_ufi_admin,1,1,1,1

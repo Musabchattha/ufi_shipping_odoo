@@ -80,9 +80,11 @@
               groups="group_ufi_operations,group_ufi_management"/>
     <menuitem id="menu_ufi_shipping_free" name="Free space" parent="menu_ufi_containers" sequence="4" action="action_ufi_booking_free_space"
               groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_shipping_bl" name="Bills of lading" parent="menu_ufi_containers" sequence="5" action="action_ufi_bl"
+    <menuitem id="menu_ufi_shipping_bl" name="Master B/Ls (from the shipping line)" parent="menu_ufi_containers" sequence="5" action="action_ufi_bl"
               groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_containers" sequence="6" action="action_ufi_booking_eta"
+    <menuitem id="menu_ufi_shipping_house_bl" name="Customer B/Ls (we give)" parent="menu_ufi_containers" sequence="6" action="action_ufi_house_bl"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_containers" sequence="7" action="action_ufi_booking_eta"
               groups="group_ufi_operations,group_ufi_management"/>
 
     <!-- 4. Cars and Parking: every car, and the yard -->

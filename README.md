@@ -19,13 +19,21 @@ See "Six menus (version 1.9)" below for what is in each menu.
 * **Profit** per booking, car and customer comes from posted invoice and bill lines that carry a booking, car or trip. Bills can be matched to cars with the "Match chassis numbers" button.
 * **Trips:** each trip uses either a rigid truck, or a tractor head plus a trailer. A trip is blocked if the truck, head, trailer or driver is already on another trip at the same time, or if a shaken, insurance or licence date has expired. Trip costs (fuel, tolls, plates, driver travel, vendor charges) are split over the cars on the trip. Drayage is described under version 1.6.
 * **Yard:** trips create expected arrivals. Gate check-in flags unexpected cars and refuses duplicates. At check-out, a parking line is created for the days after the customer's free days.
-* **B/L release** is blocked until every invoice for the booking is paid. A UFI administrator can approve an early release, and their name is recorded on the booking.
+* **B/L release** is blocked, customer by customer, until that customer's invoices are paid. The operator or a UFI administrator can approve an early release, and their name is recorded.
 * **Demurrage:** the booking stores the free days from the shipping line and the free days given to the customer. "Charge demurrage" bills the extra days, split per car in a shared container.
 * **Customer messages:** when the ETD or ETA changes, or a booking is loaded, gets its B/L or sails, customers with an email address get a message from the booking. Emails only go out if outgoing mail is set up in Odoo.
 
 ### Main menu (version 1.2)
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, Configuration) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
+
+### Master B/L and customer B/Ls (version 1.10)
+
+* **Master B/L** (Containers > Master B/Ls): the one the shipping line gives UFI. Type its number in step 5 of the booking and press **Master B/L received**. It can cover several containers.
+* **Customer B/L** (Containers > Customer B/Ls): made at that moment, one per customer, for that customer's cars only, with UFI's own number (UFI2600001). It never shows other customers or the master number.
+* Each customer B/L is held until **that** customer has paid. **Release paid B/Ls** releases everyone who has paid; the others stay held. **Release early** on one customer's line needs the operator or an administrator, and the name is recorded.
+* **Print** gives numbered originals and one copy once released. Before that the page is marked DRAFT or COPY - NOT RELEASED. Types: original, telex release, sea waybill. Terms and conditions are typed once in Configuration.
+* **One B/L per car** splits a customer's B/L when the cars go to different buyers.
 
 ### Six menus (version 1.9)
 

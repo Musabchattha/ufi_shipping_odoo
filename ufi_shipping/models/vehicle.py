@@ -1,5 +1,5 @@
 from odoo import api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 
 JOURNEY = [
     ("new", "New request"),
@@ -67,7 +67,11 @@ class UfiVehicle(models.Model):
     loaded = fields.Boolean("Loaded (scanned)", tracking=True, copy=False)
     loading_sequence = fields.Integer("Loading order")
     terminal_receipt = fields.Char("RoRo terminal receipt")
-    bl_number = fields.Char("B/L number", tracking=True)
+    bl_number = fields.Char("B/L number", tracking=True, help="The B/L UFI gives this customer.")
+    house_bl_id = fields.Many2one("ufi.house.bl", "Customer B/L", copy=False, index=True, ondelete="set null")
+    master_bl_id = fields.Many2one(related="house_bl_id.master_id", string="Master B/L")
+    weight_kg = fields.Float("Weight (kg)", digits=(10, 0), help="Printed on the customer's B/L when filled.")
+    volume_m3 = fields.Float("Volume (m3)", digits=(10, 3), help="Printed on the customer's B/L when filled.")
     waiting_days = fields.Integer(compute="_compute_waiting_days", help="Days since check-in to the yard.")
 
     trip_line_ids = fields.One2many("ufi.trip.line", "vehicle_id", "Trips")
@@ -88,6 +92,16 @@ class UfiVehicle(models.Model):
     @api.constrains("booking_id", "partner_id")
     def _check_booking(self):
         self.booking_id._check_vehicles()
+
+    @api.constrains("house_bl_id", "partner_id")
+    def _check_house_bl(self):
+        for rec in self.filtered("house_bl_id"):
+            if rec.partner_id != rec.house_bl_id.partner_id:
+                raise ValidationError(f"Car {rec.chassis_number} belongs to {rec.partner_id.name}, but B/L "
+                                      f"{rec.house_bl_id.name} is for {rec.house_bl_id.partner_id.name}.")
+            if rec not in rec.house_bl_id.master_id._cars():
+                raise ValidationError(f"Car {rec.chassis_number} is not loaded in a container of master B/L "
+                                      f"{rec.house_bl_id.master_id.name}.")
 
     @api.model
     def _expand_states(self, states, domain):

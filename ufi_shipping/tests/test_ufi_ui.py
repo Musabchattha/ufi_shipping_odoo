@@ -475,6 +475,6 @@ class TestUfiUi(AccountTestInvoicingCommon):
         booking.action_guide_invoice_confirm()
         invoices = booking._ui_moves().filtered(lambda m: m.move_type == "out_invoice")
         self.assertEqual(set(invoices.mapped("state")), {"posted"})
-        booking.action_release_bl()
+        booking.house_bl_ids.action_release_early()
         booking.action_done()
         self.assertEqual(booking.state, "done")

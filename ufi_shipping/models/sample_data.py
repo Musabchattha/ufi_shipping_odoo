@@ -15,7 +15,7 @@ _logger = logging.getLogger(__name__)
 SAMPLE_MODULE = "ufi_sample"
 # removal order: children first
 REMOVE_ORDER = [
-    "ufi.bl", "ufi.complaint", "ufi.charge", "ufi.trip", "ufi.repair", "ufi.inspection", "ufi.yard.stay", "ufi.vehicle",
+    "ufi.house.bl", "ufi.bl", "ufi.complaint", "ufi.charge", "ufi.trip", "ufi.repair", "ufi.inspection", "ufi.yard.stay", "ufi.vehicle",
     "ufi.booking", "ufi.rate.sheet", "ufi.driver", "ufi.fleet.unit", "ufi.vessel", "ufi.yard", "ufi.car.model",
     "ufi.port", "res.partner",
 ]
@@ -252,14 +252,16 @@ class UfiSampleData(models.AbstractModel):
                                   "etd": today + timedelta(days=11), "eta": today + timedelta(days=33),
                                   "cutoff": now + timedelta(days=8), "max_cars": 0, "carrier_cost": 0,
                                   "state": "open"}, [("cust_mombasa", "per_car", 135000)], [12])
-        for idx in (15, 16):
+        for idx in (15, 16, 18, 19):
             cars[idx].loaded = True
-        cars[18].bl_number = cars[19].bl_number = sailed.bl_number
         for car in cars:
             if car.loaded and car.booking_id.container_ids and not car.container_id:
                 car.container_id = car.booking_id.container_ids[:1]
-        self._make("bl_sailed", "ufi.bl", {"name": sailed.bl_number, "container_ids": [(6, 0, sailed.container_ids.ids)],
+        master = self._make("bl_sailed", "ufi.bl", {"name": sailed.bl_number, "container_ids": [(6, 0, sailed.container_ids.ids)],
                                           "state": "issued", "issue_date": today - timedelta(days=6)})
+        master.with_context(ufi_no_notify=True).action_make_house()
+        for i, house in enumerate(master.house_ids):
+            self._remember(f"house_bl_{i}", house)
         for idx, fee, state in ((15, 12340, "to_claim"), (16, 9870, "to_claim"), (19, 11200, "claimed"),
                                 (20, 13550, "received"), (21, 10420, "received")):
             vals = {"recycle_fee": fee, "recycle_refund_state": state}

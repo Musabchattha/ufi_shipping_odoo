@@ -1,8 +1,9 @@
-"""Bill of lading as its own record: one B/L can cover several containers (container bookings).
+"""Master B/L: the one the shipping line gives to UFI (UFI is its shipper). One can cover several containers.
 
-Each container keeps its own booking (cars, WIP, cost). The B/L joins them: it is issued, held for payment
-and released for all its containers at once. The booking's B/L number and flags are kept in step, so the
-rest of the app (dashboard, car stages, guide) keeps working.
+Customers never get this one. Under it UFI gives every customer a B/L of its own, for that customer's cars
+only (house B/L, see house_bl.py). Those are held for payment and released customer by customer; the master
+counts as released when all of them are. The booking's B/L number (master) and flags are kept in step, so
+the rest of the app (dashboard, car stages, guide) keeps working.
 """
 from odoo import api, fields, models
 from odoo.exceptions import UserError, ValidationError
@@ -12,13 +13,13 @@ from .booking import PAID_STATES
 
 class UfiBl(models.Model):
     _name = "ufi.bl"
-    _description = "Bill of lading"
+    _description = "Master B/L"
     _inherit = ["mail.thread", "mail.activity.mixin"]
     _order = "id desc"
 
-    name = fields.Char("B/L number", required=True, tracking=True, copy=False,
+    name = fields.Char("Master B/L number", required=True, tracking=True, copy=False,
                        help="The number on the shipping line's B/L.")
-    state = fields.Selection([("draft", "Draft"), ("issued", "Issued, held"), ("released", "Released"),
+    state = fields.Selection([("draft", "Draft"), ("issued", "Received"), ("released", "All customer B/Ls released"),
                               ("cancel", "Cancelled")], default="draft", required=True, tracking=True, index=True)
     container_ids = fields.Many2many(
         "ufi.booking.container", "ufi_bl_container_rel", "bl_id", "container_id", "Containers",
@@ -39,8 +40,12 @@ class UfiBl(models.Model):
     pod_id = fields.Many2one("ufi.port", "Destination port", compute="_compute_from_bookings", store=True,
                              readonly=False)
     shipper = fields.Char(default=lambda self: self.env.company.name)
-    consignee_id = fields.Many2one("res.partner", "Consignee (customer)", tracking=True,
-                                   help="Leave empty when the B/L covers every customer in its containers.")
+    consignee_id = fields.Many2one("res.partner", "Consignee (our agent at destination)", tracking=True,
+                                   help="On the shipping line's B/L: usually UFI's agent at the destination port. "
+                                        "Customers are named on their own B/Ls, not here.")
+    house_ids = fields.One2many("ufi.house.bl", "master_id", "Customer B/Ls")
+    house_summary = fields.Char("Customer B/Ls released", compute="_compute_house_summary")
+    missing_car_count = fields.Integer("Cars without a customer B/L", compute="_compute_house_summary")
     notify_party = fields.Char("Notify party")
     issue_date = fields.Date(readonly=True, copy=False)
     release_date = fields.Date(readonly=True, copy=False)
@@ -79,8 +84,7 @@ class UfiBl(models.Model):
                 rec.pod_id = rec.pod_id or first.pod_id
 
     @api.depends("container_ids", "container_ids.vehicle_ids.loaded", "container_ids.container_number",
-                 "roro_booking_ids.vehicle_ids.loaded",
-                 "consignee_id")
+                 "roro_booking_ids.vehicle_ids.loaded")
     def _compute_counts(self):
         for rec in self:
             cars = rec._cars()
@@ -92,34 +96,31 @@ class UfiBl(models.Model):
 
     def _cars(self):
         self.ensure_one()
-        cars = (self.container_ids.vehicle_ids | self.roro_booking_ids.vehicle_ids).filtered("loaded")
-        if self.consignee_id:
-            cars = cars.filtered(lambda v: v.partner_id == self.consignee_id)
-        return cars
+        return (self.container_ids.vehicle_ids | self.roro_booking_ids.vehicle_ids).filtered("loaded")
+
+    @api.depends("house_ids.state", "container_ids.vehicle_ids.house_bl_id", "roro_booking_ids.vehicle_ids.house_bl_id")
+    def _compute_house_summary(self):
+        for rec in self:
+            houses = rec.house_ids.filtered(lambda h: h.state != "cancel")
+            done = houses.filtered(lambda h: h.state == "released")
+            rec.house_summary = f"{len(done)} of {len(houses)}" if houses else False
+            rec.missing_car_count = len(rec._cars().filtered(lambda c: not c.house_bl_id))
 
     def _customers(self):
         self.ensure_one()
-        return self.consignee_id or self.booking_ids.customer_line_ids.partner_id
+        return self._cars().partner_id or self.booking_ids.customer_line_ids.partner_id
 
     def _invoices(self):
         """Posted customer invoices for these containers (and their cars), for the B/L's customers."""
         self.ensure_one()
-        moves = self.env["account.move"]
-        for booking in self.booking_ids:
-            moves |= booking.sudo()._ui_moves()
-        customers = self._customers()
-        return moves.filtered(lambda m: m.move_type == "out_invoice" and m.state != "cancel"
-                              and (not customers or m.partner_id.commercial_partner_id in customers.commercial_partner_id))
+        return self.booking_ids._ufi_customer_invoices(self._customers())
 
     def _waiting(self):
         self.ensure_one()
-        charges = self.env["ufi.charge"].sudo()
-        for booking in self.booking_ids:
-            charges |= booking.sudo()._ui_waiting_charges()
-        customers = self._customers()
-        return charges.filtered(lambda c: not customers or c.partner_id in customers)
+        return self.booking_ids._ufi_customer_waiting(self._customers())
 
-    @api.depends("booking_ids", "consignee_id", "state")
+    @api.depends("booking_ids", "state", "house_ids.state",
+                 "container_ids.vehicle_ids.house_bl_id", "roro_booking_ids.vehicle_ids.house_bl_id")
     def _compute_payment(self):
         for rec in self:
             invoices = rec._invoices() if rec.id or rec.booking_ids else self.env["account.move"]
@@ -131,35 +132,40 @@ class UfiBl(models.Model):
             rec.paid = bool(posted) and not waiting and not invoices.filtered(lambda m: m.state == "draft") \
                 and all(m.payment_state in PAID_STATES for m in posted)
             if rec.state == "draft":
-                step = ("Add the containers this B/L covers, check the number, then press Issue B/L."
-                        if not rec.booking_ids else "Press Issue B/L when the shipping line has issued it.")
+                step = ("Add the containers this master B/L covers and check the number."
+                        if not rec.booking_ids else
+                        "When the shipping line has given you this B/L, press Master B/L received. "
+                        "Every customer then gets a B/L for their own cars.")
+            elif rec.state == "issued" and rec.missing_car_count:
+                step = f"{rec.missing_car_count} car(s) are on no customer B/L yet. Press Make customer B/Ls."
             elif rec.state == "issued" and rec.to_invoice_amount:
                 step = "Invoice the customers first (Invoice booking on each container), then wait for payment."
             elif rec.state == "issued" and not rec.paid:
-                step = "Held until the customer pays. Press Release B/L when paid (or release early with approval)."
+                step = "Each customer B/L is held until that customer pays. Press Release paid B/Ls when payments come in."
             elif rec.state == "issued":
-                step = "Everything is paid. Press Release B/L."
+                step = "Everything is paid. Press Release paid B/Ls."
             else:
                 step = False
             rec.next_step = step
 
     # ------------------------------------------------------------------
-    @api.constrains("container_ids", "roro_booking_ids", "consignee_id")
+    @api.constrains("container_ids", "roro_booking_ids")
     def _check_bookings(self):
         for rec in self:
             if len(rec.booking_ids.carrier_id) > 1:
                 raise ValidationError("All containers on one B/L must be with the same shipping line.")
             if len(rec.booking_ids.pod_id) > 1:
                 raise ValidationError("All containers on one B/L must go to the same destination port.")
-            if rec.consignee_id:
-                missing = rec.booking_ids.filtered(lambda b: rec.consignee_id not in b.customer_line_ids.partner_id)
-                if missing:
-                    raise ValidationError(f"{rec.consignee_id.name} has no cars in: "
-                                          + ", ".join(missing.mapped("name")))
 
     # ------------------------------------------------------------------
     def _sync_bookings(self):
         """Keep the booking's B/L number and flags (used by car stages and the dashboard) in step."""
+        # whoever may issue or release a B/L also moves its bookings and cars (accounts only read those)
+        self = self.sudo()
+        for rec in self.filtered(lambda b: b.state == "issued"):
+            cars = rec._cars()
+            if cars and all(c.house_bl_id.state == "released" for c in cars):
+                rec.write({"state": "released", "release_date": fields.Date.context_today(rec)})
         for booking in self.booking_ids:
             bls = booking.bl_ids.filtered(lambda b: b.state in ("issued", "released"))
             # every container in use (with loaded cars) must be on an issued B/L
@@ -168,17 +174,37 @@ class UfiBl(models.Model):
             issued = bool(bls) and covered == used
             vals = {"bl_number": ", ".join(bls.mapped("name")) or False,
                     "bl_issued": issued,
-                    "bl_released": issued and all(b.state == "released" for b in bls)}
+                    "bl_released": issued and all(b.state == "released" for b in bls)
+                    and all(c.house_bl_id.state == "released" for c in booking.vehicle_ids.filtered("loaded"))}
             booking.write(vals)
             booking._sync_vehicle_states()
+
+    def action_make_house(self):
+        """One B/L per customer for the cars that have none yet. Cars taken off the master leave their B/L."""
+        House = self.env["ufi.house.bl"]
+        made = House
         for rec in self:
-            if rec.state in ("issued", "released"):
-                rec._cars().write({"bl_number": rec.name})
+            if rec.state == "cancel":
+                raise UserError("This master B/L is cancelled.")
+            cars = rec._cars()
+            gone = rec.house_ids.filtered(lambda h: h.state == "draft").vehicle_ids - cars
+            gone.sudo().write({"house_bl_id": False})
+            waiting = cars.filtered(lambda c: not c.house_bl_id)
+            for partner in waiting.partner_id:
+                own = waiting.filtered(lambda c: c.partner_id == partner)
+                house = rec.house_ids.filtered(lambda h: h.state == "draft" and h.partner_id == partner)[:1] \
+                    or House.create({"master_id": rec.id, "partner_id": partner.id})
+                own.sudo().write({"house_bl_id": house.id})
+                made |= house
+            rec.house_ids.filtered(lambda h: h.state == "draft" and not h.vehicle_ids).action_cancel()
+            if rec.state == "issued":
+                (made & rec.house_ids).action_issue()
+        return True
 
     def action_issue(self):
         for rec in self:
             if not rec.booking_ids:
-                raise UserError("Add at least one container (or RoRo booking) to the B/L first.")
+                raise UserError("Add at least one container (or RoRo booking) to the master B/L first.")
             not_loaded = rec.booking_ids.filtered(lambda b: b.state not in ("closed", "shipped", "done"))
             if not_loaded:
                 raise UserError("Close these containers before issuing the B/L: " + ", ".join(not_loaded.mapped("name")))
@@ -187,32 +213,39 @@ class UfiBl(models.Model):
                 raise UserError("Export papers are not done for: " + ", ".join(no_papers.mapped("name"))
                                 + ". Press Export papers done on each container first.")
             rec.write({"state": "issued", "issue_date": fields.Date.context_today(rec)})
+            rec.action_make_house()
+            rec.house_ids.filtered(lambda h: h.state == "draft").action_issue()
             rec._sync_bookings()
-            rec.booking_ids._notify_customers(f"B/L {rec.name} is ready ({rec.container_count} container(s)).")
 
     def action_release(self):
-        is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin") \
-            or self.env.user.has_group("ufi_shipping.group_ufi_operator")
+        """Release the B/L of every customer who has paid. The others stay held: releasing one of those
+        before payment is done on that customer's own B/L, and is recorded."""
         for rec in self:
             if rec.state != "issued":
-                raise UserError("Issue the B/L first.")
-            if not rec.paid:
-                if not is_manager:
-                    raise UserError("The customer has not paid every invoice for this B/L. "
-                                    "The operator or a UFI administrator must approve an early release.")
-                rec.released_early_by = self.env.user
-                rec.booking_ids.write({"bl_release_approved_by": self.env.user.id})
-                rec.message_post(body=f"B/L released before full payment, approved by {self.env.user.name}.")
-            rec.write({"state": "released", "release_date": fields.Date.context_today(rec)})
-            rec._sync_bookings()
+                raise UserError("Press Master B/L received first.")
+            if not rec._cars():  # nothing to give to a customer
+                rec.write({"state": "released", "release_date": fields.Date.context_today(rec)})
+                rec._sync_bookings()
+        held = self.house_ids.filtered(lambda h: h.state == "issued")
+        paid = held.filtered("paid")
+        if held and not paid:
+            raise UserError("No customer has paid everything yet: " + ", ".join(
+                f"{h.partner_id.name} ({h.name})" for h in held)
+                + ". To release one before payment, press Release early on that customer's B/L.")
+        paid.action_release()
+        return True
 
     def action_draft(self):
+        if self.house_ids.filtered(lambda h: h.state == "released"):
+            raise UserError("A customer B/L under this master is already released.")
         self.write({"state": "draft", "issue_date": False})
+        self.house_ids.filtered(lambda h: h.state == "issued").write({"state": "draft", "issue_date": False})
         self._sync_bookings()
 
     def action_cancel(self):
-        if self.filtered(lambda b: b.state == "released"):
-            raise UserError("A released B/L cannot be cancelled.")
+        if self.filtered(lambda b: b.state == "released") or self.house_ids.filtered(lambda h: h.state == "released"):
+            raise UserError("A B/L that is already released to a customer cannot be cancelled.")
+        self.house_ids.filtered(lambda h: h.state != "cancel").action_cancel()
         self.write({"state": "cancel"})
         self._sync_bookings()
 
@@ -232,6 +265,28 @@ class UfiBookingBl(models.Model):
 
     bl_ids = fields.Many2many("ufi.bl", "ufi_bl_booking_rel", "booking_id", "bl_id", "Bills of lading", copy=False)
     bl_count = fields.Integer(compute="_compute_bl_count")
+    house_bl_ids = fields.Many2many("ufi.house.bl", string="Customer B/Ls", compute="_compute_house_bl_ids")
+
+    @api.depends("vehicle_ids.house_bl_id")
+    def _compute_house_bl_ids(self):
+        for rec in self:
+            rec.house_bl_ids = rec.vehicle_ids.house_bl_id
+
+    def _ufi_customer_invoices(self, customers):
+        """Customer invoices (not cancelled) for these bookings and their cars, for these customers."""
+        moves = self.env["account.move"].sudo()
+        for booking in self:
+            moves |= booking.sudo()._ui_moves()
+        owners = customers.commercial_partner_id
+        return moves.filtered(lambda m: m.move_type == "out_invoice" and m.state != "cancel"
+                              and (not owners or m.partner_id.commercial_partner_id in owners))
+
+    def _ufi_customer_waiting(self, customers):
+        """Lines of these customers on these bookings and cars that are not on an invoice yet."""
+        charges = self.env["ufi.charge"].sudo()
+        for booking in self:
+            charges |= booking.sudo()._ui_waiting_charges()
+        return charges.filtered(lambda c: not customers or c.partner_id in customers)
 
     def _compute_bl_count(self):
         for rec in self:
@@ -266,7 +321,7 @@ class UfiBookingBl(models.Model):
                 bls.action_issue()
             elif not rec.bl_ids.filtered(lambda b: b.state in ("issued", "released")):
                 if not rec.bl_number:
-                    raise UserError("Press Make B/L to enter the B/L number and the containers it covers.")
+                    raise UserError("Type the master B/L number from the shipping line first.")
                 bl = self.env["ufi.bl"].search([("name", "=", rec.bl_number), ("company_id", "=", rec.company_id.id)],
                                                limit=1) or self.env["ufi.bl"].create(
                     {"name": rec.bl_number, "container_ids": [(6, 0, rec._ufi_used_containers().ids)],
@@ -282,10 +337,18 @@ class UfiBookingBl(models.Model):
         return True
 
     def action_release_bl(self):
-        """Releasing from a container releases its B/L(s), and so every container on them."""
+        """Release the B/L of every customer on this booking who has paid."""
         for rec in self:
             bls = rec.bl_ids.filtered(lambda b: b.state == "issued")
             if not bls:
-                raise UserError("Issue the B/L first (Make B/L, then Issue B/L).")
-            bls.action_release()
+                raise UserError("Record the master B/L first (Master B/L received).")
+            held = rec.house_bl_ids.filtered(lambda h: h.state == "issued")
+            if not held and not rec.vehicle_ids.filtered("loaded"):
+                bls.action_release()
+                continue
+            paid = held.filtered("paid")
+            if not paid:
+                raise UserError("No customer has paid everything yet. To release one customer's B/L before payment, "
+                                "press Release early on their line.")
+            paid.action_release()
         return True
