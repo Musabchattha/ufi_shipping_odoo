@@ -100,11 +100,9 @@ class UfiAccrualWizard(models.TransientModel):
                                             ("operator", "=", "vendor"), ("company_id", "=", company.id)]):
             if trip.id in billed_trips:
                 continue
-            vendor_cost = sum(trip.cost_ids.filtered(lambda c: c.cost_type == "vendor").mapped("amount")) \
-                + sum(trip.leg_ids.mapped("vendor_charge"))
-            if vendor_cost:
-                stype = "drayage" if trip.trip_type == "drayage" else "transport"
-                items.append((f"{trip.name} {trip.vendor_id.name or ''}".strip(), stype, vendor_cost, None, trip))
+            stype = "drayage" if trip.trip_type == "drayage" else "transport"
+            for label, amount, booking in trip._vendor_cost_items():
+                items.append((f"{label} {trip.vendor_id.name or ''}".strip(), stype, amount, None, trip, booking))
         return items
 
     @api.depends("date")
@@ -126,12 +124,17 @@ class UfiAccrualWizard(models.TransientModel):
         if not items:
             raise UserError("Nothing to accrue for this date.")
         lines = []
-        for name, stype, amount, car, trip in items:
-            account = self._expense_account(stype)
+        for name, stype, amount, car, trip, *rest in items:
+            booking = rest[0] if rest else self.env["ufi.booking"]
+            # drayage of a container that is still filling is not a cost yet: it waits in WIP like its bill will
+            if booking and booking.state in ("draft", "open", "vanning"):
+                account = booking._drayage_cost_account()
+            else:
+                account = self._expense_account(stype)
             if not account:
                 raise UserError(f"Set the expense account on the '{stype}' service product first (UFI Settings > Service products).")
             lines.append((0, 0, {"name": name, "account_id": account.id, "debit": amount, "credit": 0.0,
-                                 "ufi_vehicle_id": car.id if car else False, "ufi_trip_id": trip.id if trip else False}))
+                                 "ufi_vehicle_id": car.id if car else False, "ufi_trip_id": trip.id if trip else False, "ufi_booking_id": booking.id}))
         total = sum(i[2] for i in items)
         lines.append((0, 0, {"name": "Accrued costs", "account_id": self.accrued_account_id.id,
                              "debit": 0.0, "credit": total}))

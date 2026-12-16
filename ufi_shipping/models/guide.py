@@ -107,8 +107,8 @@ class UfiBookingGuide(models.Model):
 
     @api.depends("state", "booking_type", "carrier_id", "carrier_reference", "cutoff", "carrier_cost", "max_cars",
                  "vehicle_ids.loaded", "container_out_date", "container_return_date", "export_papers_done",
-                 "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "move_line_ids", "wip_move_ids", "drayage_trip_ids",
-                 "drayage_trip_ids.leg_ids.state", "charge_ids.state", "customer_free_days",
+                 "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "move_line_ids", "wip_move_ids", "drayage_leg_ids",
+                 "drayage_leg_ids.state", "drayage_leg_ids.trip_id.state", "charge_ids.state", "customer_free_days",
                  "container_ids", "container_ids.max_cars", "container_ids.loaded_count")
     def _compute_guide(self):
         can_money = self.env["account.move"].has_access("read")
@@ -116,8 +116,7 @@ class UfiBookingGuide(models.Model):
             status, current = rec._guide_status()
             bill = rec._guide_bill()
             rec.guide_bill_state = "none" if not bill else ("posted" if bill.state == "posted" else "draft")
-            legs = rec.drayage_trip_ids.leg_ids
-            rec.guide_leg2_done = bool(legs.filtered(lambda l: l.leg_type == "2_loaded" and l.state == "done"))
+            rec.guide_leg2_done = bool(rec.sudo()._drayage_legs("2_loaded").filtered(lambda l: l.state == "done"))
             rec.guide_current = current
             rec.guide_draft_invoices = len(rec.sudo()._ui_moves().filtered(
                 lambda m: m.move_type == "out_invoice" and m.state == "draft")) if rec.id else 0
@@ -270,7 +269,8 @@ class UfiBookingGuide(models.Model):
         if n == 3:
             if rec.booking_type != "container":
                 return "no entry. Terminal charges are billed by the vendor."
-            return "no entry here. The truck cost is recorded on the drayage trip and billed by the vendor."
+            return ("no entry here. When the transport vendor's bill is confirmed, this booking's share of the truck cost "
+                    "goes into WIP, then onto the cars like the freight.")
         if n == 4:
             if release:
                 amount = sum(release.line_ids.filtered(lambda l: l.account_id == wip).mapped("credit"))
@@ -319,16 +319,18 @@ class UfiBookingGuide(models.Model):
         self.ensure_one()
         if self.booking_type != "container":
             raise UserError("RoRo has no container.")
-        if not self.drayage_trip_ids.filtered(lambda t: t.state != "cancel"):
-            self.action_create_drayage()
-        trip = self.drayage_trip_ids.filtered(lambda t: t.state != "cancel")[:1]
-        leg = trip.leg_ids.filtered(lambda l: l.leg_type == leg_type)[:1]
+        legs = self._drayage_legs(leg_type)
+        leg = (legs.filtered(lambda l: l.state != "done") or legs)[:1]
         if not leg:
-            vals = ({"leg_type": "1_empty", "from_location": self.depot, "to_location": "Yard",
-                     "release_number": self.release_number} if leg_type == "1_empty" else
-                    {"leg_type": "2_loaded", "from_location": "Yard", "to_location": self.pol_id.name or "Port"})
-            vals.update(trip_id=trip.id, container_number=self.container_number)
-            leg = self.env["ufi.trip.leg"].create(vals)
+            trip = self.drayage_main_trip_ids.filtered(
+                lambda t: t.drayage_pattern != "combined" and t.state not in ("done", "cancel"))[:1]
+            if trip:
+                leg = self.env["ufi.trip.leg"].create(dict(
+                    self._drayage_leg_vals(leg_type), trip_id=trip.id, sequence=20 if leg_type == "2_loaded" else 10))
+            else:
+                trip = self._create_drayage_trip(
+                    ["2_loaded"] if leg_type == "2_loaded" else ["1_empty", "2_loaded"])
+                leg = trip.leg_ids.filtered(lambda l: l.leg_type == leg_type)
         if leg.state != "done":
             leg.action_done()
         return True
@@ -402,7 +404,7 @@ class AccountMoveGuide(models.Model):
             booking.invalidate_recordset(["wip_balance"])
             if booking.currency_id.is_zero(booking.wip_balance):
                 continue
-            booking._release_wip()
+            booking._release_wip(moves=posted)
             if booking.state in ("shipped", "done"):
                 booking._book_unused_space()
         return posted

@@ -321,7 +321,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
                                           "charge_count", "invoice_count", "complaint_count", "journey_progress"])
             if self.env["ufi.booking"].with_user(user).has_access("read"):
                 booking.with_user(user).read(["customer_count", "charge_count", "invoice_count", "bill_count",
-                                              "drayage_count", "cutoff_status", "fill_percent"])
+                                              "drayage_count", "cutoff_status", "fill_percent", "guide_leg2_done"])
 
     def test_add_cars_wizard_and_invoice_booking(self):
         Sample = self.env["ufi.sample.data"]

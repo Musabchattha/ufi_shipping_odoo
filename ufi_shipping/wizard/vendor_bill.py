@@ -68,11 +68,9 @@ class UfiVendorBillWizard(models.TransientModel):
                     order="date_start"):
                 if trip.id in billed:
                     continue
-                cost = sum(trip.cost_ids.filtered(lambda c: c.cost_type == "vendor").mapped("amount")) \
-                    + sum(trip.leg_ids.mapped("vendor_charge")) + sum(trip.leg_ids.mapped("extra_fees"))
-                if cost:
-                    stype = "drayage" if trip.trip_type == "drayage" else "transport"
-                    items.append((f"{trip.name} ({trip.car_count} car(s))", stype, cost, None, trip))
+                stype = "drayage" if trip.trip_type == "drayage" else "transport"
+                for label, amount, booking in trip._vendor_cost_items():
+                    items.append((label, stype, amount, None, trip, booking))
         return items
 
     @api.depends("kind", "vendor_id", "date_from", "date_to")
@@ -89,7 +87,7 @@ class UfiVendorBillWizard(models.TransientModel):
             else:
                 rows = Markup("").join(
                     Markup("<tr><td>%s</td><td class='text-end'>%s</td></tr>") % (
-                        escape(label), f"{amount:,.2f}") for label, _s, amount, _c, _t in items)
+                        escape(label), f"{amount:,.2f}") for label, _s, amount, *_rest in items)
                 rec.preview_html = Markup("<table class='table table-sm mb-0'><tbody>%s</tbody></table>") % rows
 
     def action_create(self):
@@ -101,8 +99,11 @@ class UfiVendorBillWizard(models.TransientModel):
         journal = self.env["account.journal"].search([("type", "=", "purchase"),
                                                       ("company_id", "=", self.env.company.id)], limit=1)
         lines = []
-        for label, stype, amount, car, trip in items:
+        for label, stype, amount, car, trip, *rest in items:
+            booking = rest[0] if rest else self.env["ufi.booking"]
+            account = booking._drayage_cost_account()
             lines.append((0, 0, {
+                **({"account_id": account.id} if account else {}), "ufi_booking_id": booking.id,
                 "product_id": Charge._find_product(stype).id, "name": label, "quantity": 1, "price_unit": amount,
                 "ufi_vehicle_id": car.id if car else False, "ufi_trip_id": trip.id if trip else False}))
         bill = self.env["account.move"].create({

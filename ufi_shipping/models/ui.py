@@ -303,13 +303,12 @@ class UfiBookingUi(models.Model):
 
     def _compute_ui_counts(self):
         charges = count_by(self.env, "ufi.charge", "booking_id", self.ids)
-        drayage = count_by(self.env, "ufi.trip", "booking_id", self.ids)
         can_moves = self.env["account.move"].has_access("read") and self.env["ufi.charge"].has_access("read")
         customers = count_by(self.env, "ufi.booking.customer", "booking_id", self.ids)
         for rec in self:
             rec.customer_count = customers.get(rec.id, 0)
             rec.charge_count = charges.get(rec.id, 0)
-            rec.drayage_count = drayage.get(rec.id, 0)
+            rec.drayage_count = len(rec.drayage_trip_ids)
             moves = rec._ui_moves() if can_moves else self.env["account.move"]
             rec.invoice_count = len(moves.filtered(lambda m: m.move_type in ("out_invoice", "out_refund")))
             rec.bill_count = len(moves.filtered(lambda m: m.move_type in ("in_invoice", "in_refund")))
@@ -348,7 +347,7 @@ class UfiBookingUi(models.Model):
 
     def action_ui_drayage(self):
         self.ensure_one()
-        return window("Drayage", "ufi.trip", [("booking_id", "=", self.id)],
+        return window("Drayage", "ufi.trip", [("id", "in", self.drayage_trip_ids.ids)],
                       {"default_booking_id": self.id, "default_trip_type": "drayage"})
 
 
@@ -367,6 +366,13 @@ class UfiTripUi(models.Model):
                     step = "Choose the driver and truck, or a transport vendor, then press Plan."
                 else:
                     step = "Press Plan. The driver will see the trip in My trips."
+            elif rec.trip_type == "drayage" and rec.state in ("planned", "picked_up", "on_way"):
+                if rec.drayage_pattern == "combined":
+                    step = ("Press Picked up when the truck leaves with the loaded container. When the empty "
+                            "container is at the yard, press Delivered: both bookings are updated.")
+                else:
+                    step = ("Press Done on the empty container line when it is at the yard. After loading the cars "
+                            "and closing the container, press Delivered when it is at the port.")
             else:
                 step = {
                     "planned": "When the driver has the cars, press Picked up.",

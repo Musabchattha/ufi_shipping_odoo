@@ -17,6 +17,7 @@
                 <field name="trailer_id" optional="show"/>
                 <field name="vendor_id" optional="hide"/>
                 <field name="booking_id" optional="hide"/>
+                <field name="empty_booking_id" optional="hide"/>
                 <field name="car_count"/>
                 <field name="total_revenue" sum="Total" optional="show"/>
                 <field name="total_cost" sum="Total" optional="show"/>
@@ -71,6 +72,7 @@
                             <t t-if="record.truck_id.raw_value"><i class="fa fa-truck me-1" title="Truck"/><field name="truck_id"/></t>
                             <t t-if="record.head_id.raw_value"><i class="fa fa-truck me-1" title="Head and trailer"/><field name="head_id"/> + <field name="trailer_id"/></t>
                             <t t-if="record.booking_id.raw_value"> · <i class="fa fa-cube me-1" title="Booking"/><field name="booking_id"/></t>
+                            <t t-if="record.empty_booking_id.raw_value"> + <field name="empty_booking_id"/></t>
                         </div>
                         <footer class="pt-2">
                             <span class="badge text-bg-light border" t-if="record.trip_type.raw_value != 'drayage'"><i class="fa fa-car me-1"/><t t-esc="record.car_count.raw_value"/> car(s)</span>
@@ -123,8 +125,14 @@
                             <field name="trailer_id" invisible="truck_id"/>
                         </group>
                         <group invisible="trip_type != 'drayage'" string="Container">
-                            <field name="booking_id"/>
+                            <field name="drayage_pattern" widget="radio" required="trip_type == 'drayage'" readonly="state in ('done', 'cancel')"/>
+                            <label for="booking_id" string="Booking" invisible="drayage_pattern == 'combined'"/>
+                            <label for="booking_id" string="Loaded container to port (booking)" invisible="drayage_pattern != 'combined'"/>
+                            <field name="booking_id" nolabel="1" domain="[('booking_type', '=', 'container')]"/>
                             <field name="customer_charge"/>
+                            <field name="empty_booking_id" string="Empty container back for (booking)" domain="[('booking_type', '=', 'container'), ('state', 'in', ('draft', 'open', 'vanning'))]"
+                                   invisible="drayage_pattern != 'combined'" required="trip_type == 'drayage' and drayage_pattern == 'combined'"/>
+                            <field name="empty_customer_charge" invisible="drayage_pattern != 'combined'"/>
                         </group>
                     </group>
                     <notebook>
@@ -145,10 +153,12 @@
                                 </list>
                             </field>
                         </page>
-                        <page string="Legs" name="legs" invisible="trip_type != 'drayage'">
+                        <page string="Container moves" name="legs" invisible="trip_type != 'drayage'">
                             <field name="leg_ids">
                                 <list editable="bottom" decoration-danger="cutoff_risk">
+                                    <field name="sequence" widget="handle"/>
                                     <field name="leg_type"/>
+                                    <field name="booking_id" readonly="1" column_invisible="parent.drayage_pattern != 'combined'"/>
                                     <field name="from_location"/>
                                     <field name="to_location"/>
                                     <field name="container_number"/>
@@ -178,7 +188,9 @@
                             <group>
                                 <field name="total_revenue"/>
                                 <field name="total_cost"/>
+                                <field name="cost_split_html" readonly="1" invisible="not cost_split_html"/>
                             </group>
+                            <p class="text-muted" invisible="trip_type != 'drayage' or drayage_pattern != 'combined'">Costs here are shared equally between the two bookings. A vendor charge or fee typed on a container move stays with that container.</p>
                         </page>
                         <page string="Lines to invoice" name="charges">
                             <field name="charge_ids" readonly="1"/>
@@ -250,7 +262,7 @@
         <field name="context">{'default_trip_type': 'drayage'}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No drayage yet</p>
-            <p>Press New to plan a container move. One drayage job has two legs: out and back.</p>
+            <p>Press New to plan a container move. Either one container (collect the empty, load the cars, take it to port), or two containers on one truck (take a loaded one to port, bring an empty one back).</p>
         </field>
     </record>
     <record id="action_ufi_trip_availability" model="ir.actions.act_window">

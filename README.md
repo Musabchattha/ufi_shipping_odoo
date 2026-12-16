@@ -26,7 +26,7 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 * **Vanning:** "Propose cars" fills free places with ready cars of the booking's customers for the same port, oldest first. Every chassis is scanned. A car that is not on the plan is refused, and a car on the plan that was not scanned blocks closing. A failed inspection is a red flag only and never blocks loading.
 * **Lines to invoice:** finished trips, parking, inspections, repairs, freight, vanning, documentation fees, drayage and demurrage each create a line to invoice. One invoice per customer collects the waiting lines, grouped by car. A line can be invoiced only once. Invoice lines keep the car, booking and trip.
 * **Profit** per booking, car and customer comes from posted invoice and bill lines that carry a booking, car or trip. Bills can be matched to cars with the "Match chassis numbers" button.
-* **Trips:** each trip uses either a rigid truck, or a tractor head plus a trailer. A trip is blocked if the truck, head, trailer or driver is already on another trip at the same time, or if a shaken, insurance or licence date has expired. Trip costs (fuel, tolls, plates, driver travel, vendor charges) are split over the cars on the trip. Drayage is one trip with two legs: the empty pickup, then the loaded return, which is added automatically when the container is closed.
+* **Trips:** each trip uses either a rigid truck, or a tractor head plus a trailer. A trip is blocked if the truck, head, trailer or driver is already on another trip at the same time, or if a shaken, insurance or licence date has expired. Trip costs (fuel, tolls, plates, driver travel, vendor charges) are split over the cars on the trip. Drayage is described under version 1.6.
 * **Yard:** trips create expected arrivals. Gate check-in flags unexpected cars and refuses duplicates. At check-out, a parking line is created for the days after the customer's free days.
 * **B/L release** is blocked until every invoice for the booking is paid. A UFI administrator can approve an early release, and their name is recorded on the booking.
 * **Demurrage:** the booking stores the free days from the shipping line and the free days given to the customer. "Charge demurrage" bills the extra days, split per car in a shared container.
@@ -35,6 +35,14 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 ### Main menu (version 1.2)
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
+
+### Two kinds of drayage (version 1.6)
+
+* **One container:** the truck leaves with an empty trailer, collects the empty container, brings it to the yard for loading, then takes the loaded container to port. One booking, one trip, two container moves.
+* **Two containers:** the truck takes a ready loaded container to port and brings an empty one back for another booking. Start it with **Take to port, bring an empty back** in step 5 of the closed booking, and choose the booking that gets the empty container. Both bookings show the trip.
+* **Delivered** records all container moves of the trip (dates and container number on each booking). It is refused while the loaded container is not closed.
+* **Cost:** Trip costs are shared equally between the two bookings. A vendor charge or fee typed on a container move stays with that booking. The vendor bill gets one line per booking on WIP, and the cost moves to the drayage account (500006) per car when the container closes. A bill confirmed after closing is moved at once. Own-truck costs (fuel, tolls) are split on the trip for information only and make no accounting entry.
+* **Price to customer:** one price per booking. The line for the empty container's booking is made when that container closes, because its cars are known then.
 
 ### One operator runs everything (version 1.4)
 

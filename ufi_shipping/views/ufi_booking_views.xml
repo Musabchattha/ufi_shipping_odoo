@@ -152,8 +152,10 @@
                             <field name="guide_h3" nolabel="1" readonly="1"/>
                             <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or container_out_date">
                                 <button name="action_guide_empty_arrived" type="object" string="Empty container arrived" icon="fa-check" class="btn-primary"
-                                        confirm="Record that the empty container is at the yard today? Leg 1 of the drayage trip is marked done."/>
+                                        confirm="Record that the empty container is at the yard today? This move is marked done on the drayage trip."/>
                                 <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count"/>
+                                <button name="action_create_drayage" type="object" string="Plan the truck" icon="fa-truck" invisible="drayage_count"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
                             </div>
                         </div>
                         <div class="o_ufi_gstep">
@@ -215,6 +217,9 @@
                                         invisible="bl_issued"
                                         confirm="Customs has cleared the export papers and the shipping line has issued this B/L? The B/L is issued for this booking's containers (it stays held until the customer pays)."/>
                                 <button name="action_guide_bl" type="object" string="Open B/L" icon="fa-external-link" invisible="not bl_count"/>
+                                <button name="action_plan_combined_drayage" type="object" string="Take to port, bring an empty back" icon="fa-truck"
+                                        invisible="booking_type != 'container' or state != 'closed' or container_return_date"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
                                 <button name="action_sail" type="object" string="Sailed" icon="fa-ship"
                                         invisible="state != 'closed'" class="btn-primary"
                                         confirm="Mark the vessel as sailed? Any cost still in WIP (empty places) is booked as unused space."/>

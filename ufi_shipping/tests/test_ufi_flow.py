@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from odoo import Command, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
-from odoo.tests import tagged
+from odoo.tests import Form, tagged
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 
@@ -503,3 +503,134 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         bl2.action_issue()
         self.assertTrue(booking.bl_issued)
         self.assertEqual(booking.bl_number, "BL-SEV, BL-SEV-2")
+
+    # drayage ---------------------------------------------------------------
+    def _drayage_setup(self):
+        self.vendor = self.env["res.partner"].create({"name": "Drayage Co", "ufi_is_transport_vendor": True})
+        self.dray_cost = self.env["account.account"].create({
+            "name": "Drayage cost", "code": "500006", "account_type": "expense_direct_cost"})
+        self.env["ufi.charge"]._find_product("drayage").property_account_expense_id = self.dray_cost
+
+    def _loaded_booking(self, partner, chassis, number, places=1):
+        booking = self._booking(max_cars=places, carrier_reference=f"REF-{chassis}")
+        booking.customer_line_ids = [Command.create({"partner_id": partner.id, "freight_price": 150000})]
+        car = self._car(partner, chassis)
+        car.booking_id = booking
+        self._scan(booking, chassis)
+        booking.write({"container_number": number, "seal_number": "S1"})
+        return booking, car
+
+    def _vendor_bill(self):
+        wizard = self.env["ufi.vendor.bill.wizard"].create({
+            "kind": "transport", "vendor_id": self.vendor.id, "date_from": fields.Date.today() - timedelta(days=2)})
+        bill = self.env["account.move"].browse(wizard.action_create()["res_id"])
+        bill.invoice_date = fields.Date.today()
+        return bill
+
+    def _cost_on(self, car, account):
+        return sum(self.env["account.move.line"].search([
+            ("ufi_vehicle_id", "=", car.id), ("account_id", "=", account.id),
+            ("parent_state", "=", "posted")]).mapped("balance"))
+
+    def test_drayage_one_container(self):
+        """Empty in, cars loaded, the same trip takes the loaded container to port."""
+        self._drayage_setup()
+        booking, car = self._loaded_booking(self.cust_a, "DR1", False)
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "drayage", "booking_id": booking.id, "operator": "vendor", "vendor_id": self.vendor.id,
+            "customer_charge": 38000, "cost_ids": [Command.create({"cost_type": "vendor", "amount": 30000})]})
+        empty, loaded = trip.leg_ids
+        self.assertEqual((empty.leg_type, loaded.leg_type), ("1_empty", "2_loaded"))
+        trip.action_plan()
+        trip.action_picked_up()
+        empty.container_number = "DRAY0000001"
+        empty.action_done()
+        self.assertEqual(booking.container_number, "DRAY0000001")
+        self.assertTrue(booking.container_out_date)
+        with self.assertRaises(UserError):
+            trip.action_delivered()  # the container is not loaded and closed yet
+        booking.action_close_vanning()
+        self.assertEqual(len(trip.leg_ids), 2, "The loaded move is not added twice")
+        self.assertEqual(loaded.container_number, "DRAY0000001")
+        trip.action_delivered()
+        self.assertEqual((trip.state, loaded.state), ("done", "done"))
+        self.assertTrue(booking.container_return_date)
+        self.assertEqual(trip.charge_ids.mapped("price_unit"), [38000])
+        # the vendor's bill goes to WIP and, as the container is closed, straight on to the car
+        bill = self._vendor_bill()
+        self.assertEqual(bill.invoice_line_ids.account_id, self.wip)
+        bill.action_post()
+        self.assertAlmostEqual(booking.wip_balance, 0)
+        self.assertAlmostEqual(self._cost_on(car, self.dray_cost), 30000)
+
+    def test_drayage_combined(self):
+        """Loaded container out and an empty one back on one truck: two bookings, the cost is shared."""
+        self._drayage_setup()
+        first, car_a = self._loaded_booking(self.cust_a, "CB1", "LOAD0000001", places=2)
+        self._post_carrier_bill_to_wip(first, 200000)
+        first.action_close_vanning()
+        self.assertAlmostEqual(first.wip_balance, 100000)  # one empty place
+        second = self._booking(max_cars=1, carrier_reference="CB-2", depot="Honmoku")
+        own = second._create_drayage_trip(["1_empty", "2_loaded"])
+        action = first.action_plan_combined_drayage()
+        trip = self.env["ufi.trip"].with_context(**action["context"]).create({
+            "operator": "vendor", "vendor_id": self.vendor.id, "customer_charge": 20000,
+            "empty_customer_charge": 25000,
+            "cost_ids": [Command.create({"cost_type": "vendor", "amount": 40000})]})
+        with self.assertRaises(UserError):
+            trip.action_plan()  # the second booking is missing
+        trip.empty_booking_id = second
+        trip.leg_ids.unlink()
+        trip.leg_ids = [Command.create(vals) for vals in trip._drayage_default_legs()]
+        loaded, empty = trip.leg_ids
+        self.assertEqual((loaded.leg_type, loaded.booking_id), ("2_loaded", first))
+        self.assertEqual((empty.leg_type, empty.booking_id, empty.from_location), ("1_empty", second, "Honmoku"))
+        self.assertIn(trip, second.drayage_trip_ids)
+        self.assertEqual(second.drayage_count, 2)
+        empty.extra_fees = 1000
+        empty.container_number = "EMPT0000002"
+        self.assertEqual(trip._booking_costs(), {first: 20000, second: 21000})
+        trip.action_plan()
+        self.assertEqual(own.leg_ids.mapped("leg_type"), ["2_loaded"], "The empty move is not planned twice")
+        trip.action_picked_up()
+        trip.action_delivered()
+        self.assertTrue(first.container_return_date)
+        self.assertFalse(first.container_out_date)
+        self.assertTrue(second.container_out_date)
+        self.assertFalse(second.container_return_date)
+        self.assertEqual(second.container_number, "EMPT0000002")
+        self.assertEqual(trip.charge_ids.booking_id, first, "The second container has no cars yet")
+        bill = self._vendor_bill()
+        self.assertEqual(len(bill.invoice_line_ids), 2)
+        bill.action_post()
+        # first: closed, so its share leaves WIP at once. 10,000 per place, one of two places loaded
+        self.assertAlmostEqual(self._cost_on(car_a, self.dray_cost), 10000)
+        self.assertAlmostEqual(self._cost_on(car_a, self.freight_cost), 100000, msg="Freight is not shared out again")
+        self.assertAlmostEqual(first.wip_balance, 110000)
+        # second: still filling, so its share waits in WIP
+        self.assertAlmostEqual(second.wip_balance, 21000)
+        second.customer_line_ids = [Command.create({"partner_id": self.cust_b.id, "freight_price": 150000})]
+        car_b = self._car(self.cust_b, "CB2")
+        car_b.booking_id = second
+        self._scan(second, "CB2")
+        second.seal_number = "S2"
+        second.action_close_vanning()
+        self.assertAlmostEqual(second.wip_balance, 0)
+        self.assertAlmostEqual(self._cost_on(car_b, self.dray_cost), 21000)
+        charge = trip.charge_ids.filtered(lambda c: c.booking_id == second)
+        self.assertEqual((charge.partner_id, charge.price_unit), (self.cust_b, 25000))
+
+    def test_drayage_form(self):
+        """Choosing the kind of trip and the bookings fills the container moves on screen."""
+        first, _car = self._loaded_booking(self.cust_a, "FR1", "LOAD0000009")
+        first.action_close_vanning()
+        second = self._booking(max_cars=1, carrier_reference="FR-2")
+        action = first.action_plan_combined_drayage()
+        with Form(self.env["ufi.trip"].with_context(**action["context"])) as form:
+            form.empty_booking_id = second
+            form.driver_id = self.driver
+        trip = form.record
+        self.assertEqual(trip.leg_ids.mapped("leg_type"), ["2_loaded", "1_empty"])
+        self.assertEqual(trip.leg_ids.mapped("booking_id"), first | second)
+        trip.action_plan()
+        self.assertEqual(trip.state, "planned")
