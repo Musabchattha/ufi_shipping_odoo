@@ -10,6 +10,7 @@
                 <field name="booking_type" widget="badge" decoration-info="booking_type == 'roro'"/>
                 <field name="carrier_id"/>
                 <field name="carrier_reference" optional="show"/>
+                <field name="destination_country_id" optional="show"/>
                 <field name="pod_id"/>
                 <field name="vessel_id" optional="show"/>
                 <field name="etd"/>
@@ -296,6 +297,7 @@
                             <field name="vessel_id"/>
                             <field name="voyage"/>
                             <field name="pol_id"/>
+                            <field name="destination_country_id" options="{'no_create': True}"/>
                             <field name="pod_id"/>
                         </group>
                         <group string="Dates">
@@ -456,7 +458,7 @@
                             <span t-else="" class="badge rounded-pill text-bg-light border"><field name="container_size"/></span>
                         </div>
                         <div class="mt-2 fs-6">
-                            <i class="fa fa-anchor text-muted me-1" title="Destination"/><field name="pod_id"/>
+                            <i class="fa fa-anchor text-muted me-1" title="Destination"/><field name="pod_id"/><t t-if="record.destination_country_id.raw_value">, <field name="destination_country_id"/></t>
                         </div>
                         <div class="small text-muted">
                             <t t-if="record.vessel_id.raw_value"><i class="fa fa-ship me-1" title="Vessel"/><field name="vessel_id"/> <field name="voyage"/> · </t>
@@ -527,6 +529,7 @@
                 <field name="bl_number"/>
                 <field name="carrier_id"/>
                 <field name="pod_id"/>
+                <field name="destination_country_id"/>
                 <field name="customer_line_ids" string="Customer" filter_domain="[('customer_line_ids.partner_id', 'ilike', self)]"/>
                 <filter name="active" string="Not closed" domain="[('state', 'not in', ('done', 'cancel'))]"/>
                 <separator/>
@@ -538,6 +541,7 @@
                 <filter name="container" string="Container" domain="[('booking_type', '=', 'container')]"/>
                 <filter name="roro" string="RoRo" domain="[('booking_type', '=', 'roro')]"/>
                 <group>
+                    <filter name="group_country" string="Destination country" context="{'group_by': 'destination_country_id'}"/>
                     <filter name="group_port" string="Destination port" context="{'group_by': 'pod_id'}"/>
                     <filter name="group_carrier" string="Shipping line" context="{'group_by': 'carrier_id'}"/>
                     <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>

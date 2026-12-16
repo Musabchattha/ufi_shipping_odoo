@@ -66,6 +66,8 @@
     <menuitem id="menu_ufi_shipping" name="Shipping" sequence="6" parent="menu_ufi_root"
               groups="group_ufi_operations,group_ufi_management"/>
     <menuitem id="menu_ufi_shipping_bookings" name="Container bookings" parent="menu_ufi_shipping" action="action_ufi_booking" sequence="1"/>
+    <menuitem id="menu_ufi_shipping_country" name="Containers by country" parent="menu_ufi_shipping" action="action_ufi_destination_report" sequence="1"/>
+    <menuitem id="menu_ufi_shipping_board" name="Container board" parent="menu_ufi_shipping" action="action_ufi_container_board" sequence="1"/>
     <menuitem id="menu_ufi_shipping_free" name="Free space" parent="menu_ufi_shipping" action="action_ufi_booking_free_space" sequence="2"/>
     <menuitem id="menu_ufi_shipping_ready" name="Ready for vanning" parent="menu_ufi_shipping" action="action_ufi_vehicle_ready" sequence="3"/>
     <menuitem id="menu_ufi_shipping_bl" name="Bills of lading" parent="menu_ufi_shipping" action="action_ufi_bl" sequence="3"/>

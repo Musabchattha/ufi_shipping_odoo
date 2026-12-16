@@ -36,6 +36,12 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### Destination country and container stages (version 1.8)
+
+* Every booking has a **Destination country**. It comes from the destination port, and choosing a country with one port fills the port. A country without its own port (Uganda through Mombasa) can be chosen by hand. Ports take their country from the first two letters of the port code.
+* **Shipping > Containers by country:** one line per country with the number of containers booked and how many are: empty at port (to collect), in yard for vanning, ready for drayage to port, loaded at port, sailed. Click a line to see those containers.
+* **Shipping > Container board:** the same containers as cards, in a column per stage. Stages follow from drayage, loading and sailing; nobody types them. Unconfirmed, finished and cancelled bookings are not counted.
+
 ### One booking number, several containers (version 1.7)
 
 * Type the shipping line's booking number and the **Number of containers**. The booking gets one line per container.

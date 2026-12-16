@@ -716,3 +716,59 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         booking.action_create_demurrage()
         self.assertEqual(sum(booking.charge_ids.filtered(
             lambda c: c.service_type == "demurrage").mapped("price_unit")), 3000)
+
+    def test_containers_by_country(self):
+        """Five containers for Kenya: the country view says how many are at each stage."""
+        kenya, uganda, pakistan = (self.env.ref(f"base.{c}") for c in ("ke", "ug", "pk"))
+        # only ports made here count for these countries
+        self.env["ufi.port"].search([("country_id", "in", (kenya | uganda | pakistan).ids)]).write({"country_id": False})
+        mombasa = self.env["ufi.port"].create({"name": "Mombasa test", "code": "KETST"})
+        self.assertEqual(mombasa.country_id, kenya, "The port code starts with the country")
+        karachi = self.env["ufi.port"].create({"name": "Karachi test", "code": "PKTST"})
+        with Form(self.env["ufi.booking"]) as form:
+            form.carrier_id = self.carrier
+            form.destination_country_id = kenya
+            self.assertEqual(form.pod_id, mombasa, "The only port of the country is chosen")
+            form.pod_id = karachi
+            self.assertEqual(form.destination_country_id, pakistan)
+            form.destination_country_id = kenya
+            self.assertEqual(form.pod_id, mombasa)
+            form.carrier_reference = "KE-5"
+            form.container_count = 5
+        booking = form.record
+        boxes = booking.container_ids
+        self.assertEqual(boxes.destination_country_id, kenya)
+
+        def counts(country=kenya):
+            self.env.flush_all()
+            self.env["ufi.destination.report"].invalidate_model()  # a new screen reads it fresh
+            line = self.env["ufi.destination.report"].search([("destination_country_id", "=", country.id)])
+            return (line.total, line.to_collect, line.in_yard, line.ready, line.at_port, line.sailed)
+        self.assertEqual(counts(), (5, 5, 0, 0, 0, 0))
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 100000})]
+        for i, box in enumerate(boxes[:2]):
+            box.action_empty_arrived()
+            self._car(self.cust_a, f"KE{i}").booking_id = booking
+            self.env["ufi.vanning.scan"].create({
+                "booking_id": booking.id, "chassis_number": f"KE{i}", "container_id": box.id}).action_scan()
+            self.assertEqual(box.stage, "in_yard")
+            box.write({"container_number": f"KENU000000{i}", "seal_number": "S"})
+            self.assertEqual(box.stage, "ready")
+        boxes[2].action_empty_arrived()
+        boxes[0]._record_move("2_loaded")
+        # 2 still to collect, 1 in the yard for vanning, 1 ready for drayage, 1 dropped at the port
+        self.assertEqual(counts(), (5, 2, 1, 1, 1, 0))
+        line = self.env["ufi.destination.report"].search([("destination_country_id", "=", kenya.id)])
+        self.assertEqual(self.env["ufi.booking.container"].search(line.action_open_containers()["domain"]), boxes)
+        self.assertIn("Containers ready for drayage to port", [t["text"] for t in self.env["ufi.home"]._todo()])
+        # Uganda has no port: it keeps its own country although the ship goes to Mombasa
+        with Form(self.env["ufi.booking"]) as form:
+            form.carrier_id = self.carrier
+            form.pod_id = mombasa
+            form.destination_country_id = uganda
+            form.carrier_reference = "UG-1"
+        self.assertEqual((form.record.destination_country_id, form.record.pod_id), (uganda, mombasa))
+        self.assertEqual(counts(uganda), (1, 1, 0, 0, 0, 0))
+        self.assertEqual(counts()[0], 5)
+        form.record.action_cancel()
+        self.assertEqual(counts(uganda)[0], 0)

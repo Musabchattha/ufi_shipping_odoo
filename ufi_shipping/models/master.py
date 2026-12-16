@@ -14,6 +14,22 @@ class UfiPort(models.Model):
 
     _code_uniq = models.Constraint("UNIQUE(code)", "The port code must be unique.")
 
+    def _fill_country(self):
+        """A port code starts with its country: KEMBA is Mombasa, Kenya."""
+        for port in self.filtered(lambda p: not p.country_id and len((p.code or "").strip()) == 5):
+            port.country_id = self.env["res.country"].search(
+                [("code", "=", port.code.strip()[:2].upper())], limit=1)
+
+    @api.onchange("code")
+    def _onchange_code(self):
+        self._fill_country()
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        ports = super().create(vals_list)
+        ports._fill_country()
+        return ports
+
 
 class UfiVessel(models.Model):
     _name = "ufi.vessel"

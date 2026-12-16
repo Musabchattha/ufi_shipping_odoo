@@ -33,6 +33,7 @@ COUNTS = {
     "menu_ufi_yard_ready": ("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False)]),
     "menu_ufi_shipping_ready": ("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False)]),
     "menu_ufi_shipping_bookings": ("ufi.booking", [("state", "not in", ("done", "cancel"))]),
+    "menu_ufi_shipping_board": ("ufi.booking.container", [("stage", "in", ("to_collect", "in_yard", "ready", "at_port"))]),
     "menu_ufi_shipping_free": ("ufi.booking", [("state", "in", ("open", "vanning")), ("booking_type", "=", "container"),
                                               ("free_places", ">", 0)]),
     "menu_ufi_shipping_roro": ("ufi.booking", [("booking_type", "=", "roro"), ("state", "not in", ("done", "cancel"))]),
@@ -43,7 +44,7 @@ COUNTS = {
 # Short names for the counts, so a number is never a puzzle.
 COUNT_HINT = {
     "ufi.vehicle": "cars", "ufi.complaint": "open", "ufi.trip": "open", "ufi.yard.stay": "cars",
-    "ufi.inspection": "pending", "ufi.repair": "open", "ufi.booking": "open", "ufi.charge": "waiting",
+    "ufi.inspection": "pending", "ufi.repair": "open", "ufi.booking": "open", "ufi.booking.container": "in Japan", "ufi.charge": "waiting",
 }
 
 
@@ -139,6 +140,11 @@ class UfiHome(models.AbstractModel):
         add("ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
                             ("cutoff", "<=", now + timedelta(days=warn))], "Containers closing soon",
             "Scan the cars and close the container before the cut-off", "fa-clock-o")
+        add("ufi.booking.container", [("stage", "=", "ready")], "Containers ready for drayage to port",
+            "Plan the truck that takes them to the port", "fa-truck",
+            _list(
+                "Containers ready for drayage to port", "ufi.booking.container", [("stage", "=", "ready")],
+                ("list", "kanban")))
         add("ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "B/L to issue",
             "Export papers done, type the B/L number, Issue B/L", "fa-file-text-o")
         add("ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
