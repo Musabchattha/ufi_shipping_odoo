@@ -13,11 +13,12 @@ from odoo.exceptions import UserError
 
 STEPS = [
     (1, "Book the container", "fa-cube",
-     "Reserve space with the shipping line. No customer or car is needed yet."),
+     "Type the shipping line's booking number. One booking number can cover several containers. "
+     "No customer or car is needed yet."),
     (2, "Carrier bill", "fa-file-text-o",
      "Record the shipping line's bill. Its cost waits in WIP (shipment costs in progress), not in cost yet."),
-    (3, "Empty container to the yard", "fa-truck",
-     "The truck brings the empty container from the depot to the yard."),
+    (3, "Empty containers to the yard", "fa-truck",
+     "Drayage: the truck brings each empty container from the depot to the yard."),
     (4, "Load the cars", "fa-car",
      "Add cars until the cut-off, scan each car into its container, type the container and seal numbers, "
      "then close. Need more space? Add a container line below."),
@@ -73,7 +74,7 @@ class UfiBookingGuide(models.Model):
         done = {
             1: self.state not in ("draft", "cancel"),
             2: bool(bill and bill.state == "posted"),
-            3: bool(self.container_out_date),
+            3: self.all_empty_arrived,
             4: self.state in ("closed", "shipped", "done"),
             5: self.state in ("shipped", "done"),
             6: self.state == "done" or (self.state == "shipped" and self.bl_released
@@ -109,7 +110,8 @@ class UfiBookingGuide(models.Model):
                  "vehicle_ids.loaded", "container_out_date", "container_return_date", "export_papers_done",
                  "bl_number", "bl_issued", "bl_released", "bl_ids.state", "bl_ids.booking_ids", "move_line_ids", "wip_move_ids", "drayage_leg_ids",
                  "drayage_leg_ids.state", "drayage_leg_ids.trip_id.state", "charge_ids.state", "customer_free_days",
-                 "container_ids", "container_ids.max_cars", "container_ids.loaded_count")
+                 "container_ids", "container_ids.max_cars", "container_ids.loaded_count",
+                 "container_ids.empty_in_date", "container_ids.returned_date")
     def _compute_guide(self):
         can_money = self.env["account.move"].has_access("read")
         for rec in self:
@@ -194,10 +196,15 @@ class UfiBookingGuide(models.Model):
         if n == 3:
             if rec.booking_type != "container":
                 return False
+            if rec.container_count > 1 and not rec.all_empty_arrived:
+                return escape(f"{rec.empty_arrived_count} of {rec.container_count} empty containers are in the yard. "
+                              "Each container has its own line: plan its truck, and press Received when it arrives.")
+            if rec.container_count > 1:
+                return escape(f"All {rec.container_count} empty containers are in the yard.")
             if rec.container_out_date:
                 free = (f" Free days left: {rec.free_days_left}." if rec.customer_free_days else "")
                 return escape(f"Empty container arrived on {rec.container_out_date}.{free}")
-            return "When the empty container is at the yard, press Empty container arrived. (Optional: it starts the demurrage clock.)"
+            return "When the empty container is at the yard, press Empty container received in yard. (Optional: it starts the demurrage clock.)"
         if n == 4:
             if rec.booking_type == "container":
                 text = (f"{rec.container_count} containers, " if rec.container_count > 1 else "") \
@@ -225,7 +232,11 @@ class UfiBookingGuide(models.Model):
                 else:
                     parts.append("Type the B/L number and press Issue B/L")
                 if rec.booking_type == "container" and rec.container_return_date:
-                    parts.append(f"Container back at port on {rec.container_return_date}")
+                    parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_count < 2
+                                 else f"All containers at the port on {rec.container_return_date}")
+                elif rec.container_count > 1:
+                    boxes = rec.container_ids.filtered("loaded_count")
+                    parts.append(f"{len(boxes.filtered('returned_date'))} of {len(boxes)} loaded containers at the port")
             return escape(". ".join(parts) + ".") if parts else False
         if n == 6:
             if rec.state not in ("closed", "shipped", "done"):
@@ -319,20 +330,12 @@ class UfiBookingGuide(models.Model):
         self.ensure_one()
         if self.booking_type != "container":
             raise UserError("RoRo has no container.")
-        legs = self._drayage_legs(leg_type)
-        leg = (legs.filtered(lambda l: l.state != "done") or legs)[:1]
-        if not leg:
-            trip = self.drayage_main_trip_ids.filtered(
-                lambda t: t.drayage_pattern != "combined" and t.state not in ("done", "cancel"))[:1]
-            if trip:
-                leg = self.env["ufi.trip.leg"].create(dict(
-                    self._drayage_leg_vals(leg_type), trip_id=trip.id, sequence=20 if leg_type == "2_loaded" else 10))
-            else:
-                trip = self._create_drayage_trip(
-                    ["2_loaded"] if leg_type == "2_loaded" else ["1_empty", "2_loaded"])
-                leg = trip.leg_ids.filtered(lambda l: l.leg_type == leg_type)
-        if leg.state != "done":
-            leg.action_done()
+        if leg_type == "1_empty":
+            boxes = self.container_ids.filtered(lambda c: not c.empty_in_date)
+        else:
+            boxes = (self.container_ids.filtered("loaded_count") or self.container_ids).filtered(
+                lambda c: not c.returned_date)
+        boxes._record_move(leg_type)
         return True
 
     def action_guide_setup_accounts(self):

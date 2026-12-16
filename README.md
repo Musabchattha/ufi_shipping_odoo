@@ -36,6 +36,13 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### One booking number, several containers (version 1.7)
+
+* Type the shipping line's booking number and the **Number of containers**. The booking gets one line per container.
+* Step 3, **Plan a truck for each container**, makes one drayage trip per empty container. Press **Received** on a container's line (or Done on its trip) when it is in the yard. Each container keeps its own number, arrival date and port date. Step 3 is done when all are in.
+* A container that is loaded, numbered and sealed can go to the port while the others are still being loaded.
+* Demurrage counts the free days per container.
+
 ### Two kinds of drayage (version 1.6)
 
 * **One container:** the truck leaves with an empty trailer, collects the empty container, brings it to the yard for loading, then takes the loaded container to port. One booking, one trip, two container moves.

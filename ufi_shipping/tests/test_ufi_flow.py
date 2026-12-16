@@ -634,3 +634,85 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         self.assertEqual(trip.leg_ids.mapped("booking_id"), first | second)
         trip.action_plan()
         self.assertEqual(trip.state, "planned")
+
+    def test_one_booking_number_several_containers(self):
+        """Booking number received for 3 containers; each empty one comes in on its own truck and date."""
+        with Form(self.env["ufi.booking"]) as form:
+            form.carrier_id = self.carrier
+            form.pod_id = self.port
+            form.carrier_reference = "MAEU-3BOX"
+            form.container_count = 3
+        booking = form.record
+        self.assertEqual((booking.state, len(booking.container_ids), booking.container_count), ("open", 3, 3))
+        self.assertEqual(booking.max_cars, 21)
+        one, two, three = booking.container_ids
+        booking.action_create_drayage()
+        booking.action_create_drayage()  # a second press makes no double trips
+        trips = booking.drayage_trip_ids
+        self.assertEqual(len(trips), 3, "One truck per empty container")
+        self.assertEqual(trips.leg_ids.container_id, booking.container_ids)
+        for trip in trips:
+            self.assertEqual(len(trip.leg_ids.container_id), 1, "In empty and out loaded: the same container")
+        # the first two arrive, with their own numbers
+        leg = one._drayage_legs("1_empty")
+        leg.container_number = "AAAU0000001"
+        leg.action_done()
+        two.container_number = "BBBU0000002"
+        two.action_empty_arrived()
+        two.action_empty_arrived()
+        self.assertEqual(len(booking.drayage_trip_ids), 3)
+        self.assertEqual(one.container_number, "AAAU0000001")
+        self.assertTrue(one.empty_in_date and two.empty_in_date)
+        self.assertFalse(three.empty_in_date)
+        self.assertEqual((booking.empty_arrived_count, booking.all_empty_arrived), (2, False))
+        self.assertIn("2 of 3", booking.guide_h3)
+        one.empty_in_date = fields.Date.today() - timedelta(days=10)
+        self.assertEqual(booking.container_out_date, one.empty_in_date)
+        # the third is not needed after all
+        with self.assertRaises(ValidationError):
+            booking.container_count = 1
+        self.env.invalidate_all()
+        three.leg_ids.trip_id.action_cancel()
+        three.unlink()
+        self.assertEqual(booking.container_count, 2)
+        self.assertTrue(booking.all_empty_arrived)
+        # container 1 is loaded and sealed: it goes to port while container 2 is still being filled
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 100000})]
+        cars = [self._car(self.cust_a, f"MB{i}") for i in range(2)]
+        for car in cars:
+            car.booking_id = booking
+        scan = self.env["ufi.vanning.scan"]
+        scan.create({"booking_id": booking.id, "chassis_number": "MB0", "container_id": one.id}).action_scan()
+        trip1 = one._own_trip()
+        trip1.write({"driver_id": self.driver.id, "customer_charge": 30000})
+        trip1.action_plan()
+        trip1.action_picked_up()
+        with self.assertRaises(UserError):
+            trip1.action_delivered()
+        self.env.invalidate_all()
+        one.seal_number = "S1"
+        trip1.action_delivered()
+        self.assertTrue(one.returned_date)
+        self.assertFalse(booking.container_return_date, "Container 2 is still here")
+        self.assertEqual(trip1.charge_ids.vehicle_id, cars[0], "Only the car in that container pays")
+        scan.create({"booking_id": booking.id, "chassis_number": "MB1", "container_id": two.id}).action_scan()
+        two.seal_number = "S2"
+        booking.action_close_vanning()
+        # container 2 goes out and brings back an empty one for another booking
+        other = self._booking(max_cars=1, carrier_reference="MB-OTHER")
+        action = booking.action_plan_combined_drayage()
+        combined = self.env["ufi.trip"].with_context(**action["context"]).create({
+            "driver_id": self.driver2.id, "empty_booking_id": other.id})
+        self.assertEqual(combined.leg_ids.mapped("container_id"), two | other.container_ids)
+        combined.action_plan()
+        self.assertFalse((two._drayage_legs("2_loaded") - combined.leg_ids), "Taken over from its own trip")
+        combined.action_picked_up()
+        combined.action_delivered()
+        self.assertTrue(booking.container_return_date and other.container_out_date)
+        # demurrage counts the free days of each container
+        booking.write({"customer_free_days": 7, "demurrage_rate": 1000})
+        self.env.invalidate_all()
+        self.assertEqual(booking.container_days, 10)
+        booking.action_create_demurrage()
+        self.assertEqual(sum(booking.charge_ids.filtered(
+            lambda c: c.service_type == "demurrage").mapped("price_unit")), 3000)

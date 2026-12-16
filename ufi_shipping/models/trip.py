@@ -44,6 +44,7 @@ class UfiTrip(models.Model):
     empty_customer_charge = fields.Monetary(
         "Drayage price to customer (empty container)", currency_field="currency_id",
         help="The line to invoice is made when that container is closed, because its cars are known then.")
+    empty_charged = fields.Boolean("Empty container's drayage is charged", readonly=True, copy=False)
     cost_split_html = fields.Html("Cost per booking", compute="_compute_cost_split", sanitize=False)
     customer_charge = fields.Monetary("Drayage price to customer", currency_field="currency_id",
                                       help="One drayage charge per container, split per car when shared.")
@@ -75,15 +76,24 @@ class UfiTrip(models.Model):
     def _drayage_default_legs(self):
         """The moves of this trip, in driving order. Nothing until the booking is chosen."""
         self.ensure_one()
-        combined = self.drayage_pattern == "combined"
-        empty_for = self.empty_booking_id if combined else self.booking_id
-        empty = loaded = None
-        if empty_for:
-            empty = empty_for._drayage_leg_vals("1_empty")
-        if self.booking_id:
-            loaded = self.booking_id._drayage_leg_vals("2_loaded")
-        legs = [loaded, empty] if combined else [empty, loaded]
-        return [dict(leg, sequence=10 * (i + 1)) for i, leg in enumerate(legs) if leg]
+        mine = self._origin.leg_ids
+        legs, booking = [], self.booking_id._origin or self.booking_id
+        if self.drayage_pattern == "combined":
+            other, box = self.empty_booking_id._origin or self.empty_booking_id, None
+            if booking:
+                box = booking._next_container("2_loaded", planned=True, skip_legs=mine)
+                legs.append(booking._drayage_leg_vals("2_loaded", box))
+            if other:
+                legs.append(other._drayage_leg_vals("1_empty", other._next_container(
+                    "1_empty", planned=True, skip_legs=mine, skip=box)))
+        elif booking:
+            box = booking._next_container("1_empty", skip_legs=mine)
+            if box and not box.empty_in_date:
+                legs.append(booking._drayage_leg_vals("1_empty", box))
+            else:
+                box = booking._next_container("2_loaded", skip_legs=mine)
+            legs.append(booking._drayage_leg_vals("2_loaded", box))
+        return [dict(leg, sequence=10 * (i + 1)) for i, leg in enumerate(legs)]
 
     @api.onchange("trip_type", "drayage_pattern", "booking_id", "empty_booking_id")
     def _onchange_drayage_legs(self):
@@ -146,7 +156,12 @@ class UfiTrip(models.Model):
     def write(self, vals):
         if "trip_type" in vals and any(rec.trip_type != vals["trip_type"] and rec.name != "New" for rec in self):
             raise UserError("The trip type cannot be changed after the trip number is given. Cancel and create a new trip.")
-        return super().write(vals)
+        res = super().write(vals)
+        if vals.keys() & {"booking_id", "empty_booking_id", "drayage_pattern"}:
+            self.leg_ids.filtered(lambda l: l.container_id and l.container_id.booking_id != l.booking_id).write(
+                {"container_id": False, "container_number": False})
+            self.leg_ids._fill_container()
+        return res
 
     @api.depends("line_ids.charge", "cost_ids.amount", "leg_ids.vendor_charge", "leg_ids.extra_fees", "customer_charge",
                  "empty_customer_charge", "drayage_pattern")
@@ -221,8 +236,8 @@ class UfiTrip(models.Model):
     def _take_over_moves(self):
         """The combined trip does these moves now: take them off the bookings' own trips, so none is done twice."""
         self.ensure_one()
-        for leg in self.leg_ids.filtered(lambda l: l.booking_id.container_count == 1):
-            double = (leg.booking_id._drayage_legs(leg.leg_type) - leg).filtered(
+        for leg in self.leg_ids.filtered("container_id"):
+            double = (leg.container_id._drayage_legs(leg.leg_type) - leg).filtered(
                 lambda l: l.state != "done" and l.trip_id.drayage_pattern != "combined"
                 and not l.vendor_charge and not l.extra_fees)
             label = dict(leg._fields["leg_type"].selection)[leg.leg_type]
@@ -274,9 +289,10 @@ class UfiTrip(models.Model):
         todo = self.leg_ids.filtered(lambda l: l.state != "done")
         for leg in todo.filtered(lambda l: l.leg_type == "2_loaded" and l.booking_id):
             booking = leg.sudo().booking_id
-            if booking.state not in ("closed", "shipped", "done"):
+            box = leg.sudo().container_id
+            if not (box._ready_for_port() if box else booking.state in ("closed", "shipped", "done")):
                 raise UserError(
-                    f"The container of {booking.name} is not closed yet, so it cannot be at the port. "
+                    f"{box.name or booking.name}: the container is not loaded and closed yet, so it cannot be at the port. "
                     "If only the empty container has arrived, press Done on that line and keep the trip open. "
                     "If another truck takes the loaded container, remove that line first.")
         todo.action_done()
@@ -287,7 +303,7 @@ class UfiTrip(models.Model):
         self.charge_ids.unlink()
         self.env["ufi.yard.stay"].search([("source_trip_id", "in", self.ids), ("state", "=", "expected")]).write(
             {"state": "cancel"})
-        self.write({"state": "cancel"})
+        self.write({"state": "cancel", "empty_charged": False})
 
     def action_reset(self):
         self.write({"state": "draft"})
@@ -300,19 +316,25 @@ class UfiTrip(models.Model):
                 line.charge_id = Charge._create_for(service, line.partner_id, line.charge,
                                                     vehicle=line.vehicle_id, trip=rec, booking=rec.booking_id or None)
             if rec.trip_type == "drayage":
-                rec._charge_drayage(rec.booking_id, rec.customer_charge)
+                rec._charge_drayage(rec.booking_id, rec.customer_charge, "2_loaded")
                 if rec.drayage_pattern == "combined":
                     # its cars are not known yet: the line waits until that container is closed
                     if rec.sudo().empty_booking_id.state in ("closed", "shipped", "done"):
-                        rec._charge_drayage(rec.empty_booking_id, rec.empty_customer_charge)
+                        rec._charge_drayage(rec.empty_booking_id, rec.empty_customer_charge, "1_empty")
 
-    def _charge_drayage(self, booking, amount):
+    def _charge_drayage(self, booking, amount, leg_type):
         self.ensure_one()
         if not booking or not amount:
             return
-        done = self.charge_ids.filtered(lambda c: c.service_type == "drayage" and c.booking_id == booking)
-        if not done:
-            booking._split_charge("drayage", amount, trip=self)
+        # both containers of a combined trip can be on one booking, so the empty one has its own flag
+        if leg_type == "1_empty":
+            if self.empty_charged:
+                return
+            self.empty_charged = True
+        elif self.charge_ids.filtered(lambda c: c.service_type == "drayage" and c.booking_id == booking):
+            return
+        box = self.leg_ids.filtered(lambda l: l.leg_type == leg_type and l.booking_id == booking).container_id[:1]
+        booking._split_charge("drayage", amount, trip=self, container=box)
 
     # ------------------------------------------------------------------
     def _cost_per_vehicle(self):
@@ -429,6 +451,9 @@ class UfiTripLeg(models.Model):
     _order = "trip_id, sequence, leg_type, id"
 
     trip_id = fields.Many2one("ufi.trip", required=True, ondelete="cascade", index=True)
+    container_id = fields.Many2one("ufi.booking.container", "Container", index=True,
+                                   domain="[('booking_id', '=', booking_id)]",
+                                   help="Which container of the booking this truck moves.")
     sequence = fields.Integer(default=10)
     leg_type = fields.Selection([("1_empty", "Empty container to the yard"),
                                  ("2_loaded", "Loaded container to the port")], "Move", required=True)
@@ -460,21 +485,48 @@ class UfiTripLeg(models.Model):
             rec.cutoff_risk = bool(rec.leg_type == "2_loaded" and rec.state != "done" and rec.cutoff
                                    and (rec.cutoff - now).total_seconds() < days * 86400)
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        legs = super().create(vals_list)
+        legs._fill_container()
+        return legs
+
+    def _fill_container(self):
+        """Choose the container when nobody did: the trip's own one, else the booking's next one."""
+        for leg in self.filtered(lambda l: l.booking_id and not l.container_id):
+            booking = leg.sudo().booking_id
+            combined = leg.trip_id.drayage_pattern == "combined"
+            same = (leg.trip_id.leg_ids - leg).sudo().container_id.filtered(lambda c: c.booking_id == booking)
+            if same and not combined:
+                leg.container_id = same[:1]
+            else:
+                leg.container_id = booking._next_container(leg.leg_type, planned=combined, skip_legs=leg, skip=same)
+            if leg.container_id.container_number and not leg.container_number:
+                leg.container_number = leg.container_id.container_number
+
+    @api.onchange("container_id")
+    def _onchange_container(self):
+        self.container_number = self.container_id.container_number
+
     def action_done(self):
+        for leg in self:
+            if leg.booking_id.container_count > 1 and not leg.container_id:
+                raise UserError(f"{leg.trip_id.name}: choose which container of {leg.booking_id.name} this is.")
         self.write({"state": "done", "date": fields.Datetime.now()})
-        # the booking learns when the empty arrived and when the loaded container went back (demurrage clock)
+        # the container and its booking learn when the empty arrived and when it went back loaded (demurrage clock)
         today = fields.Date.context_today(self)
         for leg in self.filtered("booking_id"):
-            booking = leg.sudo().booking_id
+            box, booking = leg.sudo().container_id, leg.sudo().booking_id
             vals = {}
-            if leg.container_number and not booking.container_number:
+            if leg.container_number and not box.container_number:
                 vals["container_number"] = leg.container_number
-            if leg.leg_type == "1_empty" and not booking.container_out_date:
-                vals["container_out_date"] = today
-            if leg.leg_type == "2_loaded" and not booking.container_return_date:
-                vals["container_return_date"] = today
-            if vals:
-                booking.write(vals)
-            what = ("Empty container arrived at the yard" if leg.leg_type == "1_empty"
-                    else "Loaded container returned to the port")
-            booking.message_post(body=f"{what}{' (' + leg.container_number + ')' if leg.container_number else ''}.")
+            elif box.container_number and not leg.container_number:
+                leg.container_number = box.container_number
+            field = "empty_in_date" if leg.leg_type == "1_empty" else "returned_date"
+            if not box[field]:
+                vals[field] = today
+            if box and vals:
+                box.write(vals)
+            what = ("Empty container received in the yard" if leg.leg_type == "1_empty"
+                    else "Loaded container taken to the port")
+            booking.message_post(body=f"{what}: {box.name or leg.container_number or '-'}.")

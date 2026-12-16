@@ -393,7 +393,11 @@ class UfiTripUi(models.Model):
         now = fields.Datetime.now()
         for rec in self:
             rec.type_color = TRIP_COLORS.get(rec.trip_type, 0)
-            rec.is_late = rec.state in ("planned", "picked_up", "on_way") and bool(rec.date_end) and rec.date_end < now
+            end = rec.date_end
+            if rec.trip_type == "drayage" and rec.drayage_pattern != "combined" \
+                    and rec.leg_ids.filtered(lambda l: l.leg_type == "1_empty" and l.state == "done"):
+                end = rec.sudo().booking_id.cutoff  # the empty is in; the loaded container must make the cut-off
+            rec.is_late = rec.state in ("planned", "picked_up", "on_way") and bool(end) and end < now
 
 
 class UfiYardStayUi(models.Model):

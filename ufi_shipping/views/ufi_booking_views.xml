@@ -122,6 +122,8 @@
                                 <div class="o_ufi_ginputs">
                                     <label for="carrier_reference" string="Carrier booking number"/>
                                     <field name="carrier_reference" placeholder="e.g. MAEU123456"/>
+                                    <label for="container_count" string="Number of containers" invisible="booking_type != 'container'"/>
+                                    <field name="container_count" invisible="booking_type != 'container'"/>
                                     <label for="cutoff" string="Cut-off"/>
                                     <field name="cutoff"/>
                                     <label for="carrier_cost" string="Shipping line's cost"/>
@@ -150,11 +152,30 @@
                         </div>
                         <div class="o_ufi_gstep">
                             <field name="guide_h3" nolabel="1" readonly="1"/>
-                            <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or container_out_date">
-                                <button name="action_guide_empty_arrived" type="object" string="Empty container arrived" icon="fa-check" class="btn-primary"
+                            <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or all_empty_arrived">
+                                <field name="all_empty_arrived" invisible="1"/>
+                                <div class="o_ufi_gcontainers w-100" invisible="container_count &lt; 2">
+                                    <field name="container_ids" nolabel="1">
+                                        <list editable="bottom" create="0" delete="0">
+                                            <field name="name" string="Container" readonly="1"/>
+                                            <field name="container_number" placeholder="Type when known"/>
+                                            <field name="drayage_info"/>
+                                            <field name="empty_in_date" readonly="1"/>
+                                            <button name="action_open_drayage" type="object" string="Truck" icon="fa-truck"
+                                                    groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                            <button name="action_empty_arrived" type="object" string="Received" icon="fa-check" invisible="empty_in_date"
+                                                    groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                        </list>
+                                    </field>
+                                </div>
+                                <button name="action_create_drayage" type="object" string="Plan a truck for each container" icon="fa-truck"
+                                        class="btn-primary" invisible="container_count &lt; 2"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_add_container" type="object" string="Add a container" icon="fa-cube"/>
+                                <button name="action_guide_empty_arrived" type="object" string="Empty container received in yard" icon="fa-check" class="btn-primary" invisible="container_count &gt; 1"
                                         confirm="Record that the empty container is at the yard today? This move is marked done on the drayage trip."/>
-                                <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count"/>
-                                <button name="action_create_drayage" type="object" string="Plan the truck" icon="fa-truck" invisible="drayage_count"
+                                <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count or container_count &gt; 1"/>
+                                <button name="action_create_drayage" type="object" string="Plan the truck" icon="fa-truck" invisible="drayage_count or container_count &gt; 1"
                                         groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
                             </div>
                         </div>
@@ -288,7 +309,7 @@
                             <field name="container_size"/>
                             <field name="depot"/>
                             <field name="release_number"/>
-                            <field name="container_count"/>
+                            <field name="container_count" readonly="state not in ('draft', 'open', 'vanning')"/>
                             <field name="container_number" readonly="container_count &gt; 1"/>
                             <field name="seal_number" readonly="container_count &gt; 1"/>
                             <field name="max_cars" readonly="container_count &gt; 1"/>
@@ -347,13 +368,21 @@
                                     <field name="demurrage_rate"/>
                                 </group>
                                 <group>
-                                    <field name="container_out_date"/>
-                                    <field name="container_return_date"/>
+                                    <field name="container_out_date" readonly="container_count &gt; 1"/>
+                                    <field name="container_return_date" readonly="container_count &gt; 1"/>
                                     <field name="container_days"/>
                                     <field name="free_days_left" decoration-danger="free_days_left &lt; 0"/>
                                     <field name="demurrage_charged"/>
                                 </group>
                             </group>
+                            <field name="container_ids" invisible="container_count &lt; 2">
+                                <list editable="bottom" create="0" delete="0">
+                                    <field name="name" string="Container" readonly="1"/>
+                                    <field name="empty_in_date"/>
+                                    <field name="returned_date"/>
+                                    <field name="days_used"/>
+                                </list>
+                            </field>
                         </page>
                         <page string="Customs and B/L" name="papers">
                             <group>

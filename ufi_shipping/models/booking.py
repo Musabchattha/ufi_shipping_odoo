@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from markupsafe import Markup
 
 from odoo import api, fields, models
@@ -151,11 +153,14 @@ class UfiBooking(models.Model):
                 ("ufi_booking_id", "=", rec.id), ("account_id", "=", account.id), ("parent_state", "=", "posted")])
             rec.wip_balance = sum(lines.mapped("balance"))
 
-    @api.depends("container_out_date", "container_return_date", "customer_free_days")
+    @api.depends("container_out_date", "container_return_date", "customer_free_days",
+                 "container_ids.empty_in_date", "container_ids.returned_date")
     def _compute_demurrage(self):
         today = fields.Date.context_today(self)
         for rec in self:
-            if rec.container_out_date:
+            if len(rec.container_ids) > 1:  # the container that is out longest
+                rec.container_days = max(rec.container_ids.mapped("days_used"))
+            elif rec.container_out_date:
                 end = rec.container_return_date or today
                 rec.container_days = max((end - rec.container_out_date).days, 0)
             else:
@@ -232,22 +237,24 @@ class UfiBooking(models.Model):
         self.ensure_one()
         return self.drayage_leg_ids.filtered(lambda l: l.leg_type == leg_type and l.trip_id.state != "cancel")
 
-    def _drayage_leg_vals(self, leg_type):
+    def _drayage_leg_vals(self, leg_type, container=None):
         self.ensure_one()
-        vals = {"leg_type": leg_type, "container_number": self.container_number}
+        container = container or self.env["ufi.booking.container"]
+        vals = {"leg_type": leg_type, "container_id": container.id, "container_number": container.container_number}
         if leg_type == "1_empty":
             vals.update(from_location=self.depot, to_location="Yard", release_number=self.release_number)
         else:
             vals.update(from_location="Yard", to_location=self.pol_id.name or "Port")
         return vals
 
-    def _create_drayage_trip(self, leg_types):
+    def _create_drayage_trip(self, leg_types, container=None):
         self.ensure_one()
         now = fields.Datetime.now()
+        container = container or self._next_container(leg_types[0])
         return self.env["ufi.trip"].create({
             "trip_type": "drayage", "booking_id": self.id,
-            "date_start": now, "date_end": max(self.cutoff or now, now),
-            "leg_ids": [(0, 0, dict(self._drayage_leg_vals(leg_type), sequence=10 * i))
+            "date_start": now, "date_end": now + timedelta(hours=4),
+            "leg_ids": [(0, 0, dict(self._drayage_leg_vals(leg_type, container), sequence=10 * i))
                         for i, leg_type in enumerate(leg_types, 1)],
         })
 
@@ -256,6 +263,10 @@ class UfiBooking(models.Model):
         self.ensure_one()
         if self.booking_type != "container":
             raise UserError("RoRo has no drayage.")
+        if self.container_count > 1:  # one truck per container
+            for box in self.container_ids.filtered(lambda c: not c.empty_in_date and not c._drayage_legs("1_empty")):
+                self._create_drayage_trip(["1_empty", "2_loaded"], box)
+            return self.action_ui_drayage()
         trips = self.drayage_trip_ids.filtered(lambda t: t.state != "cancel")
         trip = (trips.filtered(lambda t: t.state != "done") or trips)[:1]
         if not trip:
@@ -269,7 +280,8 @@ class UfiBooking(models.Model):
         combined = planned.trip_id.filtered(lambda t: t.drayage_pattern == "combined")[:1]
         action = {"type": "ir.actions.act_window", "res_model": "ufi.trip", "view_mode": "form",
                   "views": [[False, "form"]], "name": "Take to port, bring an empty back"}
-        if combined:
+        if combined and not self._next_container("2_loaded", planned=True).filtered(
+                lambda c: c not in planned.filtered(lambda l: l.trip_id.drayage_pattern == "combined").container_id):
             return dict(action, res_id=combined.id)
         return dict(action, context={"default_trip_type": "drayage", "default_drayage_pattern": "combined",
                                      "default_booking_id": self.id})
@@ -303,19 +315,17 @@ class UfiBooking(models.Model):
             rec._create_shipping_charges()
             rec._release_wip()
             if rec.booking_type == "container":
-                planned = rec._drayage_legs("2_loaded")
-                trip = rec.drayage_main_trip_ids.filtered(
-                    lambda t: t.drayage_pattern != "combined" and t.state not in ("done", "cancel"))[:1]
-                if trip and not planned:
-                    trip.leg_ids = [(0, 0, dict(rec._drayage_leg_vals("2_loaded"), sequence=20))]
-                if rec.container_count == 1:
+                for box in rec.container_ids.filtered("loaded_count"):
+                    planned, trip = box._drayage_legs("2_loaded"), box._own_trip()
+                    if trip and not planned:
+                        trip.leg_ids = [(0, 0, dict(rec._drayage_leg_vals("2_loaded", box), sequence=20))]
                     planned.filtered(lambda l: l.state != "done" and not l.container_number).write(
-                        {"container_number": rec.container_number})
+                        {"container_number": box.container_number})
             rec.state = "closed"
             # combined trips that brought this container: its cars are known now, so charge them
             for trip in rec.drayage_leg_ids.trip_id.filtered(
                     lambda t: t.state == "done" and t.drayage_pattern == "combined" and t.empty_booking_id == rec):
-                trip._charge_drayage(rec, trip.empty_customer_charge)
+                trip._charge_drayage(rec, trip.empty_customer_charge, "1_empty")
             rec._notify_customers(f"Your cars were loaded on booking {rec.name} (container {rec.container_number or '-'}).")
 
     bl_issued = fields.Boolean("B/L issued", copy=False, tracking=True)
@@ -418,7 +428,7 @@ class UfiBooking(models.Model):
                 Charge._create_for("doc_fee", line.partner_id, line.doc_fee, booking=rec)
                 line.charges_created = True
 
-    def _split_charge(self, service_type, amount, trip=None):
+    def _split_charge(self, service_type, amount, trip=None, container=None):
         """One charge for a whole-container customer, or split per loaded car in a shared container."""
         self.ensure_one()
         Charge = self.env["ufi.charge"]
@@ -426,6 +436,8 @@ class UfiBooking(models.Model):
         if whole and len(self.customer_line_ids) == 1:
             return Charge._create_for(service_type, whole.partner_id, amount, booking=self, trip=trip)
         cars = self.vehicle_ids.filtered("loaded") or self.vehicle_ids
+        if container and container.vehicle_ids:
+            cars = container.vehicle_ids.filtered("loaded") or container.vehicle_ids
         if not cars:
             raise UserError(f"Booking {self.name} has no cars to split the {service_type} charge over.")
         share = self.currency_id.round(amount / len(cars))
@@ -439,6 +451,8 @@ class UfiBooking(models.Model):
             if rec.demurrage_charged:
                 raise UserError("Demurrage is already charged for this booking.")
             days = rec.container_days - rec.customer_free_days
+            if len(rec.container_ids) > 1:  # every container has its own free days
+                days = sum(max(d - rec.customer_free_days, 0) for d in rec.container_ids.mapped("days_used"))
             if days <= 0 or not rec.demurrage_rate:
                 raise UserError("No demurrage to charge: free days are not used up, or no daily rate is set.")
             rec._split_charge("demurrage", days * rec.demurrage_rate)

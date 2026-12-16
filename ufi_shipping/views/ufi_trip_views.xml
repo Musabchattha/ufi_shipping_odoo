@@ -159,6 +159,7 @@
                                     <field name="sequence" widget="handle"/>
                                     <field name="leg_type"/>
                                     <field name="booking_id" readonly="1" column_invisible="parent.drayage_pattern != 'combined'"/>
+                                    <field name="container_id" options="{'no_create': True}"/>
                                     <field name="from_location"/>
                                     <field name="to_location"/>
                                     <field name="container_number"/>
