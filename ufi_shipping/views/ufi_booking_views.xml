@@ -577,7 +577,7 @@
         <field name="context">{'search_default_filling': 1, 'search_default_container': 1}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No container has free space</p>
-            <p>Book a container in Shipping &gt; Container bookings. It shows here until it is full or the cut-off passes.</p>
+            <p>Book a container in Purchases &gt; Container bookings. It shows here until it is full or the cut-off passes.</p>
         </field>
     </record>
     <record id="action_ufi_booking_eta" model="ir.actions.act_window">

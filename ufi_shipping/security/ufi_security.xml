@@ -75,7 +75,7 @@
         <field name="sequence">15</field>
         <field name="privilege_id" ref="privilege_ufi_management"/>
         <field name="comment">One person runs the whole flow: sales, transport, yard, shipping, invoices, vendor bills and
-            payments, month-end. Only UFI Settings stay with the Administrator.</field>
+            payments, month-end. Only Configuration stay with the Administrator.</field>
         <field name="implied_ids" eval="[Command.link(ref('group_ufi_sales')), Command.link(ref('group_ufi_operations')),
                                          Command.link(ref('group_ufi_yard')), Command.link(ref('group_ufi_accounts'))]"/>
     </record>

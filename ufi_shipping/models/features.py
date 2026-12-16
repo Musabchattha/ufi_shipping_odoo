@@ -132,7 +132,7 @@ class UfiAccrualWizard(models.TransientModel):
             else:
                 account = self._expense_account(stype)
             if not account:
-                raise UserError(f"Set the expense account on the '{stype}' service product first (UFI Settings > Service products).")
+                raise UserError(f"Set the expense account on the '{stype}' service product first (Sales > Services).")
             lines.append((0, 0, {"name": name, "account_id": account.id, "debit": amount, "credit": 0.0,
                                  "ufi_vehicle_id": car.id if car else False, "ufi_trip_id": trip.id if trip else False, "ufi_booking_id": booking.id}))
         total = sum(i[2] for i in items)

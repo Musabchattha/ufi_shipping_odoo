@@ -6,16 +6,7 @@
 
 The app adds 8 top menus, in the order a car moves. Each person sees only the menus for their role.
 
-| Menu | What is inside |
-|---|---|
-| Dashboard | Car journey board, overdue invoices (only invoices past their due date), free space, shipments by ETA, lines waiting over 30 days |
-| Sales | Customers, complaints (owner, category, SLA deadline, overdue alert), freight rates (read only) |
-| Vehicles | One board for the car's journey, plus a chassis search that includes closed cars |
-| Pickup & Transport | Auction pickups (PU-), truck trips (TRP-), drayage (DRY-), availability board, "My trips" for drivers |
-| Yard | Gate check-in by chassis, expected arrivals, cars in yard with the parking clock, inspections, repair jobs, ready for vanning |
-| Shipping | Container bookings, free space, ready for vanning, RoRo bookings, tracking by ETA |
-| Billing | Lines to invoice, invoicing by customer, booking or month, customer invoices, vendor bills, reports (profit per booking and car, WIP, truck and trip report) |
-| UFI Settings | Accounts and defaults, service products, rate sheet, ports, vessels, yards, car makes and models, vendors, trucks and drivers, complaint categories |
+See "Six menus (version 1.9)" below for what is in each menu.
 
 ### Main rules built in
 
@@ -34,13 +25,28 @@ The app adds 8 top menus, in the order a car moves. Each person sees only the me
 
 ### Main menu (version 1.2)
 
-UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, UFI Settings) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
+UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, Configuration) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
+
+### Six menus (version 1.9)
+
+Every screen is in one menu only. Older parts of this file may still name the menus from before.
+
+| Menu | What is in it |
+|---|---|
+| **Sales** | What we sell: customers, complaints, services, freight rates, invoices, customer payments |
+| **Purchases** | What we buy: container and RoRo bookings, auction pickups, truck trips, inspections, repairs, vendor bills, payments, vendors |
+| **Containers** | Where they are: by country, container board, drayage, free space, bills of lading, tracking by ETA |
+| **Cars & Parking** | Gate check-in, expected arrivals, cars in the yard, ready for vanning, all cars, chassis search |
+| **Reports** | Dashboard, profit, WIP, trucks, overdue invoices, month-end |
+| **Configuration** | Administrators only: accounts and defaults, ports, vessels, yards, car makes, trucks, drivers |
+
+Drivers see one menu, **My trips**.
 
 ### Destination country and container stages (version 1.8)
 
 * Every booking has a **Destination country**. It comes from the destination port, and choosing a country with one port fills the port. A country without its own port (Uganda through Mombasa) can be chosen by hand. Ports take their country from the first two letters of the port code.
-* **Shipping > Containers by country:** one line per country with the number of containers booked and how many are: empty at port (to collect), in yard for vanning, ready for drayage to port, loaded at port, sailed. Click a line to see those containers.
-* **Shipping > Container board:** the same containers as cards, in a column per stage. Stages follow from drayage, loading and sailing; nobody types them. Unconfirmed, finished and cancelled bookings are not counted.
+* **Containers > Containers by country:** one line per country with the number of containers booked and how many are: empty at port (to collect), in yard for vanning, ready for drayage to port, loaded at port, sailed. Click a line to see those containers.
+* **Containers > Container board:** the same containers as cards, in a column per stage. Stages follow from drayage, loading and sailing; nobody types them. Unconfirmed, finished and cancelled bookings are not counted.
 
 ### One booking number, several containers (version 1.7)
 
@@ -59,7 +65,7 @@ UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus
 
 ### One operator runs everything (version 1.4)
 
-* New role **Operator (does everything, one person)** in the user's access rights (UFI Shipping line). It can do every step: sales, transport, yard, shipping, customer invoices, vendor bills and payments, month-end. Only UFI Settings stay with the Administrator. **New users get this role automatically.**
+* New role **Operator (does everything, one person)** in the user's access rights (UFI Shipping line). It can do every step: sales, transport, yard, shipping, customer invoices, vendor bills and payments, month-end. Only Configuration stay with the Administrator. **New users get this role automatically.**
 * The operator may release a B/L before payment: the button asks first and the name is recorded on the booking.
 * The main menu starts with **Your work today**: what is waiting across all areas, in the order a car moves (new cars to collect, cars expected at the gate, cars to inspect, failed inspections to follow up, cars ready without a container, containers closing soon, B/L to issue, lines to invoice, draft invoices to confirm, vendor work not billed yet). Each line opens the list to work on.
 
@@ -94,7 +100,7 @@ The money menus are split so nobody wonders which side they are on:
 ### Main menu screen, re-inspection, help everywhere (version 1.3)
 
 * **Main menu screen:** opening the UFI Shipping app now shows a home screen. "Start here" buttons start each job of your role (register a car, plan a pickup, check a car in, record an inspection, book a container, invoice a customer, log a complaint; drivers see "My trips"). Under it, "How a car moves through UFI" shows the 8 steps of a car's journey, who does each one and how many cars wait there. Then one card per area with every list and a count of the work waiting. A box finds a car by chassis number. "Main menu" in the top bar comes back here.
-* **Re-inspection:** when an inspection fails, the inspection and the car show what to do: **Send to repair**, then **Book re-inspection**. The re-inspection is linked to the failed one (attempt 1, 2 ...), keeps the full history of the car, and the failed flag clears only when a re-inspection passes. It has its own fee and price, either copied from the failed one or set once in UFI Settings > Re-inspection, and its own line to invoice ("Re-inspection ... (attempt 2)").
+* **Re-inspection:** when an inspection fails, the inspection and the car show what to do: **Send to repair**, then **Book re-inspection**. The re-inspection is linked to the failed one (attempt 1, 2 ...), keeps the full history of the car, and the failed flag clears only when a re-inspection passes. It has its own fee and price, either copied from the failed one or set once in Configuration > Re-inspection, and its own line to invoice ("Re-inspection ... (attempt 2)").
 * **The app explains itself:** next-step notes now also on trips, yard stays, inspections and repairs; every list says what to do when it is empty ("No cars in the yard. Use Gate check-in when a car arrives.").
 
 ### Guided steps and new features (version 1.2)
@@ -115,7 +121,7 @@ The money menus are split so nobody wonders which side they are on:
 * **Boards (kanban)** for cars (by journey stage, with failed-inspection, repair, papers and days-in-yard badges), bookings (with a container space bar and cut-off countdown), trips (coloured by type, late trips flagged), cars in yard (by zone, with free days used), inspections and repair jobs.
 * **Forms** have buttons at the top that open related records: a car opens its trips, yard stays, inspections, repairs, lines to invoice, invoices, complaints and profit; a booking opens its cars, drayage, lines to invoice, invoices, vendor bills, profit and WIP; a customer opens cars, bookings, lines to invoice and complaints. Coloured banners and corner ribbons warn about failed inspections, open repairs, missing papers, cut-off soon or passed, B/L held and full containers.
 * **Lists** use coloured status badges, red/orange days, totals, and sensible default filters. Graph and pivot views are added for cars, bookings and lines to invoice.
-* **Sample data:** UFI Settings > Accounts and defaults > **Load sample data** fills a test database with made-up customers, 22 cars, 6 bookings, trips, inspections, repairs, complaints and lines to invoice. **Remove sample data** deletes exactly those records. No accounting entry is posted. Never use it on live.
+* **Sample data:** Configuration > Accounts and defaults > **Load sample data** fills a test database with made-up customers, 22 cars, 6 bookings, trips, inspections, repairs, complaints and lines to invoice. **Remove sample data** deletes exactly those records. No accounting entry is posted. Never use it on live.
 
 Screenshots are in [`docs/screenshots`](docs/screenshots).
 
@@ -131,7 +137,7 @@ Each step has a **Money** line that says what was posted, with links to the entr
 
 **Several containers and the B/L (1.5).** A booking can hold several containers. Each one has its own number, seal, size, places and cars. Press **Add a container** in step 4, and when you scan a car, pick the container it goes into. The cost (WIP) is shared over all places of the booking. The **B/L** (Shipping > Bills of lading) is now its own record and can cover any containers, including ones from different bookings with the same shipping line and destination. Make B/L, Issue B/L and Release B/L work for every container on it, and payment is checked across all of them. Existing bookings get one container line each, and existing B/L numbers become B/L records when the module is updated.
 
-**Made easier after a full scenario run (1.5.1).** One button sets up the WIP accounts (step 2, or UFI Settings; sample data does it too). The carrier bill and the customer invoices can be confirmed right on the booking. Add cars asks whether a new customer pays per car or for the whole container. Scanning refuses a car that is not in the yard yet. RoRo bookings get a receipt list in step 4 and can have a B/L. A booking can only be closed when the carrier bill is confirmed and every line is invoiced and confirmed. The vendor bill window looks up to today by default.
+**Made easier after a full scenario run (1.5.1).** One button sets up the WIP accounts (step 2, or Configuration; sample data does it too). The carrier bill and the customer invoices can be confirmed right on the booking. Add cars asks whether a new customer pays per car or for the whole container. Scanning refuses a car that is not in the yard yet. RoRo bookings get a receipt list in step 4 and can have a B/L. A booking can only be closed when the carrier bill is confirmed and every line is invoiced and confirmed. The vendor bill window looks up to today by default.
 
 **Fewer steps (1.5.2).** A whole booking now takes about 13 presses instead of about 24. Saving a booking with its carrier booking number confirms it. **Record carrier bill** makes and confirms the bill in one press, and sets up the WIP accounts the first time. Planning the drayage is no longer needed, because **Empty container arrived** does it. **Issue B/L** marks the export papers done and makes and issues the B/L for the booking's containers. **Sailed** records the container back at port. **Invoice customers** makes and confirms one invoice per customer. On a car, **Export papers ready** also makes it Ready for vanning. A truck trip finishes by itself when the last car is checked in at the gate, and **Delivered** finishes it in one press.
 
@@ -160,8 +166,8 @@ Custom apps like this one cannot be installed by uploading a file in Odoo Online
 2. **Turn on developer mode** in the test database: Settings > scroll to the bottom > **Activate the developer mode**.
 3. **Update the apps list:** Apps > **Update Apps List** > Update.
 4. **Install:** in Apps, remove the "Apps" filter, search **UFI Shipping**, and click **Activate**.
-5. **Set the accounts:** UFI Settings > Accounts and defaults. Choose the WIP account ("Shipment costs in progress"), freight cost account (500001), unused-space account, accrued costs account and the journal for WIP entries. Then click Save. Create the WIP and Accrued Costs accounts first in Accounting > Chart of Accounts if they do not exist yet.
-6. **Check the service products:** UFI Settings > Service products. Open each one and check the income account, expense account and taxes in the Accounting tab.
+5. **Set the accounts:** Configuration > Accounts and defaults. Choose the WIP account ("Shipment costs in progress"), freight cost account (500001), unused-space account, accrued costs account and the journal for WIP entries. Then click Save. Create the WIP and Accrued Costs accounts first in Accounting > Chart of Accounts if they do not exist yet.
+6. **Check the service products:** Sales > Services. Open each one and check the income account, expense account and taxes in the Accounting tab.
 7. **Give people their roles:** Settings > Users > open a user > **UFI Shipping** section. The roles are Sales, Operations, Drivers, Yard, Accounts and Management (Read only or Administrator).
 8. **Test** each request with the "Test" lines in the developer plan. Install on live only after the test database passes.
 

@@ -481,7 +481,7 @@ class UfiBooking(models.Model):
         drayage cost account. With `moves` (a bill confirmed after closing) only that bill is shared out."""
         for rec in self:
             if not rec._wip_accounts_ok():
-                rec.message_post(body="WIP accounts are not set in Settings, so no WIP release entry was made.")
+                rec.message_post(body="WIP accounts are not set in Configuration, so no WIP release entry was made.")
                 continue
             held = rec._wip_by_trip(moves)
             if not held:
@@ -622,7 +622,7 @@ class UfiBookingReports(models.Model):
     def action_open_wip_report(self):
         account = self.env.company.ufi_wip_account_id
         if not account:
-            raise UserError("Set the WIP account in Settings > UFI Shipping first.")
+            raise UserError("Set the WIP account in Configuration > Accounts and defaults first.")
         return {
             "type": "ir.actions.act_window", "name": "Shipment costs in progress (WIP)",
             "res_model": "account.move.line", "view_mode": "list,pivot",
@@ -657,7 +657,7 @@ class UfiBookingCarrierBill(models.Model):
             account = self.company_id.ufi_wip_account_id
             if not account:
                 raise UserError("The WIP accounts are not set yet. Press 'Set up WIP accounts' in step 2 of the "
-                                "booking (or in UFI Settings), then press Create carrier bill again.")
+                                "booking (or in Configuration), then press Create carrier bill again.")
             product = self.env["ufi.charge"]._find_product("freight", self.container_size)
             purchase_journal = self.env["account.journal"].search([
                 ("type", "=", "purchase"), ("company_id", "=", self.company_id.id)], limit=1)

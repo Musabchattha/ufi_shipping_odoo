@@ -1,7 +1,7 @@
 """Sample data so a new or test database does not show empty screens.
 
 Loaded automatically only when the database was created with demo data. On any other test database an
-administrator can load it, and remove it again, from UFI Settings > Accounts and defaults.
+administrator can load it, and remove it again, from Configuration > Accounts and defaults.
 Every sample record is remembered under the ir.model.data module "ufi_sample", which is how
 "Remove sample data" finds exactly these records and nothing else. No accounting entry is posted."""
 import logging

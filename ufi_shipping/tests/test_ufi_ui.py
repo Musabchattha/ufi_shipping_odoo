@@ -39,7 +39,10 @@ class TestUfiUi(AccountTestInvoicingCommon):
         home = self.env.ref("ufi_shipping.menu_ufi_home")
         self.assertEqual(app.action, home.action, "The app opens on the main menu cards")
         roots = app.child_id - home
-        self.assertEqual(len(roots), 9)
+        self.assertEqual(len(roots), 7, "Six menus, plus My trips for drivers")
+        leaves = self.env["ir.ui.menu"].search([("id", "child_of", app.id), ("id", "not in", (app | home).ids)])
+        actions = [m.action for m in leaves if m.action]
+        self.assertEqual(len(actions), len(set(actions)), "Every screen is in one place only")
 
         def visible_roots(group_xmlid):
             user = self.env["res.users"].create({
@@ -49,14 +52,15 @@ class TestUfiUi(AccountTestInvoicingCommon):
             visible = self.env["ir.ui.menu"].with_user(user)._visible_menu_ids()
             return set(roots.filtered(lambda m: m.id in visible).mapped("name"))
 
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_yard"), {"Yard"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_driver"), {"Pickup & Transport"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Dashboard", "Sales", "Purchases", "Accounting"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_yard"), {"Purchases", "Cars & Parking"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_driver"), {"My trips"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Sales", "Purchases", "Reports"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_operations"),
-                         {"Dashboard", "Vehicles", "Pickup & Transport", "Shipping"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_sales"), {"Dashboard", "Sales", "Vehicles"})
-        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_admin")), 9)
-        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 8)
+                         {"Purchases", "Containers", "Cars & Parking", "Reports"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_sales"), {"Sales", "Cars & Parking", "Reports"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_admin"), {
+            "Sales", "Purchases", "Containers", "Cars & Parking", "Reports", "Configuration"})
+        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 5)
 
     def test_install_hook_sets_accounts_and_tax(self):
         Account = self.env["account.account"]
@@ -97,10 +101,10 @@ class TestUfiUi(AccountTestInvoicingCommon):
         """The main menu shows one card per area the role can open, with counts of waiting work."""
         data = self.env["ufi.home"].get_menu()
         names = [a["name"] for a in data["areas"]]
-        self.assertEqual(names[0], "Dashboard")
-        self.assertEqual(len(names), 9)
-        yard = next(a for a in data["areas"] if a["name"] == "Yard")
-        insp = next(i for i in yard["items"] if i["name"] == "Inspections")
+        self.assertEqual([n for n in names if n != "My trips"], [
+            "Sales", "Purchases", "Containers", "Cars & Parking", "Reports", "Configuration"])
+        purchases = next(a for a in data["areas"] if a["name"] == "Purchases")
+        insp = next(i for i in purchases["items"] if i["name"].endswith("Inspections"))
         self.assertIsInstance(insp["count"], int)
         self.assertTrue(all(i["action_id"] for a in data["areas"] for i in a["items"]))
         driver = self.env["res.users"].create({
@@ -108,7 +112,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
             "group_ids": [Command.set([self.env.ref("ufi_shipping.group_ufi_driver").id])],
             "company_id": self.env.company.id, "company_ids": [Command.set(self.env.company.ids)]})
         data = self.env["ufi.home"].with_user(driver).get_menu()
-        self.assertEqual([a["name"] for a in data["areas"]], ["Pickup & Transport"])
+        self.assertEqual([a["name"] for a in data["areas"]], ["My trips"])
         self.assertEqual([i["name"] for i in data["areas"][0]["items"]], ["My trips"])
 
     def test_reinspection_after_failure(self):
@@ -263,7 +267,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         roots = self.env.ref("ufi_shipping.menu_ufi_root").child_id
         visible = set(self.env["ir.ui.menu"].with_user(op)._visible_menu_ids())
         names = set(roots.filtered(lambda m: m.id in visible).mapped("name"))
-        self.assertEqual(names, set(roots.mapped("name")) - {"UFI Settings"})
+        self.assertEqual(names, set(roots.mapped("name")) - {"Configuration", "My trips"})
         data = self.env["ufi.home"].with_user(op).get_menu()
         labels = {s["label"] for s in data["starts"]}
         self.assertTrue({"Register a new car", "Book a container", "Check a car in at the gate",

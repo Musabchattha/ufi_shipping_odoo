@@ -204,7 +204,7 @@
         </field>
     </record>
     <record id="action_ufi_service_products" model="ir.actions.act_window">
-        <field name="name">Service products</field>
+        <field name="name">Services</field>
         <field name="res_model">product.template</field>
         <field name="view_mode">list,form</field>
         <field name="domain">[('ufi_service_type', '!=', False)]</field>

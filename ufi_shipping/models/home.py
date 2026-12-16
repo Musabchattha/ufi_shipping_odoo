@@ -6,23 +6,21 @@ from odoo import api, fields, models
 
 # Look of each area card, keyed by the menu's xml id.
 AREAS = {
-    "menu_ufi_dashboard": ("fa-tachometer", "blue", "Today's numbers, alerts and open containers"),
-    "menu_ufi_sales": ("fa-handshake-o", "purple", "Customer side: customers, complaints, invoices and payments"),
-    "menu_ufi_vehicles": ("fa-car", "teal", "Every car and where it is in its journey"),
-    "menu_ufi_transport": ("fa-truck", "orange", "Auction pickups, truck trips and drayage"),
-    "menu_ufi_yard": ("fa-map-marker", "green", "Gate, parking, inspection and repair"),
-    "menu_ufi_shipping": ("fa-ship", "blue", "Container bookings, vanning, RoRo and tracking"),
-    "menu_ufi_purchases": ("fa-shopping-cart", "orange", "Supplier side: vendor bills, payments and work not billed yet"),
-    "menu_ufi_billing": ("fa-calculator", "red", "Month-end accruals, loans and profit / WIP reports"),
-    "menu_ufi_settings": ("fa-cogs", "grey", "Accounts, rates, ports, yards, fleet and lists"),
+    "menu_ufi_mytrips": ("fa-truck", "orange", "Your trips and the cars or containers to move"),
+    "menu_ufi_sales": ("fa-handshake-o", "purple", "What we sell: customers, services, rates, invoices and payments"),
+    "menu_ufi_purchases": ("fa-shopping-cart", "orange",
+                           "What we buy: container bookings, transport, inspections, repairs and vendor bills"),
+    "menu_ufi_containers": ("fa-cube", "blue", "Where every container is: at port, in yard, loaded, sailed"),
+    "menu_ufi_parking": ("fa-car", "green", "Gate, parking, and every car in its journey"),
+    "menu_ufi_reports": ("fa-line-chart", "teal", "Today's numbers, profit, late money and month-end"),
+    "menu_ufi_settings": ("fa-cogs", "grey", "Accounts, ports, yards, fleet and lists"),
 }
 
 # Counts shown next to a menu (model, domain): work that is waiting, not totals.
 COUNTS = {
-    "menu_ufi_dashboard_journey": ("ufi.vehicle", [("state", "!=", "closed")]),
     "menu_ufi_vehicles_board": ("ufi.vehicle", [("state", "!=", "closed")]),
     "menu_ufi_sales_complaints": ("ufi.complaint", [("stage", "in", ("new", "in_progress"))]),
-    "menu_ufi_transport_mine": ("ufi.trip", [("driver_id.user_id", "=", "uid"), ("state", "not in", ("done", "cancel"))]),
+    "menu_ufi_mytrips": ("ufi.trip", [("driver_id.user_id", "=", "uid"), ("state", "not in", ("done", "cancel"))]),
     "menu_ufi_transport_pickup": ("ufi.trip", [("trip_type", "=", "pickup"), ("state", "not in", ("done", "cancel"))]),
     "menu_ufi_transport_trips": ("ufi.trip", [("trip_type", "=", "truck"), ("state", "not in", ("done", "cancel"))]),
     "menu_ufi_transport_drayage": ("ufi.trip", [("trip_type", "=", "drayage"), ("state", "not in", ("done", "cancel"))]),
@@ -31,7 +29,6 @@ COUNTS = {
     "menu_ufi_yard_inspections": ("ufi.inspection", [("result", "=", "pending")]),
     "menu_ufi_yard_repairs": ("ufi.repair", [("state", "in", ("draft", "in_progress"))]),
     "menu_ufi_yard_ready": ("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False)]),
-    "menu_ufi_shipping_ready": ("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False)]),
     "menu_ufi_shipping_bookings": ("ufi.booking", [("state", "not in", ("done", "cancel"))]),
     "menu_ufi_shipping_board": ("ufi.booking.container", [("stage", "in", ("to_collect", "in_yard", "ready", "at_port"))]),
     "menu_ufi_shipping_free": ("ufi.booking", [("state", "in", ("open", "vanning")), ("booking_type", "=", "container"),
@@ -199,6 +196,9 @@ class UfiHome(models.AbstractModel):
             if area.id not in visible or key == "menu_ufi_home":
                 continue
             items = leaves(area)
+            if area.action:  # a menu that opens its screen directly
+                items.insert(0, {"id": area.id, "name": area.name, "action_id": area.action.id,
+                                 "count": self._count(key), "hint": COUNT_HINT.get(COUNTS.get(key, ("",))[0], "")})
             if not items:
                 continue
             icon, tone, text = AREAS.get(key, ("fa-folder-open-o", "grey", ""))

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- One main app "UFI Shipping"; its 8 menus, in the order a car moves, are shown by role (P3.2). -->
+    <!-- One main app "UFI Shipping"; its 6 menus are shown by role (P3.2). Every screen is in one place only. -->
     <menuitem id="menu_ufi_root" name="UFI Shipping" sequence="5" action="action_ufi_home"
               web_icon="ufi_shipping,static/description/icon.png"
               groups="group_ufi_sales,group_ufi_operations,group_ufi_driver,group_ufi_yard,group_ufi_accounts,group_ufi_management,group_ufi_admin"/>
@@ -9,118 +9,128 @@
     <menuitem id="menu_ufi_home" name="Main menu" sequence="0" parent="menu_ufi_root" action="action_ufi_home"
               groups="group_ufi_sales,group_ufi_operations,group_ufi_driver,group_ufi_yard,group_ufi_accounts,group_ufi_management,group_ufi_admin"/>
 
-    <!-- 1. Dashboard -->
-    <menuitem id="menu_ufi_dashboard" name="Dashboard" sequence="1" parent="menu_ufi_root"
-              groups="group_ufi_sales,group_ufi_operations,group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_dashboard_overview" name="Overview" parent="menu_ufi_dashboard" action="action_ufi_dashboard" sequence="0"/>
-    <menuitem id="menu_ufi_dashboard_journey" name="Car journey" parent="menu_ufi_dashboard" action="action_ufi_vehicle" sequence="1"/>
-    <menuitem id="menu_ufi_dashboard_overdue" name="Overdue invoices" parent="menu_ufi_dashboard" action="action_ufi_overdue_invoices" sequence="2"
-              groups="group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_dashboard_free" name="Free space" parent="menu_ufi_dashboard" action="action_ufi_booking_free_space" sequence="3"/>
-    <menuitem id="menu_ufi_dashboard_eta" name="Shipments by ETA" parent="menu_ufi_dashboard" action="action_ufi_booking_eta" sequence="4"/>
-    <menuitem id="menu_ufi_dashboard_old" name="Lines waiting over 30 days" parent="menu_ufi_dashboard" action="action_ufi_charge_old" sequence="5"
-              groups="group_ufi_accounts,group_ufi_management"/>
-
-    <!-- 2. Sales: everything on the customer side (customers, what we bill them, what they pay) -->
-    <menuitem id="menu_ufi_sales" name="Sales" sequence="2" parent="menu_ufi_root"
-              groups="group_ufi_sales,group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_sales_cust_root" name="Customers" parent="menu_ufi_sales" sequence="1"
-              groups="group_ufi_sales,group_ufi_management"/>
-    <menuitem id="menu_ufi_sales_customers" name="Customers" parent="menu_ufi_sales_cust_root" action="action_ufi_customers" sequence="1"/>
-    <menuitem id="menu_ufi_sales_complaints" name="Complaints" parent="menu_ufi_sales_cust_root" action="action_ufi_complaint" sequence="2"/>
-    <menuitem id="menu_ufi_sales_rates" name="Freight rates (view)" parent="menu_ufi_sales_cust_root" action="action_ufi_rate_sheet" sequence="3"/>
-    <menuitem id="menu_ufi_sales_invoicing" name="Customer invoicing" parent="menu_ufi_sales" sequence="2"
-              groups="group_ufi_accounts,group_ufi_management"/>
-
-    <!-- 3. Vehicles -->
-    <menuitem id="menu_ufi_vehicles" name="Vehicles" sequence="3" parent="menu_ufi_root"
-              groups="group_ufi_sales,group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_vehicles_board" name="Car journey board" parent="menu_ufi_vehicles" action="action_ufi_vehicle" sequence="1"/>
-    <menuitem id="menu_ufi_vehicles_search" name="Chassis search" parent="menu_ufi_vehicles" action="action_ufi_vehicle_search" sequence="2"/>
-
-    <!-- 4. Pickup and Transport -->
-    <menuitem id="menu_ufi_transport" name="Pickup &amp; Transport" sequence="4" parent="menu_ufi_root"
-              groups="group_ufi_operations,group_ufi_driver,group_ufi_management"/>
-    <menuitem id="menu_ufi_transport_mine" name="My trips" parent="menu_ufi_transport" action="action_ufi_trip_mine" sequence="1"
+    <!-- Drivers only: one button to their own trips -->
+    <menuitem id="menu_ufi_mytrips" name="My trips" parent="menu_ufi_root" sequence="1" action="action_ufi_trip_mine"
               groups="group_ufi_driver"/>
-    <menuitem id="menu_ufi_transport_pickup" name="Auction pickups" parent="menu_ufi_transport" action="action_ufi_trip_pickup" sequence="2"
-              groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_transport_trips" name="Truck trips" parent="menu_ufi_transport" action="action_ufi_trip" sequence="3"
-              groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_transport_drayage" name="Drayage" parent="menu_ufi_transport" action="action_ufi_trip_drayage" sequence="4"
-              groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_transport_board" name="Availability board" parent="menu_ufi_transport" action="action_ufi_trip_availability" sequence="5"
-              groups="group_ufi_operations,group_ufi_management"/>
 
-    <!-- 5. Yard -->
-    <menuitem id="menu_ufi_yard" name="Yard" sequence="5" parent="menu_ufi_root"
-              groups="group_ufi_yard,group_ufi_management"/>
-    <menuitem id="menu_ufi_yard_checkin" name="Gate check-in" parent="menu_ufi_yard" action="action_ufi_yard_checkin" sequence="1"/>
-    <menuitem id="menu_ufi_yard_expected" name="Expected arrivals" parent="menu_ufi_yard" action="action_ufi_yard_expected" sequence="2"/>
-    <menuitem id="menu_ufi_yard_parked" name="Cars in yard" parent="menu_ufi_yard" action="action_ufi_yard_parked" sequence="3"/>
-    <menuitem id="menu_ufi_yard_inspections" name="Inspections" parent="menu_ufi_yard" action="action_ufi_inspection" sequence="4"/>
-    <menuitem id="menu_ufi_yard_repairs" name="Repair jobs" parent="menu_ufi_yard" action="action_ufi_repair" sequence="5"/>
-    <menuitem id="menu_ufi_yard_ready" name="Ready for vanning" parent="menu_ufi_yard" action="action_ufi_vehicle_ready" sequence="6"/>
-
-    <!-- 6. Shipping -->
-    <menuitem id="menu_ufi_shipping" name="Shipping" sequence="6" parent="menu_ufi_root"
-              groups="group_ufi_operations,group_ufi_management"/>
-    <menuitem id="menu_ufi_shipping_bookings" name="Container bookings" parent="menu_ufi_shipping" action="action_ufi_booking" sequence="1"/>
-    <menuitem id="menu_ufi_shipping_country" name="Containers by country" parent="menu_ufi_shipping" action="action_ufi_destination_report" sequence="1"/>
-    <menuitem id="menu_ufi_shipping_board" name="Container board" parent="menu_ufi_shipping" action="action_ufi_container_board" sequence="1"/>
-    <menuitem id="menu_ufi_shipping_free" name="Free space" parent="menu_ufi_shipping" action="action_ufi_booking_free_space" sequence="2"/>
-    <menuitem id="menu_ufi_shipping_ready" name="Ready for vanning" parent="menu_ufi_shipping" action="action_ufi_vehicle_ready" sequence="3"/>
-    <menuitem id="menu_ufi_shipping_bl" name="Bills of lading" parent="menu_ufi_shipping" action="action_ufi_bl" sequence="3"/>
-    <menuitem id="menu_ufi_shipping_roro" name="RoRo bookings" parent="menu_ufi_shipping" action="action_ufi_booking_roro" sequence="4"/>
-    <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_shipping" action="action_ufi_booking_eta" sequence="5"/>
-
-    <!-- Customer invoicing lives under Sales -->
-    <menuitem id="menu_ufi_billing_charges" name="Lines to invoice" parent="menu_ufi_sales_invoicing" action="action_ufi_charge" sequence="1"/>
-    <menuitem id="menu_ufi_billing_wizard" name="Invoice a customer / booking / month" parent="menu_ufi_sales_invoicing" action="action_ufi_charge_invoice_wizard" sequence="2"
+    <!-- 1. Sales: what we sell to customers, and getting paid for it -->
+    <menuitem id="menu_ufi_sales" name="Sales" parent="menu_ufi_root" sequence="2"/>
+    <menuitem id="menu_ufi_sales_cust_root" name="Customers" parent="menu_ufi_sales" sequence="1"/>
+    <menuitem id="menu_ufi_sales_customers" name="Customers" parent="menu_ufi_sales_cust_root" sequence="1" action="action_ufi_customers"
+              groups="group_ufi_sales,group_ufi_management"/>
+    <menuitem id="menu_ufi_sales_complaints" name="Complaints" parent="menu_ufi_sales_cust_root" sequence="2" action="action_ufi_complaint"
+              groups="group_ufi_sales,group_ufi_management"/>
+    <menuitem id="menu_ufi_sales_services_root" name="What we sell" parent="menu_ufi_sales" sequence="2"/>
+    <menuitem id="menu_ufi_sales_services" name="Services" parent="menu_ufi_sales_services_root" sequence="1" action="action_ufi_service_products"
+              groups="group_ufi_sales,group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_sales_rates" name="Freight rates" parent="menu_ufi_sales_services_root" sequence="2" action="action_ufi_rate_sheet"
+              groups="group_ufi_sales,group_ufi_management"/>
+    <menuitem id="menu_ufi_sales_invoicing" name="Customer invoicing" parent="menu_ufi_sales" sequence="3"/>
+    <menuitem id="menu_ufi_billing_charges" name="Lines to invoice" parent="menu_ufi_sales_invoicing" sequence="1" action="action_ufi_charge"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_wizard" name="Invoice a customer / booking / month" parent="menu_ufi_sales_invoicing" sequence="2" action="action_ufi_charge_invoice_wizard"
               groups="group_ufi_accounts"/>
-    <menuitem id="menu_ufi_billing_invoices" name="Customer invoices" parent="menu_ufi_sales_invoicing" action="action_ufi_customer_invoices" sequence="3"/>
-    <menuitem id="menu_ufi_sales_payments" name="Customer payments" parent="menu_ufi_sales_invoicing" action="account.action_account_payments" sequence="4"/>
-    <menuitem id="menu_ufi_billing_recycle" name="Recycle fee refunds" parent="menu_ufi_sales_invoicing" action="action_ufi_recycle" sequence="5"/>
-
-    <!-- 7. Purchases: everything on the supplier side (what vendors bill us, what we pay them) -->
-    <menuitem id="menu_ufi_purchases" name="Purchases" sequence="7" parent="menu_ufi_root"
+    <menuitem id="menu_ufi_billing_invoices" name="Customer invoices" parent="menu_ufi_sales_invoicing" sequence="3" action="action_ufi_customer_invoices"
               groups="group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_purchases_bills" name="Vendor bills" parent="menu_ufi_purchases" sequence="1"/>
-    <menuitem id="menu_ufi_billing_vendor_bill" name="Create vendor bill from work done" parent="menu_ufi_purchases_bills"
-              action="action_ufi_vendor_bill_wizard" sequence="1" groups="group_ufi_accounts,group_ufi_admin"/>
-    <menuitem id="menu_ufi_billing_bills" name="Vendor bills" parent="menu_ufi_purchases_bills" action="action_ufi_vendor_bills" sequence="2"/>
-    <menuitem id="menu_ufi_purchases_payments" name="Vendor payments" parent="menu_ufi_purchases_bills" action="account.action_account_payments_payable" sequence="3"/>
-    <menuitem id="menu_ufi_billing_matching" name="Not billed yet" parent="menu_ufi_purchases" sequence="2"/>
-    <menuitem id="menu_ufi_billing_match_insp" name="Inspections without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_inspection_unbilled" sequence="1"/>
-    <menuitem id="menu_ufi_billing_match_repair" name="Repairs without a vendor bill" parent="menu_ufi_billing_matching" action="action_ufi_repair_unbilled" sequence="2"/>
-    <menuitem id="menu_ufi_purchases_vendors_root" name="Vendors" parent="menu_ufi_purchases" sequence="3"/>
-    <menuitem id="menu_ufi_purchases_vendors" name="Vendors, shipping lines and auction houses" parent="menu_ufi_purchases_vendors_root" action="action_ufi_vendors" sequence="1"/>
-
-    <!-- 8. Accounting: month-end and reports (neither sales nor purchases) -->
-    <menuitem id="menu_ufi_billing" name="Accounting" sequence="8" parent="menu_ufi_root"
+    <menuitem id="menu_ufi_sales_payments" name="Customer payments" parent="menu_ufi_sales_invoicing" sequence="4" action="account.action_account_payments"
               groups="group_ufi_accounts,group_ufi_management"/>
-    <menuitem id="menu_ufi_billing_monthend" name="Month-end" parent="menu_ufi_billing" sequence="1"/>
-    <menuitem id="menu_ufi_billing_accruals" name="Month-end accruals" parent="menu_ufi_billing_monthend" action="action_ufi_accrual_wizard" sequence="1"
+    <menuitem id="menu_ufi_billing_recycle" name="Recycle fee refunds" parent="menu_ufi_sales_invoicing" sequence="5" action="action_ufi_recycle"
+              groups="group_ufi_accounts,group_ufi_management"/>
+
+    <!-- 2. Purchases: everything we book with a vendor, and paying for it -->
+    <menuitem id="menu_ufi_purchases" name="Purchases" parent="menu_ufi_root" sequence="3"/>
+    <menuitem id="menu_ufi_purchases_book" name="Book with a shipping line" parent="menu_ufi_purchases" sequence="1"/>
+    <menuitem id="menu_ufi_shipping_bookings" name="Container bookings" parent="menu_ufi_purchases_book" sequence="1" action="action_ufi_booking"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_roro" name="RoRo bookings" parent="menu_ufi_purchases_book" sequence="2" action="action_ufi_booking_roro"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_transport" name="Transport" parent="menu_ufi_purchases" sequence="2"/>
+    <menuitem id="menu_ufi_transport_pickup" name="Auction pickups" parent="menu_ufi_purchases_transport" sequence="1" action="action_ufi_trip_pickup"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_transport_trips" name="Truck trips" parent="menu_ufi_purchases_transport" sequence="2" action="action_ufi_trip"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_transport_board" name="Truck and driver calendar" parent="menu_ufi_purchases_transport" sequence="3" action="action_ufi_trip_availability"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_carwork" name="Work on cars" parent="menu_ufi_purchases" sequence="3"/>
+    <menuitem id="menu_ufi_yard_inspections" name="Inspections" parent="menu_ufi_purchases_carwork" sequence="1" action="action_ufi_inspection"
+              groups="group_ufi_operations,group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_yard_repairs" name="Repair jobs" parent="menu_ufi_purchases_carwork" sequence="2" action="action_ufi_repair"
+              groups="group_ufi_operations,group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_bills" name="Vendor bills" parent="menu_ufi_purchases" sequence="4"/>
+    <menuitem id="menu_ufi_billing_vendor_bill" name="Create vendor bill from work done" parent="menu_ufi_purchases_bills" sequence="1" action="action_ufi_vendor_bill_wizard"
               groups="group_ufi_accounts,group_ufi_admin"/>
-    <menuitem id="menu_ufi_billing_loans" name="Group loans" parent="menu_ufi_billing_monthend" action="action_ufi_group_loans" sequence="3"/>
-    <menuitem id="menu_ufi_billing_reports" name="Reports" parent="menu_ufi_billing" sequence="2"/>
-    <menuitem id="menu_ufi_billing_profit" name="Profit per booking and car" parent="menu_ufi_billing_reports" action="action_ufi_profit_report" sequence="1"/>
-    <menuitem id="menu_ufi_billing_wip" name="Shipment costs in progress (WIP)" parent="menu_ufi_billing_reports" action="action_ufi_wip_report" sequence="2"/>
-    <menuitem id="menu_ufi_billing_trucks" name="Truck and trip report" parent="menu_ufi_billing_reports" action="action_ufi_trip_profit" sequence="3"/>
+    <menuitem id="menu_ufi_billing_bills" name="Vendor bills" parent="menu_ufi_purchases_bills" sequence="2" action="action_ufi_vendor_bills"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_payments" name="Vendor payments" parent="menu_ufi_purchases_bills" sequence="3" action="account.action_account_payments_payable"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_match_insp" name="Inspections not billed yet" parent="menu_ufi_purchases_bills" sequence="4" action="action_ufi_inspection_unbilled"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_match_repair" name="Repairs not billed yet" parent="menu_ufi_purchases_bills" sequence="5" action="action_ufi_repair_unbilled"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_purchases_vendors" name="Vendors, shipping lines and auction houses" parent="menu_ufi_purchases_bills" sequence="6" action="action_ufi_vendors"
+              groups="group_ufi_accounts,group_ufi_management"/>
 
-    <!-- 8. Settings (admins only) -->
-    <menuitem id="menu_ufi_settings" name="UFI Settings" sequence="9" parent="menu_ufi_root"
+    <!-- 3. Containers: where every container is, until it has arrived -->
+    <menuitem id="menu_ufi_containers" name="Containers" parent="menu_ufi_root" sequence="4"/>
+    <menuitem id="menu_ufi_shipping_country" name="Containers by country" parent="menu_ufi_containers" sequence="1" action="action_ufi_destination_report"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_board" name="Container board" parent="menu_ufi_containers" sequence="2" action="action_ufi_container_board"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_transport_drayage" name="Drayage" parent="menu_ufi_containers" sequence="3" action="action_ufi_trip_drayage"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_free" name="Free space" parent="menu_ufi_containers" sequence="4" action="action_ufi_booking_free_space"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_bl" name="Bills of lading" parent="menu_ufi_containers" sequence="5" action="action_ufi_bl"
+              groups="group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_shipping_eta" name="Tracking by ETA" parent="menu_ufi_containers" sequence="6" action="action_ufi_booking_eta"
+              groups="group_ufi_operations,group_ufi_management"/>
+
+    <!-- 4. Cars and Parking: every car, and the yard -->
+    <menuitem id="menu_ufi_parking" name="Cars &amp; Parking" parent="menu_ufi_root" sequence="5"/>
+    <menuitem id="menu_ufi_yard_checkin" name="Gate check-in" parent="menu_ufi_parking" sequence="1" action="action_ufi_yard_checkin"
+              groups="group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_yard_expected" name="Expected arrivals" parent="menu_ufi_parking" sequence="2" action="action_ufi_yard_expected"
+              groups="group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_yard_parked" name="Cars in the yard" parent="menu_ufi_parking" sequence="3" action="action_ufi_yard_parked"
+              groups="group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_yard_ready" name="Ready for vanning" parent="menu_ufi_parking" sequence="4" action="action_ufi_vehicle_ready"
+              groups="group_ufi_operations,group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_vehicles_board" name="All cars (journey board)" parent="menu_ufi_parking" sequence="5" action="action_ufi_vehicle"
+              groups="group_ufi_sales,group_ufi_operations,group_ufi_management"/>
+    <menuitem id="menu_ufi_vehicles_search" name="Chassis search" parent="menu_ufi_parking" sequence="6" action="action_ufi_vehicle_search"
+              groups="group_ufi_sales,group_ufi_operations,group_ufi_management"/>
+
+    <!-- 5. Reports: today's numbers, profit and month-end -->
+    <menuitem id="menu_ufi_reports" name="Reports" parent="menu_ufi_root" sequence="6"/>
+    <menuitem id="menu_ufi_dashboard_overview" name="Dashboard" parent="menu_ufi_reports" sequence="1" action="action_ufi_dashboard"
+              groups="group_ufi_sales,group_ufi_operations,group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_reports" name="Profit and costs" parent="menu_ufi_reports" sequence="2"/>
+    <menuitem id="menu_ufi_billing_profit" name="Profit per booking and car" parent="menu_ufi_billing_reports" sequence="1" action="action_ufi_profit_report"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_wip" name="Shipment costs in progress (WIP)" parent="menu_ufi_billing_reports" sequence="2" action="action_ufi_wip_report"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_trucks" name="Truck and trip report" parent="menu_ufi_billing_reports" sequence="3" action="action_ufi_trip_profit"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_reports_late" name="Late money" parent="menu_ufi_reports" sequence="3"/>
+    <menuitem id="menu_ufi_dashboard_overdue" name="Overdue invoices" parent="menu_ufi_reports_late" sequence="1" action="action_ufi_overdue_invoices"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_dashboard_old" name="Lines waiting over 30 days" parent="menu_ufi_reports_late" sequence="2" action="action_ufi_charge_old"
+              groups="group_ufi_accounts,group_ufi_management"/>
+    <menuitem id="menu_ufi_billing_monthend" name="Month-end" parent="menu_ufi_reports" sequence="4"/>
+    <menuitem id="menu_ufi_billing_accruals" name="Month-end accruals" parent="menu_ufi_billing_monthend" sequence="1" action="action_ufi_accrual_wizard"
+              groups="group_ufi_accounts,group_ufi_admin"/>
+    <menuitem id="menu_ufi_billing_loans" name="Group loans" parent="menu_ufi_billing_monthend" sequence="2" action="action_ufi_group_loans"
+              groups="group_ufi_accounts,group_ufi_management"/>
+
+    <!-- 6. Configuration (administrators only) -->
+    <menuitem id="menu_ufi_settings" name="Configuration" parent="menu_ufi_root" sequence="7"
               groups="group_ufi_admin"/>
-    <menuitem id="menu_ufi_settings_general" name="Accounts and defaults" parent="menu_ufi_settings" action="action_ufi_settings" sequence="1"/>
-    <menuitem id="menu_ufi_settings_services" name="Service products" parent="menu_ufi_settings" action="action_ufi_service_products" sequence="2"/>
-    <menuitem id="menu_ufi_settings_rates" name="Freight rate sheet" parent="menu_ufi_settings" action="action_ufi_rate_sheet" sequence="3"/>
-    <menuitem id="menu_ufi_settings_ports" name="Ports" parent="menu_ufi_settings" action="action_ufi_port" sequence="4"/>
-    <menuitem id="menu_ufi_settings_vessels" name="Vessels" parent="menu_ufi_settings" action="action_ufi_vessel" sequence="5"/>
-    <menuitem id="menu_ufi_settings_yards" name="Yards and zones" parent="menu_ufi_settings" action="action_ufi_yard" sequence="6"/>
-    <menuitem id="menu_ufi_settings_makes" name="Car makes and models" parent="menu_ufi_settings" action="action_ufi_car_make" sequence="7"/>
-    <menuitem id="menu_ufi_settings_vendors" name="Vendors, lines and auction houses" parent="menu_ufi_settings" action="action_ufi_vendors" sequence="8"/>
-    <menuitem id="menu_ufi_settings_fleet" name="Trucks and drivers" parent="menu_ufi_settings" sequence="9"/>
-    <menuitem id="menu_ufi_settings_units" name="Trucks, heads and trailers" parent="menu_ufi_settings_fleet" action="action_ufi_fleet_unit" sequence="1"/>
-    <menuitem id="menu_ufi_settings_drivers" name="Drivers" parent="menu_ufi_settings_fleet" action="action_ufi_driver" sequence="2"/>
-    <menuitem id="menu_ufi_settings_complaints" name="Complaint categories" parent="menu_ufi_settings" action="action_ufi_complaint_category" sequence="10"/>
+    <menuitem id="menu_ufi_settings_general" name="Accounts and defaults" parent="menu_ufi_settings" sequence="1" action="action_ufi_settings"/>
+    <menuitem id="menu_ufi_settings_ports" name="Ports" parent="menu_ufi_settings" sequence="2" action="action_ufi_port"/>
+    <menuitem id="menu_ufi_settings_vessels" name="Vessels" parent="menu_ufi_settings" sequence="3" action="action_ufi_vessel"/>
+    <menuitem id="menu_ufi_settings_yards" name="Yards and zones" parent="menu_ufi_settings" sequence="4" action="action_ufi_yard"/>
+    <menuitem id="menu_ufi_settings_makes" name="Car makes and models" parent="menu_ufi_settings" sequence="5" action="action_ufi_car_make"/>
+    <menuitem id="menu_ufi_settings_units" name="Trucks, heads and trailers" parent="menu_ufi_settings" sequence="6" action="action_ufi_fleet_unit"/>
+    <menuitem id="menu_ufi_settings_drivers" name="Drivers" parent="menu_ufi_settings" sequence="7" action="action_ufi_driver"/>
+    <menuitem id="menu_ufi_settings_complaints" name="Complaint categories" parent="menu_ufi_settings" sequence="8" action="action_ufi_complaint_category"/>
 </odoo>
