@@ -49,6 +49,9 @@ def now() -> str:
     return datetime.now(tz).strftime("%Y-%m-%d %H:%M")
 
 
+MIGRATIONS = ["ALTER TABLE documents ADD COLUMN paid_line INTEGER"]
+
+
 def conn() -> sqlite3.Connection:
     global _conn
     if _conn is None:
@@ -57,6 +60,11 @@ def conn() -> sqlite3.Connection:
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        for m in MIGRATIONS:
+            try:
+                _conn.execute(m)
+            except sqlite3.OperationalError:
+                pass  # already applied
     return _conn
 
 

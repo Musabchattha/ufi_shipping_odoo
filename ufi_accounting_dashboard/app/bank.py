@@ -452,3 +452,41 @@ def book_to_account(st_line_id: int, account_id: int) -> None:
         o.call("account.move", "action_post", ids=[move_id])
     store.ex("INSERT OR REPLACE INTO account_memory(text, account_id) VALUES(?,?)", (norm(st["payment_ref"] or ""), account_id))
     store.log("booked to account", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": st["amount"], "account_id": account_id})
+
+
+def lines_for_document(move_id: int) -> dict:
+    """Unmatched bank/cash lines that could be the payment of this posted bill or invoice."""
+    o = odoo()
+    mv = o.read("account.move", [move_id], ["state", "payment_state", "amount_residual", "move_type", "partner_id", "invoice_date", "ref", "name"])[0]
+    out = {"move": mv, "candidates": [], "open_item": None}
+    if mv["state"] != "posted" or mv["payment_state"] in ("paid", "in_payment", "reversed") or not mv["amount_residual"]:
+        return out
+    items = o.search_read("account.move.line", [["move_id", "=", move_id], ["reconciled", "=", False],
+                                                 ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]]],
+                          ["id", "amount_residual"])
+    if not items:
+        return out
+    out["open_item"] = items[0]
+    residual = rnd(sum(i["amount_residual"] for i in items), 2)
+    rd = ref_data()
+    jids = [j["id"] for j in rd["bank_journals"]]
+    tol = float(store.get_setting("fee_tolerance", "1000") or 0)
+    lo, hi = sorted([residual, residual - tol if residual > 0 else residual + tol])
+    lines = o.search_read("account.bank.statement.line", [["journal_id", "in", jids], ["is_reconciled", "=", False],
+                                                           ["amount", ">=", lo - 0.5], ["amount", "<=", hi + 0.5]],
+                          ["date", "payment_ref", "amount", "journal_id", "partner_id"], limit=50, order="date")
+    pname = mv["partner_id"][1] if mv["partner_id"] else ""
+    pid = mv["partner_id"][0] if mv["partner_id"] else None
+    hints = partner_hints([l["payment_ref"] or "" for l in lines], {pid: pname}) if (lines and pid) else {}
+    from datetime import date
+    d0 = date.fromisoformat(mv["invoice_date"]) if mv["invoice_date"] else None
+    for l in lines:
+        diff = rnd(residual - l["amount"], 2)
+        same_partner = (l["partner_id"] and l["partner_id"][0] == pid) or (hints.get(l["payment_ref"] or "", (None,))[0] == pid)
+        days = (date.fromisoformat(l["date"]) - d0).days if d0 else 0
+        score = (3 if same_partner else 0) + (2 if abs(diff) < 0.5 else 0) + (1 if -15 <= days <= 90 else 0)
+        if abs(diff) >= 0.5 and not same_partner:
+            continue  # a short payment is only offered when the bank text names this contact
+        out["candidates"].append({**l, "difference": diff, "same_partner": bool(same_partner), "days": days, "score": score})
+    out["candidates"].sort(key=lambda c: (-c["score"], abs(c["days"])))
+    return out

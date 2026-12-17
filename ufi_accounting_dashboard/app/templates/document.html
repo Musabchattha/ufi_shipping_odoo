@@ -12,6 +12,7 @@
     {% else %}<iframe src="/files/{{ f.id }}/raw#view=FitH"></iframe>{% endif %}
     <div class="muted small">{{ f.filename }}{% if d.pages %} · pages {{ d.pages }}{% endif %}</div>
   </div>
+  <div class="rightcol">
   <form method="post" class="card editor" id="docform">
     <ul class="checks">
     {% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
@@ -63,7 +64,25 @@
       <span class="muted">Posted in Odoo as {{ doc.odoo_name }}. To change it, reset it to draft in Odoo.</span>
     {% endif %}
     </div>
-    <script>window.TAXES = {{ rd.taxes|tojson }};</script>
   </form>
+  {% if pay %}
+  <div class="card paybox">
+    <h2>Payment</h2>
+    {% if pay.error %}<div class="flash error small">{{ pay.error }}</div>
+    {% elif not pay.open_item %}<p class="tag green">Paid in Odoo{% if pay.move %} ({{ pay.move.payment_state|replace('_',' ') }}){% endif %}.</p>
+    {% elif pay.candidates %}
+      <p class="muted small">Unmatched bank or cash lines in Odoo that look like the payment of this {{ 'bill' if d.doc_type in ('in_invoice','in_receipt') else 'document' }} (open amount {{ (pay.open_item.amount_residual)|abs|yen }}):</p>
+      <table class="list compact"><tr><th>Date</th><th>Journal</th><th>Bank text</th><th class="num">Amount</th><th>Fits</th><th></th></tr>
+      {% for c in pay.candidates %}<tr class="{{ 'sug-high' if loop.first and c.same_partner and not c.difference else '' }}">
+        <td class="nowrap">{{ c.date }}</td><td>{{ c.journal_id[1] }}</td><td>{{ c.payment_ref }}</td><td class="num">{{ c.amount|yen }}</td>
+        <td class="small">{{ 'Same contact. ' if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
+        <td><form method="post" action="/documents/{{ doc.id }}/pay" onsubmit="return confirm('Match this bank line with {{ doc.odoo_name }}? The bill will show as paid in Odoo.')">
+          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay with this line</button></form></td></tr>{% endfor %}
+      </table>
+    {% else %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount yet. Upload the statement or cash book that holds the payment, then come back, or use <a href="/match">Match bank &amp; cash</a>.</p>{% endif %}
+  </div>
+  {% endif %}
+  </div>
+    <script>window.TAXES = {{ rd.taxes|tojson }};</script>
 </div>
 {% endblock %}

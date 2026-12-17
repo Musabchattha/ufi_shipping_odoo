@@ -266,9 +266,15 @@ def document(request: Request, doc_id: int):
     t = bills.totals(d, rd)
     can, why = bills.can_post(doc)
     nxt = store.q1("SELECT id FROM documents WHERE status='needs_review' AND id!=? ORDER BY id LIMIT 1", (doc_id,))
+    pay = None
+    if doc["status"] == "posted" and doc["odoo_id"]:
+        try:
+            pay = bank.lines_for_document(doc["odoo_id"])
+        except Exception as e:
+            pay = {"error": str(e)}
     odoo_url = store.get_setting("odoo_url").rstrip("/")
     return render(request, "document.html", doc=doc, d=d, f=f, rd=rd, totals=t, checks=store.jload(doc["checks"], []),
-                  can_post=can, why=why, next_id=nxt["id"] if nxt else None, odoo_url=odoo_url)
+                  can_post=can, why=why, next_id=nxt["id"] if nxt else None, odoo_url=odoo_url, pay=pay)
 
 
 def _num(v, default=0.0):
@@ -334,6 +340,12 @@ async def document_action(request: Request, doc_id: int):
                 bills.create_draft(doc_id)
             bills.post(doc_id)
             flash(request, "Posted in Odoo.")
+            try:
+                if bank.lines_for_document(store.q1("SELECT odoo_id FROM documents WHERE id=?", (doc_id,))["odoo_id"])["candidates"]:
+                    flash(request, "Posted in Odoo. A bank or cash line that looks like its payment is shown below: press “Pay with this line” to match it.")
+                    return RedirectResponse(f"/documents/{doc_id}", 303)
+            except Exception:
+                pass
             nxt = store.q1("SELECT id FROM documents WHERE status IN ('needs_review','ready','draft') AND id!=? ORDER BY id LIMIT 1", (doc_id,))
             if nxt and form.get("go_next") == "1":
                 return RedirectResponse(f"/documents/{nxt['id']}", 303)
@@ -353,6 +365,32 @@ async def document_action(request: Request, doc_id: int):
             return RedirectResponse("/documents", 303)
     except Exception as e:
         store.ex("UPDATE documents SET error=? WHERE id=?", (str(e), doc_id))
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/documents/{doc_id}", 303)
+
+
+@app.post("/documents/{doc_id}/pay")
+async def document_pay(request: Request, doc_id: int):
+    form = await request.form(max_fields=50000, max_files=300)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    line_id = form.get("line_id") or ""
+    try:
+        info = bank.lines_for_document(doc["odoo_id"])
+        if not info["open_item"]:
+            raise ValueError("This entry is already paid in Odoo.")
+        cand = [c for c in info["candidates"] if str(c["id"]) == line_id]
+        if not cand:
+            raise ValueError("That bank line is no longer available. Refresh the page.")
+        rd = ref_data()
+        fee = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+        r = bank.reconcile(int(line_id), [info["open_item"]["id"]], fee["id"] if fee else None)
+        c = cand[0]
+        if c["payment_ref"] and info["move"]["partner_id"]:
+            bank.remember_alias(c["payment_ref"], info["move"]["partner_id"][0], info["move"]["partner_id"][1])
+        store.ex("UPDATE documents SET paid_line=? WHERE id=?", (int(line_id), doc_id))
+        flash(request, "Paid: matched with the bank line " + (c["payment_ref"] or "") + f" of {c['date']}."
+              + (f" Difference {yen(abs(r['difference']))} booked to the bank fee account." if abs(r["difference"]) >= 0.5 else ""))
+    except Exception as e:
         flash(request, str(e), "error")
     return RedirectResponse(f"/documents/{doc_id}", 303)
 

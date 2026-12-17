@@ -100,6 +100,9 @@ The keys are stored encrypted on the server and are never shown again in the das
 2. **Bills & invoices → Needs your check**: open each one. The PDF is on the left, the entry on the right.
    Fix anything red, tick the warnings box if there are yellow items, then press **Post in Odoo**.
    You can also tick several on the list and press **Post in Odoo** once.
+   After posting, a **Payment** box lists the unmatched bank or cash lines in Odoo that look like its payment
+   (same amount, same contact). Press **Pay with this line**: the bill is matched to the bank line and shows as
+   paid in Odoo. So you can load the statement first and the bills afterwards, or the other way round.
 3. **Bank statements**: open the new statement. If all checks are green, press **Send to Odoo**.
 4. **Ledger check**: upload a manual ledger, check the Odoo contact is right, and read the four groups.
    Press **Download Excel** to send the differences to the Japan team.
