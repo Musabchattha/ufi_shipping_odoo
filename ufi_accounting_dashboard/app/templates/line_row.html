@@ -1,5 +1,7 @@
 <tr class="line">
-<td><input name="l_description" value="{{ l.description or '' }}" title="{{ l.why or '' }}"></td>
+<td><input name="l_description" value="{{ l.description or '' }}" title="{{ l.why or '' }}">
+{% if l.learned %}<small class="learned" title="{{ l.learned }}">↺ {{ l.learned }}</small>{% endif %}
+{% if l.analytic_label %}<small class="muted">Analytic: {{ l.analytic_label }}</small>{% endif %}</td>
 <td><input name="l_quantity" class="num q" value="{{ ('%g'|format(l.quantity)) if l.quantity is not none else 1 }}" size="4"></td>
 <td><input name="l_unit_price" class="num p" value="{{ ('%g'|format(l.unit_price)) if l.unit_price is not none else '' }}" size="9">{% if l.converted_from_inclusive %}<small class="muted" title="Printed price {{ l.printed_price }} included tax">incl. {{ l.printed_price|yen }}</small>{% endif %}</td>
 <td><select name="l_account_id" class="acc"><option value="">— pick —</option>

@@ -95,6 +95,15 @@ LEDGER_SCHEMA = _obj({
     })},
 })
 
+REFINE_SCHEMA = _obj({
+    "lines": {"type": "array", "items": _obj({
+        "line": {"type": "integer"},
+        "account_code": _s(),
+        "tax_name": _s(True),
+        "why": _s(),
+    })},
+})
+
 ALIAS_SCHEMA = _obj({
     "matches": {"type": "array", "items": _obj({
         "text": _s(),
@@ -239,3 +248,20 @@ def read_ledgers(api_key, model, partners, data, filename, mime) -> dict:
     )
     content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the ledgers."}]
     return _call(api_key, model, system, content, LEDGER_SCHEMA, "ledgers")
+
+
+def refine_lines(api_key, model, rules, accounts, taxes, partner_name, doc_type, lines, history) -> dict:
+    """Second pass: book each line the way this contact's earlier documents were booked in Odoo."""
+    system = (
+        "You are UFI Shipping's bookkeeper. Below are the lines of a new document and the lines of earlier documents "
+        "from the same contact that are already posted in Odoo (date | label | account | tax | unit price). For each new "
+        "line choose the account and tax, following how the same kind of line was booked before. Only depart from the "
+        "past practice when the ACCOUNTING RULES clearly say otherwise or the line is clearly something new; say why. "
+        "account_code from ACCOUNTS, tax_name copied exactly from TAXES or null for no tax.\n\nACCOUNTING RULES:\n"
+        + rules + "\n\nACCOUNTS:\n" + "\n".join(f"{a['code']} {a['name']}" for a in accounts)
+        + "\n\nTAXES:\n" + "\n".join(t["name"] for t in taxes)
+    )
+    new = "\n".join(f"{i}. {l['description']} | qty {l['quantity']} | price {l['unit_price']}" for i, l in enumerate(lines, 1))
+    content = [{"type": "input_text", "text": f"CONTACT: {partner_name}\nTYPE: {doc_type}\n\nNEW LINES:\n{new}\n\n"
+                                                f"EARLIER LINES IN ODOO (newest first):\n{history}"}]
+    return _call(api_key, model, system, content, REFINE_SCHEMA, "refine")

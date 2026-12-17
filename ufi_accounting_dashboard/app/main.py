@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, ledgers, store
+from . import ai, bank, bills, learn, ledgers, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -308,6 +308,9 @@ async def document_action(request: Request, doc_id: int):
                 "why": prev.get("why", ""),
                 "printed_price": prev.get("printed_price"),
                 "converted_from_inclusive": prev.get("converted_from_inclusive") and prev.get("unit_price") == new_price,
+                "learned": prev.get("learned", "") if prev.get("description", "").strip() == desc[i].strip() else "",
+                "analytic_distribution": prev.get("analytic_distribution") if prev.get("account_id") == (int(acc[i]) if acc[i].isdigit() else None) else None,
+                "analytic_label": prev.get("analytic_label") if prev.get("account_id") == (int(acc[i]) if acc[i].isdigit() else None) else "",
             })
         d["lines"] = lines
         if d["partner_id"] and d.get("partner_printed_name"):
@@ -467,7 +470,8 @@ def match(request: Request, journal_id: int = 0):
             error = str(e)
     for r in results:
         if not r["suggestion"]:
-            r["acc_guess"] = bank.account_guess(r["line"]["payment_ref"] or "", rd)
+            lr = r.get("learned") or {}
+            r["acc_guess"] = bank.account_guess(r["line"]["payment_ref"] or "", rd) or lr.get("account_id")
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
     return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
@@ -603,6 +607,7 @@ async def settings_save(request: Request):
             if v:
                 store.set_setting(k, v)
         clear_cache()
+        learn.clear()
         store.log("settings saved", "keys changed" if form.get("odoo_api_key") or form.get("openai_api_key") else "no key change")
         flash(request, "Settings saved.")
     elif act == "reset_rules":

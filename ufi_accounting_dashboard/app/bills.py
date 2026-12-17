@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from datetime import date, datetime
 
-from . import ai, store
+from . import ai, learn, store
 from .core import odoo, ref_data, rnd, yen
 
 DOC_TYPES = {
@@ -46,6 +46,10 @@ def process_file(file_id: int) -> None:
             raise ai.AIError("No invoice, bill or receipt was found in this file.")
         for i, raw in enumerate(docs, 1):
             d = normalise(raw, rd)
+            try:
+                apply_history(d, rd)
+            except Exception as e:
+                d.setdefault("ai_warnings", []).append(f"Could not compare with earlier entries in Odoo: {e}")
             st = "skipped" if d["doc_type"] == "not_accounting" else "needs_review"
             doc_id = store.ex("INSERT INTO documents(file_id,part,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                               (file_id, i, st, store.jdump(d), store.now(), store.now()))
@@ -117,6 +121,69 @@ def _clean_date(s):
         return datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
     except ValueError:
         return ""
+
+
+def apply_history(d: dict, rd: dict) -> None:
+    """Book the lines the way the same contact's earlier documents were booked in Odoo."""
+    if not d.get("lines") or d.get("doc_type") == "not_accounting":
+        return
+    if d.get("partner_id"):
+        rows = learn.partner_history(d["partner_id"], d["doc_type"])
+        if not rows:
+            d["history_note"] = "No earlier documents of this kind from this contact in Odoo; booked from the rules."
+            return
+        name = rd["partner_by_id"].get(d["partner_id"], {}).get("name", "")
+        key = store.get_setting("openai_api_key")
+        before_taxes = [l.get("tax_id") for l in d["lines"]]
+        pt = d.get("printed_total")
+        matched_before = pt is not None and abs(totals(d, rd)["total"] - pt) < 0.5
+        try:
+            out = ai.refine_lines(key, store.get_setting("openai_model", ai.DEFAULT_MODEL), store.get_setting("rules"),
+                                  rd["accounts"], rd["taxes"], name, d["doc_type"], d["lines"], learn.history_text(rows, rd))
+            for r in out.get("lines", []):
+                i = r["line"] - 1
+                if 0 <= i < len(d["lines"]):
+                    l = d["lines"][i]
+                    acc = rd["acc_by_code"].get((r.get("account_code") or "").strip())
+                    if acc:
+                        l["account_id"] = acc["id"]
+                    if r.get("tax_name") in rd["tax_by_name"]:
+                        new_tax = rd["tax_by_name"][r["tax_name"]]["id"]
+                        if new_tax != l.get("tax_id") and l.get("converted_from_inclusive"):
+                            pass  # keep the converted price consistent with the tax it was converted for
+                        else:
+                            l["tax_id"] = new_tax
+                    elif r.get("tax_name") is None and not l.get("converted_from_inclusive"):
+                        l["tax_id"] = None
+                    l["learned"] = r.get("why") or ""
+        except ai.AIError as e:
+            d.setdefault("ai_warnings", []).append(f"Could not compare with earlier entries: {e}")
+        if matched_before and abs(totals(d, rd)["total"] - pt) >= 0.5:
+            # the past practice would break the printed total, so the document's own tax wins
+            for l, t in zip(d["lines"], before_taxes):
+                l["tax_id"] = t
+            d.setdefault("ai_warnings", []).append(
+                "Earlier entries from this contact used different taxes, but those would not match the printed total, "
+                "so the tax shown on this document was kept. Please check the tax.")
+        for l in d["lines"]:
+            dist = learn.usual_analytic(rows, l.get("account_id"))
+            if dist:
+                l["analytic_distribution"] = dist
+                l["analytic_label"] = learn.analytic_names(dist)
+        d["history_note"] = f"Compared with {len(rows)} earlier lines from {name} in Odoo."
+    elif d.get("doc_type") == "in_receipt":
+        rows = learn.label_history("in_receipt")
+        hits = 0
+        for l in d["lines"]:
+            best, score = learn.best_label_match(l["description"], rows)
+            if best and best["account_id"]:
+                l["account_id"] = best["account_id"][0]
+                l["learned"] = f"Like the earlier receipt line “{best['name']}” ({best['date']})."
+                if best.get("analytic_distribution"):
+                    l["analytic_distribution"] = best["analytic_distribution"]
+                    l["analytic_label"] = learn.analytic_names(best["analytic_distribution"])
+                hits += 1
+        d["history_note"] = f"{hits} of {len(d['lines'])} line(s) booked like earlier receipts in Odoo." if rows else ""
 
 
 # -- maths and checks ----------------------------------------------------
@@ -298,6 +365,7 @@ def move_vals(d: dict) -> dict:
             "price_unit": l["unit_price"],
             "account_id": l["account_id"],
             "tax_ids": [[6, 0, [l["tax_id"]] if l.get("tax_id") else []]],
+            **({"analytic_distribution": l["analytic_distribution"]} if l.get("analytic_distribution") else {}),
         }] for l in d["lines"]],
     }
     if d.get("due_date"):

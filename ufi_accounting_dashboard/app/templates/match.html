@@ -33,6 +33,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 <div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_guess }} title="Tick to book this line straight to the account">
 <select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
 {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>
+{% if r.learned and r.learned.account_id %}<small class="learned">↺ Booked like {{ r.learned.examples }} earlier line(s) in Odoo such as “{{ r.learned.sample }}” ({{ r.learned.date }}) → {{ r.learned.account }}</small>{% endif %}
 {% if r.candidates %}<details><summary>Open items of {{ r.partner_hint }}</summary>
 {% for i in r.candidates %}<div class="small">{{ i.move_name }} · {{ i.date }} · {{ i.amount_residual|yen }}</div>{% endfor %}</details>{% endif %}
 <small class="muted">For fees, interest or transfers pick an account. For a customer or vendor payment, put the invoice in Odoo first.</small></td>

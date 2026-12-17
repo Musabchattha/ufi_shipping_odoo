@@ -8,6 +8,18 @@ press **Post**, and bank lines matched to their invoices and bills.
 It never touches Odoo's code or database directly. It only uses Odoo's official API with an API key,
 so it works the same on the test copy and on the live Odoo.
 
+## It learns from the entries already in Odoo
+
+- **Bills and invoices:** once the contact is known, the dashboard reads that contact's latest posted lines in Odoo
+  and books the new lines the same way (account and tax), and copies the analytic distribution the contact nearly
+  always uses on that account. Each line shows a ↺ note saying why. If following the past would break the printed
+  total, the document's own tax is kept and you get a warning.
+- **Cash receipts without a contact:** each line is compared with earlier receipt lines in Odoo and booked like the
+  closest one.
+- **Bank and cash lines:** lines already matched in Odoo teach it which contact a bank text belongs to, and which account
+  lines like “ｺｳｿｸﾋ ETC” or “ﾃｽｳﾘﾖｳ” were booked to. The matching page proposes the same account for new ones.
+- What you correct in the dashboard is remembered too.
+
 ## What it checks before anything goes to Odoo
 
 **Bills, receipts and invoices**

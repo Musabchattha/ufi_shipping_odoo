@@ -16,6 +16,7 @@
     <ul class="checks">
     {% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
     </ul>
+    {% if d.history_note %}<p class="muted small">↺ {{ d.history_note }}</p>{% endif %}
     {% if doc.error %}<div class="flash error small">Last problem: {{ doc.error }}</div>{% endif %}
     <fieldset {{ 'disabled' if locked }}>
     <div class="row">

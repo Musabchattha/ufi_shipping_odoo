@@ -6,7 +6,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 
-from . import ai, store
+from . import ai, learn, store
 from .core import odoo, ref_data, rnd, yen
 
 
@@ -195,14 +195,20 @@ def open_items() -> list[dict]:
         order="date,id")
 
 
-def partner_hints(texts: list[str], partners: dict[int, str]) -> dict:
-    """Description -> (partner_id, confidence). Uses saved aliases first, then asks the AI once for the rest."""
+def partner_hints(texts: list[str], partners: dict[int, str], history: list[dict] | None = None) -> dict:
+    """Description -> (partner_id, confidence). Uses saved aliases, then how Odoo's matched lines were booked,
+    then asks the AI once for the rest."""
     hints = {}
     ask = []
     for t in set(texts):
         row = store.q1("SELECT * FROM aliases WHERE text=?", (norm(t),))
+        g = None
+        if not row and history:
+            g = learn.bank_guess(t, 1, history) or learn.bank_guess(t, -1, history)
         if row:
             hints[t] = (row["partner_id"], "high" if row["source"] == "you" else "medium")
+        elif g and g.get("partner_id") in partners:
+            hints[t] = (g["partner_id"], "high" if g["examples"] >= 2 else "medium")
         else:
             hit = _name_in_text(t, partners)
             if hit:
@@ -245,7 +251,12 @@ def suggest(journal_id: int) -> list[dict]:
     for it in items:
         if it["partner_id"]:
             partners[it["partner_id"][0]] = it["partner_id"][1]
-    hints = partner_hints([l["payment_ref"] or "" for l in lines], partners) if lines else {}
+    try:
+        history = learn.bank_history(journal_id)
+    except Exception as e:
+        store.log("history load failed", str(e))
+        history = []
+    hints = partner_hints([l["payment_ref"] or "" for l in lines], partners, history) if lines else {}
     max_diff = float(store.get_setting("fee_tolerance", "1000") or 0)
     by_partner = defaultdict(list)
     for it in items:
@@ -292,6 +303,8 @@ def suggest(journal_id: int) -> list[dict]:
             if pick:
                 sug = _mk(pick, amt, "low", "Customer paid a little less (probably the bank transfer fee).")
         res = {"line": l, "partner_hint": partners.get(pid) if pid else None, "partner_conf": conf_partner, "suggestion": sug}
+        if not sug and history:
+            res["learned"] = learn.bank_guess(l["payment_ref"] or "", amt, history)
         if sug:
             used.update(i["id"] for i in sug["items"])
         res["candidates"] = sorted(pool, key=lambda i: abs(i["amount_residual"] - amt))[:8]
