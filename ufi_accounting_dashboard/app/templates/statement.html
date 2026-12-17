@@ -4,6 +4,8 @@
 <div class="head"><h1>Statement #{{ st.id }} <small class="muted">{{ d.bank_name or '' }} {{ d.account_number or '' }}</small></h1>
 <a class="btn" href="/files/{{ f.id }}/raw" target="_blank">Open the original ↗</a></div>
 <form method="post" class="card">
+{% if d.odoo_end %}<div class="endbox"><b>Odoo has this journal up to {{ d.odoo_end.date }}</b> · balance then {{ d.odoo_end.balance|yen }} · {{ d.odoo_end.count }} lines.
+{% if d.cut and d.cut.index >= 0 %} This statement's line {{ d.cut.index + 1 }}{% if d.cut.date %} ({{ d.cut.date }}){% endif %} is the last one Odoo already has{{ ' (balances agree there)' if d.cut.how == 'balance' else ' (by date)' }}.{% endif %}</div>{% endif %}
 <ul class="checks">{% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}</ul>
 <fieldset {{ 'disabled' if locked }}>
 <div class="row">
@@ -15,7 +17,7 @@
 <table class="list compact">
 <tr><th title="Untick to leave a line out">Use</th><th>#</th><th>Date</th><th>Description</th><th class="num">Amount (+ in / − out)</th><th class="num">Balance printed</th><th class="num">Balance worked out</th></tr>
 {% for l in d.lines %}
-<tr class="{{ 'rowred' if l.bad }}"><td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if l.include is not false }}></td>
+<tr class="{{ 'rowred' if l.bad }} {{ 'covered' if d.cut and loop.index0 <= d.cut.index }} {{ 'off' if l.include is false }}"><td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if l.include is not false }}></td>
 <td>{{ loop.index }}</td>
 <td><input name="l_date" value="{{ l.date }}" size="10"></td>
 <td><input name="l_description" value="{{ l.description }}" class="wide"></td>
@@ -31,6 +33,7 @@
 <div class="bar sticky">
 {% if not locked %}
 <button name="action" value="save" class="btn">Save &amp; check</button>
+{% if d.cut and d.cut.index >= 0 %}<button name="action" value="cutoff" class="btn">Leave out what Odoo already has (lines 1–{{ d.cut.index + 1 }})</button>{% endif %}
 <button name="action" value="import" class="btn primary" onclick="return confirm('Add these bank lines to Odoo? Lines already there are skipped.')">Send to Odoo</button>
 <span class="spacer"></span>
 <button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the statement again? Your edits will be lost.')">Read again</button>

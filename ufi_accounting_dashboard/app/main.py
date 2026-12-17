@@ -443,8 +443,8 @@ def statement(request: Request, sid: int):
     d = store.jload(st["data"], {})
     run = d.get("opening_balance")
     for l in d.get("lines", []):
-        if run is not None and l.get("include", True):
-            run = round(run + l["amount"], 2)
+        if run is not None:
+            run = round(run + (l.get("amount") or 0), 2)
         l["running"] = run
         l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
     return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []))
@@ -458,7 +458,7 @@ async def statement_action(request: Request, sid: int):
     if not st:
         return RedirectResponse("/statements", 303)
     try:
-        if st["status"] != "imported" and act in ("save", "import"):
+        if st["status"] != "imported" and act in ("save", "import", "cutoff"):
             d = store.jload(st["data"], {})
             d["opening_balance"] = _num(form.get("opening_balance"), None) if form.get("opening_balance") else None
             d["closing_balance"] = _num(form.get("closing_balance"), None) if form.get("closing_balance") else None
@@ -472,6 +472,10 @@ async def statement_action(request: Request, sid: int):
             store.ex("UPDATE statements SET data=?, journal_id=? WHERE id=?",
                      (store.jdump(d), int(jid) if jid and jid.isdigit() else None, sid))
             bank.recheck(sid)
+        if act == "cutoff":
+            n = bank.leave_out_covered(sid)
+            flash(request, f"{n} line(s) that Odoo already has were unticked." if n else "Nothing to leave out: no line is covered by Odoo yet.")
+            return RedirectResponse(f"/statements/{sid}", 303)
         if act == "import":
             r = bank.import_to_odoo(sid)
             flash(request, f"{r['imported']} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")

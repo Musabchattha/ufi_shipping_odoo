@@ -55,44 +55,52 @@ def norm(s: str) -> str:
 
 
 def run_checks(st: dict) -> list[dict]:
+    """The statement's own arithmetic uses every row; "include" only decides what is sent to Odoo."""
     d = store.jload(st["data"], {})
     out = []
-    lines = [l for l in d.get("lines", []) if l.get("include", True)]
     all_lines = d.get("lines", [])
-    if not lines:
+    lines = [l for l in all_lines if l.get("include", True)]
+    if not all_lines:
         out.append({"level": "error", "text": "No transaction lines were read."})
         return out
     bad = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not _DATE.match(l.get("date") or "")]
     if bad:
-        out.append({"level": "error", "text": f"Line(s) {', '.join(map(str, bad[:10]))} have no valid date. Type the date, or untick the line if it is not a transaction."})
-    skipped = [i for i, l in enumerate(all_lines, 1) if not l.get("include", True)]
-    if skipped:
-        out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, skipped[:10]))} are left out (no date and no amount, e.g. balance brought forward)."})
+        out.append({"level": "error", "text": f"Line(s) {', '.join(map(str, bad[:10]))} have no date. Type the date from the statement, or untick the line if it is already in Odoo."})
+    heads = [i for i, l in enumerate(all_lines, 1) if not l.get("include", True) and not l.get("amount")]
+    if heads:
+        out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, heads[:10]))} have no amount (headings or balance brought forward) and are not sent to Odoo."})
+    covered_upto = -1
+    if st.get("journal_id"):
+        try:
+            end = odoo_end(st["journal_id"])
+            cut = cut_point(d, end) if end else None
+            covered_upto = cut["index"] if cut else -1
+        except Exception:
+            pass
+    left = [(i, l) for i, l in enumerate(all_lines, 1) if not l.get("include", True) and l.get("amount") and i - 1 > covered_upto]
+    if left:
+        out.append({"level": "warning", "text": f"Line(s) {', '.join(str(i) for i, _ in left[:12])}{'…' if len(left) > 12 else ''} have amounts (total {yen(sum(l['amount'] for _, l in left))}) but are unticked, so they will NOT be sent to Odoo. That is right only if they are already in Odoo."})
     zero = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not l.get("amount")]
     if zero:
-        out.append({"level": "error", "text": f"Lines {', '.join(map(str, zero[:10]))} have no amount."})
+        out.append({"level": "error", "text": f"Line(s) {', '.join(map(str, zero[:10]))} have no amount."})
     ob, cb = d.get("opening_balance"), d.get("closing_balance")
-    total = rnd(sum(l["amount"] for l in lines), 2)
+    total = rnd(sum(l.get("amount") or 0 for l in all_lines), 2)
     if ob is None or cb is None:
         out.append({"level": "error", "text": "The opening or closing balance could not be read, so the statement cannot be proven complete."})
     elif abs(ob + total - cb) < 0.5:
-        out.append({"level": "ok", "text": f"Opening {yen(ob)} + lines {yen(total)} = closing {yen(cb)}. Nothing is missing."})
+        out.append({"level": "ok", "text": f"Opening {yen(ob)} + all lines {yen(total)} = closing {yen(cb)}. Nothing is missing."})
     else:
-        out.append({"level": "error", "text": f"Opening {yen(ob)} + lines {yen(total)} = {yen(ob + total)}, but the closing balance is {yen(cb)} (difference {yen(cb - ob - total)}). A line is missing or misread."})
-    # running balance line by line
+        out.append({"level": "error", "text": f"Opening {yen(ob)} + all lines {yen(total)} = {yen(ob + total)}, but the closing balance is {yen(cb)} (difference {yen(cb - ob - total)}). A line is missing or misread."})
     if ob is not None:
-        run = ob
-        broken = []
+        run, broken = ob, []
         for i, l in enumerate(all_lines, 1):
-            if not l.get("include", True):
-                continue
-            run = rnd(run + l["amount"], 2)
+            run = rnd(run + (l.get("amount") or 0), 2)
             if l.get("balance") is not None and abs(run - l["balance"]) >= 0.5:
                 broken.append(i)
                 run = l["balance"]
         if broken:
-            out.append({"level": "error", "text": f"The running balance does not agree at line(s) {', '.join(map(str, broken[:10]))}. Check those lines against the PDF."})
-        elif any(l.get("balance") is not None for l in lines):
+            out.append({"level": "error", "text": f"The running balance does not agree at line(s) {', '.join(map(str, broken[:10]))}. Check those lines against the original."})
+        elif any(l.get("balance") is not None for l in all_lines):
             out.append({"level": "ok", "text": "The running balance agrees on every line."})
     if not st.get("journal_id"):
         out.append({"level": "error", "text": "Pick the Odoo bank or cash journal this statement belongs to."})
@@ -106,29 +114,83 @@ def run_checks(st: dict) -> list[dict]:
     return out
 
 
+def odoo_end(journal_id: int) -> dict | None:
+    """Where this journal stops in Odoo: last date and the balance at that date."""
+    o = odoo()
+    last = o.search_read("account.bank.statement.line", [["journal_id", "=", journal_id]], ["date"], limit=1, order="date desc, id desc")
+    if not last:
+        return None
+    all_amts = o.search_read("account.bank.statement.line", [["journal_id", "=", journal_id]], ["amount"])
+    return {"date": last[0]["date"], "balance": rnd(sum(a["amount"] for a in all_amts), 2), "count": len(all_amts)}
+
+
+def cut_point(d: dict, end: dict) -> dict | None:
+    """Last line of the statement that is already covered by Odoo: where the statement's running balance
+    equals Odoo's balance on or before Odoo's last date. Falls back to the date alone."""
+    ob = d.get("opening_balance")
+    lines = d.get("lines", [])
+    by_balance = None
+    if ob is not None:
+        if abs(ob - end["balance"]) < 0.5 and all((l.get("date") or "9999") > end["date"] for l in lines if _DATE.match(l.get("date") or "")):
+            return {"index": -1, "how": "balance", "date": None}
+        run = ob
+        for i, l in enumerate(lines):
+            run = rnd(run + (l.get("amount") or 0), 2)
+            dt = l.get("date") or ""
+            if _DATE.match(dt) and dt > end["date"]:
+                break
+            if abs(run - end["balance"]) < 0.5:
+                by_balance = i
+    if by_balance is not None:
+        return {"index": by_balance, "how": "balance", "date": lines[by_balance].get("date")}
+    idx = [i for i, l in enumerate(lines) if _DATE.match(l.get("date") or "") and l["date"] <= end["date"]]
+    return {"index": idx[-1], "how": "date", "date": lines[idx[-1]]["date"]} if idx else None
+
+
 def _odoo_checks(st, d, lines) -> list[dict]:
     o = odoo()
     out = []
+    end = odoo_end(st["journal_id"])
+    d["odoo_end"] = end
+    d["cut"] = None
+    if not end:
+        out.append({"level": "ok", "text": "This journal has no lines in Odoo yet, so the whole statement is new."})
+    else:
+        out.append({"level": "ok", "text": f"Odoo already has this journal up to {end['date']} ({end['count']} lines), with a balance of {yen(end['balance'])}."})
+        cut = cut_point(d, end)
+        d["cut"] = cut
+        if cut and cut["index"] >= 0:
+            n_inc = sum(1 for l in d["lines"][:cut["index"] + 1] if l.get("include", True) and l.get("amount"))
+            how = (f"the statement's balance reaches Odoo's {yen(end['balance'])} after line {cut['index'] + 1}"
+                   if cut["how"] == "balance" else f"lines up to {cut['index'] + 1} are dated on or before {end['date']}")
+            if n_inc:
+                out.append({"level": "warning", "text": f"This statement overlaps Odoo: {how}. {n_inc} of those lines are still ticked. Press “Leave out what Odoo already has” to send only line {cut['index'] + 2} onwards."})
+            else:
+                out.append({"level": "ok", "text": f"Lines up to {cut['index'] + 1} are left out because Odoo already has them; the import continues from line {cut['index'] + 2}."})
+        elif cut and cut["index"] == -1:
+            out.append({"level": "ok", "text": f"The statement starts exactly where Odoo ends (opening {yen(d.get('opening_balance'))})."})
     lines = [l for l in lines if _DATE.match(l.get("date") or "")]
     if not lines:
         return out
-    first = min(l["date"] for l in lines)
-    last = max(l["date"] for l in lines)
-    prev = o.search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", "<", first]],
-                         ["amount"])
-    bal = rnd(sum(p["amount"] for p in prev), 2)
+    # balance continuity at the first line that will be sent
+    first_i = next((i for i, l in enumerate(d["lines"]) if l.get("include", True) and _DATE.match(l.get("date") or "")), None)
+    first = d["lines"][first_i]["date"]
     ob = d.get("opening_balance")
     if ob is not None:
-        if abs(bal - ob) < 0.5:
-            out.append({"level": "ok", "text": f"The balance in Odoo before {first} is {yen(bal)}, same as the statement's opening balance."})
+        stmt_before = rnd(ob + sum(l.get("amount") or 0 for l in d["lines"][:first_i]), 2)
+        prev = o.search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", "<", first]], ["amount"])
+        bal = rnd(sum(p["amount"] for p in prev), 2)
+        if abs(bal - stmt_before) < 0.5:
+            out.append({"level": "ok", "text": f"Balance in Odoo before {first} is {yen(bal)}, same as the statement at that point. The two join up."})
         else:
-            out.append({"level": "warning", "text": f"The balance in Odoo before {first} is {yen(bal)}, but the statement opens at {yen(ob)}. Earlier lines may be missing in Odoo."})
+            out.append({"level": "warning", "text": f"Balance in Odoo before {first} is {yen(bal)}, but the statement shows {yen(stmt_before)} at that point (difference {yen(stmt_before - bal)}). Something before {first} is missing or different in Odoo."})
+    last = max(l["date"] for l in lines)
     dup = duplicates(st["journal_id"], lines, first, last)
     n = sum(1 for x in dup if x)
     if n:
-        out.append({"level": "ok", "text": f"{n} line(s) are already in Odoo (same date, amount and text). They will be skipped, not added twice."})
+        out.append({"level": "ok", "text": f"{n} ticked line(s) are already in Odoo (same date, amount and text). They will be skipped, not added twice."})
     else:
-        out.append({"level": "ok", "text": "None of these lines are in Odoo yet."})
+        out.append({"level": "ok", "text": "None of the ticked lines are in Odoo yet."})
     return out
 
 
@@ -152,6 +214,16 @@ def duplicates(journal_id, lines, first, last) -> list[bool]:
 def recheck(sid: int) -> list[dict]:
     st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
     checks = run_checks(st)
+    d = store.jload(st["data"], {})
+    if st.get("journal_id"):
+        # keep where Odoo ends, for the "leave out" button
+        try:
+            end = odoo_end(st["journal_id"])
+            d["odoo_end"] = end
+            d["cut"] = cut_point(d, end) if end else None
+            store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
+        except Exception:
+            pass
     status = st["status"]
     if status in ("needs_review", "ready"):
         status = "needs_review" if any(c["level"] == "error" for c in checks) else "ready"
@@ -502,3 +574,21 @@ def lines_for_document(move_id: int) -> dict:
         out["candidates"].append({**l, "difference": diff, "same_partner": bool(same_partner), "days": days, "score": score})
     out["candidates"].sort(key=lambda c: (-c["score"], abs(c["days"])))
     return out
+
+
+def leave_out_covered(sid: int) -> int:
+    """Untick every line up to the point Odoo already covers."""
+    recheck(sid)
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    d = store.jload(st["data"], {})
+    cut = d.get("cut")
+    if not cut or cut["index"] < 0:
+        return 0
+    n = 0
+    for l in d["lines"][:cut["index"] + 1]:
+        if l.get("include", True):
+            l["include"] = False
+            n += 1
+    store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
+    recheck(sid)
+    return n
