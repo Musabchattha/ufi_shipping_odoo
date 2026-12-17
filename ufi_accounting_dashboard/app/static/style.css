@@ -59,3 +59,12 @@ code{font-size:12px;word-break:break-all}.wide{width:100%}
 table.lines small{display:block}
 .endbox{background:var(--bluebg);color:#123a66;border-radius:8px;padding:10px 12px;margin-bottom:10px}tr.covered td{background:#f2f6fb}tr.off td input{color:#9aa3ad;text-decoration:line-through}
 .sheets{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0 12px}.chip{flex-direction:row;align-items:center;gap:6px;border:1px solid var(--line);border-radius:16px;padding:4px 10px;background:#f6f7f9;font-size:13px;color:var(--ink);margin:0}.chip.on{background:var(--bluebg);border-color:#b9d3f1}.chip input{width:auto}
+.kpis.five{grid-template-columns:repeat(5,1fr)}@media(max-width:1100px){.kpis.five{grid-template-columns:repeat(2,1fr)}}
+.kpi small{display:block;color:var(--muted);font-size:12px}.kpi.grey b{color:#6b7280}
+.nextstep{padding:12px 16px;border-radius:10px;margin-bottom:14px;font-size:15px}.nextstep.good{background:var(--greenbg);color:var(--green)}.nextstep.bad{background:var(--redbg);color:var(--red)}
+details.checkbox summary{cursor:pointer;display:flex;gap:8px;align-items:center}details.checkbox ul{margin-top:10px}
+.filters{display:flex;gap:6px;margin:6px 0 8px}.fbtn{border:1px solid var(--line);background:#fff;border-radius:16px;padding:4px 12px;cursor:pointer;font:inherit;font-size:13px}.fbtn.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+tr.st-odoo td{background:#f6f7f9;color:#8a929c}tr.st-odoo input{color:#8a929c}tr.st-check td{background:#fffbea}tr.st-nodate td{background:#fff5f5}
+input.need{border-color:var(--red);background:#fff5f5}input.in{color:var(--green)}
+tr.off td input{text-decoration:none}
+.todo{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px}.tile{flex:1;min-width:150px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;text-decoration:none;color:var(--ink)}.tile b{display:block;font-size:26px}.tile span{color:var(--muted)}.tile.hot{border-color:#f3c0c0;background:#fff7f7}.tile.hot b{color:var(--red)}.tile.warm b{color:var(--brand)}.tile:hover{box-shadow:0 2px 8px rgba(0,0,0,.06)}

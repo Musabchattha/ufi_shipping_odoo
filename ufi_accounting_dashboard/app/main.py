@@ -148,7 +148,21 @@ def logout(request: Request):
 def home(request: Request):
     configured = bool(store.get_setting("odoo_url") and store.get_setting("odoo_api_key") and store.get_setting("openai_api_key"))
     files = store.q("SELECT * FROM files ORDER BY id DESC LIMIT 15")
-    return render(request, "home.html", configured=configured, files=files)
+    todo = {"unmatched": None}
+    if configured:
+        try:
+            rd = ref_data()
+            todo["unmatched"] = [{"id": j["id"], "name": j["name"],
+                                  "n": odoo_count("account.bank.statement.line", [["journal_id", "=", j["id"]], ["is_reconciled", "=", False]])}
+                                 for j in rd["bank_journals"]]
+        except Exception:
+            pass
+    return render(request, "home.html", configured=configured, files=files, todo=todo)
+
+
+def odoo_count(model, domain):
+    from .core import odoo
+    return odoo().call(model, "search_count", domain=domain)
 
 
 @app.post("/upload")
@@ -441,19 +455,30 @@ def statement(request: Request, sid: int):
         flash(request, f"Cannot load journals from Odoo: {e}", "error")
         return RedirectResponse("/settings", 303)
     d = store.jload(st["data"], {})
-    if st["journal_id"] and st["status"] != "imported":
-        try:  # where Odoo stops, worked out fresh each time the page opens
-            d["odoo_end"] = bank.odoo_end(st["journal_id"])
-            d["cut"] = bank.cut_point(d, d["odoo_end"], st["journal_id"]) if d["odoo_end"] else None
-        except Exception:
-            pass
+    if st["journal_id"] and st["status"] != "imported" and d.get("auto_done") != st["journal_id"]:
+        try:  # first time this statement meets this journal: leave out what Odoo already has
+            bank.auto_leave_out(d, st["journal_id"])
+            store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
+            bank.recheck(sid)
+            st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+            d = store.jload(st["data"], {})
+        except Exception as e:
+            flash(request, f"Could not compare with Odoo: {e}", "warn")
+    end = d.get("odoo_end")
+    stats = {"odoo": 0, "new": 0, "check": 0, "nodate": 0, "head": 0, "send": 0}
+    for l in d.get("lines", []):
+        l["status"] = bank.line_status(l, end)
+        stats[l["status"]] += 1
+        if l.get("include", True) and l.get("amount"):
+            stats["send"] += 1
     run = d.get("opening_balance")
     for l in d.get("lines", []):
         if run is not None:
             run = round(run + (l.get("amount") or 0), 2)
         l["running"] = run
         l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
-    return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []), sheets=bank.sheets(d))
+    return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []), sheets=bank.sheets(d),
+                  stats=stats)
 
 
 @app.post("/statements/{sid}")
@@ -470,22 +495,37 @@ async def statement_action(request: Request, sid: int):
             d["closing_balance"] = _num(form.get("closing_balance"), None) if form.get("closing_balance") else None
             dates, descs, amts, bals, seqs, shts = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance", "l_seq", "l_sheet"))
             inc = set(form.getlist("l_include"))
-            d["lines"] = [{"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
-                           "balance": _num(bals[i], None) if bals[i].strip() else None, "include": str(i) in inc,
-                           "seq": int(seqs[i]) if i < len(seqs) and seqs[i].isdigit() else i,
-                           "sheet": shts[i] if i < len(shts) else ""}
-                          for i in range(len(dates))]
+            prev = {l.get("seq", i): l for i, l in enumerate(d.get("lines", []))}
+            new_lines = []
+            for i in range(len(dates)):
+                seq = int(seqs[i]) if i < len(seqs) and seqs[i].isdigit() else i
+                old_l = prev.get(seq, {})
+                inc_now = str(i) in inc
+                nl = {"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
+                      "balance": _num(bals[i], None) if bals[i].strip() else None, "include": inc_now,
+                      "seq": seq, "sheet": shts[i] if i < len(shts) else ""}
+                for k in ("in_odoo", "odoo_date", "date_from_odoo", "user_set"):
+                    if k in old_l:
+                        nl[k] = old_l[k]
+                if inc_now != old_l.get("include", True):
+                    nl["user_set"] = True
+                if nl["amount"] != old_l.get("amount") or nl["date"] != old_l.get("date"):
+                    nl["in_odoo"] = False  # edited: no longer the line that was found in Odoo
+                new_lines.append(nl)
+            d["lines"] = new_lines
             if form.get("sheets_shown"):
                 if bank.set_sheets(d, set(form.getlist("sheet_on"))):
                     flash(request, "Tabs changed. The opening and closing balances now follow the tabs you chose; check them.")
             d["checked_warnings"] = form.get("checked_warnings") == "1"
             jid = form.get("journal_id")
+            if (int(jid) if jid and jid.isdigit() else None) != st["journal_id"]:
+                d.pop("auto_done", None)  # new journal: compare with Odoo again
             store.ex("UPDATE statements SET data=?, journal_id=? WHERE id=?",
                      (store.jdump(d), int(jid) if jid and jid.isdigit() else None, sid))
             bank.recheck(sid)
         if act == "cutoff":
             n = bank.leave_out_covered(sid)
-            flash(request, f"{n} line(s) that Odoo already has were unticked." if n else "Nothing to leave out: no line is covered by Odoo yet.")
+            flash(request, f"Checked again: {n} line(s) are already in Odoo and are left out." if n else "Checked again: none of these lines are in Odoo yet.")
             return RedirectResponse(f"/statements/{sid}", 303)
         if act == "import":
             r = bank.import_to_odoo(sid)

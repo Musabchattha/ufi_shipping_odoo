@@ -49,3 +49,14 @@ if (form) {
   });
   calc();
 }
+
+// statement line filters
+document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.fbtn').forEach(x => x.classList.remove('on')); b.classList.add('on');
+  const f = b.dataset.f;
+  document.querySelectorAll('table.stlines tr[data-s]').forEach(tr => {
+    const s = tr.dataset.s;
+    const show = f === 'all' || (f === 'attn' && (s === 'check' || s === 'nodate')) || (f === 'odoo' && s === 'odoo') || (f === 'send' && tr.dataset.send === '1');
+    tr.style.display = show ? '' : 'none';
+  });
+}));

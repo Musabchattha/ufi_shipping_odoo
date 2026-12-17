@@ -2,6 +2,14 @@
 {% block body %}
 <h1>Upload documents</h1>
 {% if not configured %}<div class="flash warn">First open <a href="/settings">Settings</a> and add the Odoo address, the Odoo API key and the OpenAI key.</div>{% endif %}
+{% if configured %}
+<div class="todo">
+  <a class="tile {{ 'hot' if counts.get('needs_review') }}" href="/documents?status=needs_review"><b>{{ counts.get('needs_review') or 0 }}</b><span>bills to check</span></a>
+  <a class="tile {{ 'warm' if counts.get('ready') or counts.get('draft') }}" href="/documents?status=draft"><b>{{ (counts.get('ready') or 0) + (counts.get('draft') or 0) }}</b><span>ready to post</span></a>
+  <a class="tile {{ 'warm' if counts.statements_open }}" href="/statements"><b>{{ counts.statements_open }}</b><span>statements to send</span></a>
+  {% for j in todo.unmatched or [] %}<a class="tile {{ 'warm' if j.n }}" href="/match?journal_id={{ j.id }}"><b>{{ j.n }}</b><span>{{ j.name }} lines to match</span></a>{% endfor %}
+</div>
+{% endif %}
 <div class="grid3">
 <form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="bill">
   <h2>Bills, receipts &amp; invoices</h2>

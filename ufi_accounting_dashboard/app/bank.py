@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import itertools
+from datetime import date, timedelta
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -30,6 +31,11 @@ def process_file(file_id: int) -> None:
         out["lines"] = lines
         out["off_lines"] = []
         journal_id = _guess_journal("cash" if cash else "bank")
+        if journal_id:
+            try:
+                auto_leave_out(out, journal_id)
+            except Exception as e:
+                store.log("auto leave-out failed", str(e))
         sid = store.ex("INSERT INTO statements(file_id,status,journal_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                        (file_id, "needs_review", journal_id, store.jdump(out), store.now(), store.now()))
         recheck(sid)
@@ -70,17 +76,9 @@ def run_checks(st: dict) -> list[dict]:
     heads = [i for i, l in enumerate(all_lines, 1) if not l.get("include", True) and not l.get("amount")]
     if heads:
         out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, heads[:10]))} have no amount (headings or balance brought forward) and are not sent to Odoo."})
-    covered_upto = -1
-    if st.get("journal_id"):
-        try:
-            end = odoo_end(st["journal_id"])
-            cut = cut_point(d, end, st["journal_id"]) if end else None
-            covered_upto = cut["index"] if cut else -1
-        except Exception:
-            pass
-    left = [(i, l) for i, l in enumerate(all_lines, 1) if not l.get("include", True) and l.get("amount") and i - 1 > covered_upto]
+    left = [(i, l) for i, l in enumerate(all_lines, 1) if not l.get("include", True) and l.get("amount") and not l.get("in_odoo")]
     if left:
-        out.append({"level": "warning", "text": f"Line(s) {', '.join(str(i) for i, _ in left[:12])}{'…' if len(left) > 12 else ''} have amounts (total {yen(sum(l['amount'] for _, l in left))}) but are unticked, so they will NOT be sent to Odoo. That is right only if they are already in Odoo."})
+        out.append({"level": "warning", "text": f"Line(s) {', '.join(str(i) for i, _ in left[:12])}{'…' if len(left) > 12 else ''} have amounts (total {yen(sum(l['amount'] for _, l in left))}) but are unticked, so they will NOT be sent to Odoo. They are not found in Odoo, so tick them unless you are sure Odoo has them."})
     zero = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not l.get("amount")]
     if zero:
         out.append({"level": "error", "text": f"Line(s) {', '.join(map(str, zero[:10]))} have no amount."})
@@ -125,74 +123,111 @@ def odoo_end(journal_id: int) -> dict | None:
     return {"date": last[0]["date"], "balance": rnd(sum(a["amount"] for a in all_amts), 2), "count": len(all_amts)}
 
 
-def cut_point(d: dict, end: dict, journal_id: int | None = None) -> dict | None:
-    """Last line of the statement that Odoo already has.
+def classify(d: dict, journal_id: int) -> dict:
+    """Mark every statement line as already in Odoo or not, one by one.
 
-    1. Where the statement's running balance equals Odoo's end balance (dated no later than Odoo's last date).
-    2. Otherwise, the longest run of lines from the top that are all found in Odoo (same date and amount).
-    Lines out of date order are fine: nothing is claimed by date alone."""
-    ob = d.get("opening_balance")
+    Dated line: in Odoo if Odoo has a line with the same date and amount (each Odoo line is used once).
+    Undated line: in Odoo if Odoo has a line with the same amount between the neighbouring dates (±7 days);
+    its date is then taken from Odoo."""
     lines = d.get("lines", [])
-    dated = [l for l in lines if _DATE.match(l.get("date") or "")]
-    if ob is not None:
-        if abs(ob - end["balance"]) < 0.5 and dated and min(l["date"] for l in dated) > end["date"]:
-            return {"index": -1, "how": "balance", "date": None}
-        run, by_balance = ob, None
-        for i, l in enumerate(lines):
-            run = rnd(run + (l.get("amount") or 0), 2)
-            dt = l.get("date") or ""
-            if _DATE.match(dt) and dt > end["date"]:
-                continue
-            if abs(run - end["balance"]) < 0.5 and l.get("amount"):
-                by_balance = i
-        if by_balance is not None:
-            return {"index": by_balance, "how": "balance", "date": lines[by_balance].get("date")}
-    if not journal_id or not dated:
-        return None
-    first = min(l["date"] for l in dated)
-    existing = odoo().search_read("account.bank.statement.line",
-                                  [["journal_id", "=", journal_id], ["date", ">=", first], ["date", "<=", end["date"]]],
-                                  ["date", "amount"])
-    pool = Counter((e["date"], rnd(e["amount"], 2)) for e in existing)
-    last = None
+    dated = [l["date"] for l in lines if _DATE.match(l.get("date") or "")]
+    end = odoo_end(journal_id)
+    if not end or not dated:
+        for l in lines:
+            l["in_odoo"] = False
+        return {"end": end, "found": 0}
+    lo = (date.fromisoformat(min(dated)) - timedelta(days=40)).isoformat()
+    existing = odoo().search_read("account.bank.statement.line", [["journal_id", "=", journal_id], ["date", ">=", lo]],
+                                  ["date", "amount", "payment_ref"], order="date,id")
+    used: set[int] = set()
+
+    def take(cands, text):
+        cands = [e for e in cands if e["id"] not in used]
+        if not cands:
+            return None
+        best = max(cands, key=lambda e: learn.similar(text, e["payment_ref"] or ""))
+        used.add(best["id"])
+        return best
+
+    by_key = defaultdict(list)
+    for e in existing:
+        by_key[(e["date"], rnd(e["amount"], 2))].append(e)
+    # dated lines first, so undated ones only get what is left
+    for l in lines:
+        l["in_odoo"] = False
+        l.pop("odoo_date", None)
+        if l.get("amount") and _DATE.match(l.get("date") or ""):
+            hit = take(by_key.get((l["date"], rnd(l["amount"], 2)), []), l.get("description", ""))
+            if hit:
+                l["in_odoo"] = True
     for i, l in enumerate(lines):
-        if not l.get("amount"):
+        if not l.get("amount") or _DATE.match(l.get("date") or ""):
             continue
-        k = ((l.get("date") or ""), rnd(l["amount"], 2))
-        if pool[k] > 0:
-            pool[k] -= 1
-            last = i
-        else:
-            break
-    return {"index": last, "how": "found", "date": lines[last].get("date")} if last is not None else None
+        before = next((x["date"] for x in reversed(lines[:i]) if _DATE.match(x.get("date") or "")), None)
+        after = next((x["date"] for x in lines[i + 1:] if _DATE.match(x.get("date") or "")), None)
+        a_ = date.fromisoformat(before or after) - timedelta(days=7)
+        b_ = date.fromisoformat(after or before) + timedelta(days=7)
+        cands = [e for e in existing if rnd(e["amount"], 2) == rnd(l["amount"], 2) and a_.isoformat() <= e["date"] <= b_.isoformat()]
+        hit = take(cands, l.get("description", ""))
+        if hit:
+            l["in_odoo"] = True
+            l["odoo_date"] = hit["date"]
+    return {"end": end, "found": sum(1 for l in lines if l["in_odoo"])}
+
+
+def auto_leave_out(d: dict, journal_id: int) -> dict:
+    """Untick what Odoo already has, fill missing dates from Odoo, keep everything else ticked."""
+    res = classify(d, journal_id)
+    for l in d.get("lines", []):
+        if l.get("in_odoo"):
+            l["include"] = False
+            if not _DATE.match(l.get("date") or "") and l.get("odoo_date"):
+                l["date"] = l["odoo_date"]
+                l["date_from_odoo"] = True
+        elif l.get("amount") and not l.get("user_set"):
+            l["include"] = True
+    d["auto_done"] = journal_id
+    d["odoo_end"] = res["end"]
+    return res
+
+
+def line_status(l: dict, end: dict | None) -> str:
+    if not l.get("amount"):
+        return "head"
+    if l.get("in_odoo"):
+        return "odoo"
+    if not _DATE.match(l.get("date") or ""):
+        return "nodate"
+    if end and l["date"] <= end["date"]:
+        return "check"
+    return "new"
 
 
 def _odoo_checks(st, d, lines) -> list[dict]:
     o = odoo()
     out = []
-    end = odoo_end(st["journal_id"])
-    d["odoo_end"] = end
-    d["cut"] = None
+    end = d.get("odoo_end") if d.get("auto_done") == st["journal_id"] else None
+    if d.get("auto_done") != st["journal_id"]:
+        end = auto_leave_out(d, st["journal_id"])["end"]
+        store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), st["id"]))
+        lines = [l for l in d["lines"] if l.get("include", True)]
     if not end:
         out.append({"level": "ok", "text": "This journal has no lines in Odoo yet, so the whole statement is new."})
     else:
-        out.append({"level": "ok", "text": f"Odoo already has this journal up to {end['date']} ({end['count']} lines), with a balance of {yen(end['balance'])}."})
-        cut = cut_point(d, end, st["journal_id"])
-        d["cut"] = cut
-        if cut and cut["index"] >= 0:
-            n_inc = sum(1 for l in d["lines"][:cut["index"] + 1] if l.get("include", True) and l.get("amount"))
-            how = (f"the statement's balance reaches Odoo's {yen(end['balance'])} after line {cut['index'] + 1}"
-                   if cut["how"] == "balance" else f"lines 1 to {cut['index'] + 1} are all found in Odoo with the same date and amount")
-            if n_inc:
-                out.append({"level": "warning", "text": f"This statement overlaps Odoo: {how}. {n_inc} of those lines are still ticked. Press “Leave out what Odoo already has” to send only line {cut['index'] + 2} onwards."})
-            else:
-                out.append({"level": "ok", "text": f"Lines up to {cut['index'] + 1} are left out because Odoo already has them; the import continues from line {cut['index'] + 2}."})
-        elif cut and cut["index"] == -1:
-            out.append({"level": "ok", "text": f"The statement starts exactly where Odoo ends (opening {yen(d.get('opening_balance'))})."})
+        stats = Counter(line_status(l, end) for l in d["lines"])
+        out.append({"level": "ok", "text": f"Odoo has this journal up to {end['date']} (balance {yen(end['balance'])}). "
+                                           f"{stats['odoo']} line(s) of this statement are already there and are left out."})
+        filled = sum(1 for l in d["lines"] if l.get("date_from_odoo"))
+        if filled:
+            out.append({"level": "ok", "text": f"{filled} undated line(s) were found in Odoo; their date was taken from Odoo."})
+        chk = [i for i, l in enumerate(d["lines"], 1) if l.get("include", True) and line_status(l, end) == "check"]
+        if chk:
+            out.append({"level": "warning", "text": f"{len(chk)} line(s) (e.g. line {', '.join(map(str, chk[:6]))}) are dated on or before {end['date']} but are not in Odoo. They will be sent; untick any that Odoo has under a different date or amount."})
     lines = [l for l in lines if _DATE.match(l.get("date") or "")]
     if not lines:
+        if not any(l.get("include", True) for l in d["lines"]):
+            out.append({"level": "ok", "text": "Nothing new to send: Odoo already has every line of this statement."})
         return out
-    # balance continuity at the first line that will be sent
     first_i = next((i for i, l in enumerate(d["lines"]) if l.get("include", True) and _DATE.match(l.get("date") or "")), None)
     first = d["lines"][first_i]["date"]
     ob = d.get("opening_balance")
@@ -201,16 +236,9 @@ def _odoo_checks(st, d, lines) -> list[dict]:
         prev = o.search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", "<", first]], ["amount"])
         bal = rnd(sum(p["amount"] for p in prev), 2)
         if abs(bal - stmt_before) < 0.5:
-            out.append({"level": "ok", "text": f"Balance in Odoo before {first} is {yen(bal)}, same as the statement at that point. The two join up."})
+            out.append({"level": "ok", "text": f"Odoo's balance before {first} ({yen(bal)}) equals the statement at that point. The two join up."})
         else:
-            out.append({"level": "warning", "text": f"Balance in Odoo before {first} is {yen(bal)}, but the statement shows {yen(stmt_before)} at that point (difference {yen(stmt_before - bal)}). Something before {first} is missing or different in Odoo."})
-    last = max(l["date"] for l in lines)
-    dup = duplicates(st["journal_id"], lines, first, last)
-    n = sum(1 for x in dup if x)
-    if n:
-        out.append({"level": "ok", "text": f"{n} ticked line(s) are already in Odoo (same date, amount and text). They will be skipped, not added twice."})
-    else:
-        out.append({"level": "ok", "text": "None of the ticked lines are in Odoo yet."})
+            out.append({"level": "warning", "text": f"Odoo's balance before {first} is {yen(bal)}, the statement shows {yen(stmt_before)} at that point (difference {yen(stmt_before - bal)}). Something earlier is missing or different in Odoo; the new lines can still be sent."})
     return out
 
 
@@ -234,16 +262,6 @@ def duplicates(journal_id, lines, first, last) -> list[bool]:
 def recheck(sid: int) -> list[dict]:
     st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
     checks = run_checks(st)
-    d = store.jload(st["data"], {})
-    if st.get("journal_id"):
-        # keep where Odoo ends, for the "leave out" button
-        try:
-            end = odoo_end(st["journal_id"])
-            d["odoo_end"] = end
-            d["cut"] = cut_point(d, end, st["journal_id"]) if end else None
-            store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
-        except Exception:
-            pass
     status = st["status"]
     if status in ("needs_review", "ready"):
         status = "needs_review" if any(c["level"] == "error" for c in checks) else "ready"
@@ -260,6 +278,8 @@ def import_to_odoo(sid: int) -> dict:
     if any(c["level"] == "warning" for c in checks) and not d.get("checked_warnings"):
         raise ValueError("Tick “I have checked the yellow warnings” first.")
     lines = [l for l in d["lines"] if l.get("include", True)]
+    if not lines:
+        raise ValueError("Nothing to send: every line is already in Odoo or unticked.")
     first, last = min(l["date"] for l in lines), max(l["date"] for l in lines)
     dup = duplicates(st["journal_id"], lines, first, last)
     new = [l for l, isdup in zip(lines, dup) if not isdup]
@@ -269,14 +289,19 @@ def import_to_odoo(sid: int) -> dict:
         ids = o.create("account.bank.statement.line", [{
             "journal_id": st["journal_id"], "date": l["date"], "payment_ref": l["description"] or "/", "amount": l["amount"],
         } for l in new])
-        try:
-            o.create("account.bank.statement", [{
-                "name": f"{d.get('bank_name') or 'Statement'} {first} to {last}",
-                "journal_id": st["journal_id"], "line_ids": [[6, 0, ids]],
-                "balance_start": d.get("opening_balance") or 0, "balance_end_real": d.get("closing_balance") or 0,
-            }])
-        except Exception as e:
-            store.log("statement grouping skipped", str(e))
+        idx = [i for i, l in enumerate(d["lines"]) if l.get("include", True) and l.get("amount")]
+        contiguous = idx and idx == list(range(idx[0], idx[-1] + 1)) and len(new) == len(lines)
+        if contiguous and d.get("opening_balance") is not None:
+            start = rnd(d["opening_balance"] + sum(l.get("amount") or 0 for l in d["lines"][:idx[0]]), 2)
+            stop = rnd(start + sum(l["amount"] for l in new), 2)
+            try:
+                o.create("account.bank.statement", [{
+                    "name": f"{d.get('bank_name') or 'Statement'} {first} to {last}",
+                    "journal_id": st["journal_id"], "line_ids": [[6, 0, ids]],
+                    "balance_start": start, "balance_end_real": stop,
+                }])
+            except Exception as e:
+                store.log("statement grouping skipped", str(e))
     store.ex("UPDATE statements SET status='imported', imported=?, skipped=?, updated_at=? WHERE id=?",
              (len(ids), len(lines) - len(new), store.now(), sid))
     store.log("statement imported", {"statement": sid, "new_lines": len(ids), "skipped_duplicates": len(lines) - len(new)})
@@ -597,21 +622,15 @@ def lines_for_document(move_id: int) -> dict:
 
 
 def leave_out_covered(sid: int) -> int:
-    """Untick every line up to the point Odoo already covers."""
-    recheck(sid)
+    """Check every line against Odoo again and untick what Odoo has."""
     st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
     d = store.jload(st["data"], {})
-    cut = d.get("cut")
-    if not cut or cut["index"] < 0:
-        return 0
-    n = 0
-    for l in d["lines"][:cut["index"] + 1]:
-        if l.get("include", True):
-            l["include"] = False
-            n += 1
+    for l in d.get("lines", []):
+        l.pop("user_set", None)
+    res = auto_leave_out(d, st["journal_id"])
     store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
     recheck(sid)
-    return n
+    return res["found"]
 
 
 def sheets(d: dict) -> list[dict]:

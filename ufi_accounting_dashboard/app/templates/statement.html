@@ -1,49 +1,87 @@
 {% extends "base.html" %}{% block title %}Statement {{ st.id }}{% endblock %}
 {% block body %}
 {% set locked = st.status == 'imported' %}
-<div class="head"><h1>Statement #{{ st.id }} <small class="muted">{{ d.bank_name or '' }} {{ d.account_number or '' }}</small></h1>
+{% set errors = checks|selectattr('level','equalto','error')|list %}
+{% set warns = checks|selectattr('level','equalto','warning')|list %}
+<div class="head"><h1>{{ d.bank_name or 'Statement' }} <small class="muted">#{{ st.id }} · {{ f.filename }}</small></h1>
 <a class="btn" href="/files/{{ f.id }}/raw" target="_blank">Open the original ↗</a></div>
-<form method="post" class="card">
-{% if d.odoo_end %}<div class="endbox"><b>Odoo has this journal up to {{ d.odoo_end.date }}</b> · balance then {{ d.odoo_end.balance|yen }} · {{ d.odoo_end.count }} lines.
-{% if d.cut and d.cut.index >= 0 %} This statement's line {{ d.cut.index + 1 }}{% if d.cut.date %} ({{ d.cut.date }}){% endif %} is the last one Odoo already has{{ ' (balances agree there)' if d.cut.how == 'balance' else ' (lines found in Odoo with the same date and amount)' }}.{% endif %}</div>{% endif %}
+
+<form method="post" id="stform">
+<div class="kpis five">
+  <div class="kpi"><span class="muted">Lines in file</span><b>{{ d.lines|length }}</b></div>
+  <div class="kpi grey"><span class="muted">Already in Odoo</span><b>{{ stats.odoo }}</b><small>left out by themselves</small></div>
+  <div class="kpi good"><span class="muted">Will be sent</span><b>{{ stats.send }}</b></div>
+  <div class="kpi {{ 'bad' if stats.check or stats.nodate else '' }}"><span class="muted">Need a look</span><b>{{ stats.check + stats.nodate }}</b>
+    <small>{{ stats.nodate }} without date · {{ stats.check }} not found in Odoo</small></div>
+  <div class="kpi"><span class="muted">Odoo has this journal up to</span><b>{{ d.odoo_end.date if d.odoo_end else '—' }}</b>
+    <small>{{ ('balance ' ~ (d.odoo_end.balance|yen)) if d.odoo_end else 'no lines yet' }}</small></div>
+</div>
+
+{% if locked %}
+<div class="flash ok">Sent to Odoo: {{ st.imported }} new line(s); {{ st.skipped }} were already there. <a class="btn small primary" href="/match?journal_id={{ st.journal_id }}">Match them →</a></div>
+{% elif errors %}
+<div class="nextstep bad"><b>Before sending:</b> fix the {{ errors|length }} red item{{ 's' if errors|length > 1 }} below.</div>
+{% elif stats.send == 0 %}
+<div class="nextstep good"><b>Nothing new:</b> Odoo already has every line of this file.</div>
+{% else %}
+<div class="nextstep good"><b>Ready.</b> {{ stats.send }} new line(s) can go to Odoo{{ ' after you tick the warnings box' if warns }}.</div>
+{% endif %}
+
+<details class="card checkbox" {{ 'open' if errors or warns }}>
+<summary><b>Checks</b> <span class="tag green">{{ checks|selectattr('level','equalto','ok')|list|length }} ok</span>
+{% if warns %}<span class="tag yellow">{{ warns|length }} to look at</span>{% endif %}{% if errors %}<span class="tag red">{{ errors|length }} to fix</span>{% endif %}</summary>
 <ul class="checks">{% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}</ul>
+</details>
+
+<div class="card">
 <fieldset {{ 'disabled' if locked }}>
 <div class="row">
-<label>Odoo bank or cash journal<select name="journal_id"><option value="">— pick —</option>
+<label>Odoo journal<select name="journal_id"><option value="">— pick —</option>
 {% for j in rd.bank_journals %}<option value="{{ j.id }}" {{ 'selected' if st.journal_id == j.id }}>{{ j.name }} ({{ j.code }})</option>{% endfor %}</select></label>
 <label>Opening balance<input name="opening_balance" class="num" value="{{ '%.0f'|format(d.opening_balance) if d.opening_balance is not none else '' }}"></label>
 <label>Closing balance<input name="closing_balance" class="num" value="{{ '%.0f'|format(d.closing_balance) if d.closing_balance is not none else '' }}"></label>
 </div>
 {% if sheets %}<input type="hidden" name="sheets_shown" value="1">
-<div class="sheets"><b>Tabs in this file:</b>
+<div class="sheets"><b>Tabs:</b>
 {% for t in sheets %}<label class="chip {{ 'on' if t.on }}"><input type="checkbox" name="sheet_on" value="{{ t.name }}" {{ 'checked' if t.on }}>
 {{ t.name or '(no tab)' }} <small>{{ t.lines }} lines · {{ t.first or '' }}{{ ' → ' ~ t.last if t.last and t.last != t.first }} · {{ t.total|yen }}</small></label>{% endfor %}
-<span class="muted small">Untick a tab that is a summary or another month, then press Save &amp; check.</span></div>{% endif %}
-<table class="list compact">
-<tr><th title="Untick to leave a line out">Use</th><th>#</th>{% if sheets %}<th>Tab</th>{% endif %}<th>Date</th><th>Description</th><th class="num">Amount (+ in / − out)</th><th class="num">Balance printed</th><th class="num">Balance worked out</th></tr>
+<span class="muted small">Untick a summary tab or another month, then Save.</span></div>{% endif %}
+
+<div class="filters">
+  <button type="button" class="fbtn on" data-f="all">All {{ d.lines|length }}</button>
+  <button type="button" class="fbtn" data-f="attn">Need a look {{ stats.check + stats.nodate }}</button>
+  <button type="button" class="fbtn" data-f="send">Will be sent {{ stats.send }}</button>
+  <button type="button" class="fbtn" data-f="odoo">Already in Odoo {{ stats.odoo }}</button>
+</div>
+<table class="list compact stlines">
+<tr><th title="Ticked lines are sent to Odoo">Send</th><th>#</th><th>Status</th>{% if sheets %}<th>Tab</th>{% endif %}<th>Date</th><th>Description</th><th class="num">Amount</th><th class="num">Balance printed</th><th class="num">Worked out</th></tr>
 {% for l in d.lines %}
-<tr class="{{ 'rowred' if l.bad }} {{ 'covered' if d.cut and loop.index0 <= d.cut.index }} {{ 'off' if l.include is false }}"><td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if l.include is not false }}></td>
-<td>{{ loop.index }}<input type="hidden" name="l_seq" value="{{ l.seq if l.seq is not none else loop.index0 }}"><input type="hidden" name="l_sheet" value="{{ l.sheet or '' }}"></td>
+{% set inc = l.include is not false %}
+<tr class="st-{{ l.status }} {{ 'rowred' if l.bad }} {{ 'off' if not inc }}" data-s="{{ l.status }}" data-send="{{ '1' if inc and l.amount else '0' }}">
+<td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if inc }}></td>
+<td class="muted">{{ loop.index }}<input type="hidden" name="l_seq" value="{{ l.seq if l.seq is not none else loop.index0 }}"><input type="hidden" name="l_sheet" value="{{ l.sheet or '' }}"></td>
+<td class="nowrap">{% if l.status == 'odoo' %}<span class="tag">In Odoo</span>{% elif l.status == 'new' %}<span class="tag green">New</span>{% elif l.status == 'check' %}<span class="tag yellow" title="Dated before Odoo's last date but not found in Odoo">Not in Odoo?</span>{% elif l.status == 'nodate' %}<span class="tag red">Date?</span>{% else %}<span class="tag">Heading</span>{% endif %}</td>
 {% if sheets %}<td class="small nowrap">{{ l.sheet }}</td>{% endif %}
-<td><input name="l_date" value="{{ l.date }}" size="10"></td>
+<td><input name="l_date" value="{{ l.date }}" size="10" placeholder="YYYY-MM-DD" class="{{ 'need' if l.status == 'nodate' and inc }}" title="{{ 'Date taken from Odoo' if l.date_from_odoo }}">{% if l.date_from_odoo %}<small class="muted">from Odoo</small>{% endif %}</td>
 <td><input name="l_description" value="{{ l.description }}" class="wide"></td>
-<td><input name="l_amount" class="num" value="{{ '%.0f'|format(l.amount) if l.amount == l.amount|int else l.amount }}" size="10"></td>
-<td><input name="l_balance" class="num" value="{{ '%.0f'|format(l.balance) if l.balance is not none else '' }}" size="10"></td>
+<td><input name="l_amount" class="num {{ 'in' if l.amount and l.amount > 0 }}" value="{{ '%.0f'|format(l.amount) if l.amount == l.amount|int else l.amount }}" size="9"></td>
+<td><input name="l_balance" class="num" value="{{ '%.0f'|format(l.balance) if l.balance is not none else '' }}" size="9"></td>
 <td class="num {{ 'bad' if l.bad }}">{{ l.running|yen }}</td></tr>
 {% endfor %}
 </table>
-{% if checks|selectattr('level','equalto','warning')|list %}
-<label class="tick"><input type="checkbox" name="checked_warnings" value="1" {{ 'checked' if d.checked_warnings }}> I have checked the yellow warnings and want to send this statement anyway.</label>
+{% if warns and not locked %}
+<label class="tick"><input type="checkbox" name="checked_warnings" value="1" {{ 'checked' if d.checked_warnings }}> I have looked at the yellow items and want to send the ticked lines.</label>
 {% endif %}
 </fieldset>
 <div class="bar sticky">
 {% if not locked %}
 <button name="action" value="save" class="btn">Save &amp; check</button>
-{% if d.cut and d.cut.index >= 0 %}<button name="action" value="cutoff" class="btn">Leave out what Odoo already has (lines 1–{{ d.cut.index + 1 }})</button>{% endif %}
-<button name="action" value="import" class="btn primary" onclick="return confirm('Add these bank lines to Odoo? Lines already there are skipped.')">Send to Odoo</button>
+<button name="action" value="import" class="btn primary" {{ 'disabled' if errors or stats.send == 0 }} onclick="return confirm('Send {{ stats.send }} line(s) to Odoo? Lines Odoo already has are skipped.')">Send {{ stats.send }} new line{{ 's' if stats.send != 1 }} to Odoo</button>
 <span class="spacer"></span>
-<button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the statement again? Your edits will be lost.')">Read again</button>
-{% else %}<span class="muted">Sent to Odoo: {{ st.imported }} new lines, {{ st.skipped }} already there.</span>
-<a class="btn primary" href="/match?journal_id={{ st.journal_id }}">Match bank lines →</a>{% endif %}
-</div></form>
+<button name="action" value="cutoff" class="btn ghost" title="Compare every line with Odoo again">Check against Odoo again</button>
+<button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the file again? Your edits will be lost.')">Read again</button>
+{% else %}<a class="btn primary" href="/match?journal_id={{ st.journal_id }}">Match bank &amp; cash lines →</a>{% endif %}
+</div>
+</div>
+</form>
 {% endblock %}
