@@ -1,9 +1,9 @@
 {% extends "base.html" %}{% block title %}Bank statements{% endblock %}
 {% block body %}
-<h1>Bank statements</h1>
+<h1>Bank &amp; cash statements</h1>
 <p class="muted">Upload statements on the <a href="/">Upload</a> page. Each one is checked (opening + lines = closing, and the running balance on every line) before it can go to Odoo. Lines already in Odoo are skipped, so sending the same period twice does no harm.</p>
 <table class="list">
-<tr><th>#</th><th>File</th><th>Bank</th><th>Period</th><th class="num">Lines</th><th class="num">Opening</th><th class="num">Closing</th><th>Checks</th><th>Status</th></tr>
+<tr><th>#</th><th>File</th><th>Bank / cash</th><th>Period</th><th class="num">Lines</th><th class="num">Opening</th><th class="num">Closing</th><th>Checks</th><th>Status</th></tr>
 {% for r in rows %}
 <tr><td><a href="/statements/{{ r.id }}">{{ r.id }}</a></td><td><a href="/statements/{{ r.id }}">{{ r.filename }}</a></td>
 <td>{{ r.d.bank_name or '' }}</td><td class="nowrap">{{ r.d.period_start or '' }} → {{ r.d.period_end or '' }}</td>

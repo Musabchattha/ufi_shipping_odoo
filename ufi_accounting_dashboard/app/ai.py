@@ -197,12 +197,14 @@ def read_bills(api_key, model, rules, accounts, taxes, partners, data, filename,
     return _call(api_key, model, system, content, BILL_SCHEMA, "bills")
 
 
-def read_statement(api_key, model, data, filename, mime) -> dict:
+def read_statement(api_key, model, data, filename, mime, cash=False) -> dict:
+    what = ("You read a petty-cash book (現金出納帳) kept by UFI Shipping's staff, for bookkeeping. bank_name = 'Cash'. "
+            if cash else "You read Japanese bank statements (e.g. Musashino Bank 武蔵野銀行) for bookkeeping. ")
     system = (
-        "You read Japanese bank statements (e.g. Musashino Bank 武蔵野銀行) for bookkeeping. Return EVERY transaction "
+        what + "Return EVERY transaction "
         "line in order, from every page, with nothing skipped or merged. Dates YYYY-MM-DD (convert Japanese era dates; "
         "令和8年 = 2026). amount_in = money received (お預り/入金), amount_out = money paid (お支払/出金); fill one and "
-        "set the other to null. Copy description text exactly as printed (keep katakana). balance = the running balance "
+        "set the other to null. Copy description text exactly as printed (keep katakana), including who bought or received it. balance = the running balance "
         "printed on that line (残高), or null. opening_balance = balance before the first line; closing_balance = "
         "balance after the last line. Never invent numbers; list anything unreadable in warnings."
     )

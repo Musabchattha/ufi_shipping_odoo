@@ -1,12 +1,12 @@
 {% extends "base.html" %}{% block title %}Match bank lines{% endblock %}
 {% block body %}
-<h1>Match bank lines</h1>
+<h1>Match bank &amp; cash lines</h1>
 <form method="get" class="row">
-<label>Bank journal<select name="journal_id" onchange="this.form.submit()">
+<label>Bank or cash journal<select name="journal_id" onchange="this.form.submit()">
 {% for j in journals %}<option value="{{ j.id }}" {{ 'selected' if j.id == journal_id }}>{{ j.name }} ({{ j.code }})</option>{% endfor %}</select></label>
 <button class="btn">Refresh</button></form>
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
-<p class="muted">These are the bank lines in Odoo that are not matched yet ({{ results|length }}), with the invoice or bill each one most likely pays ({{ n_sug }} found).
+<p class="muted">These are the bank or cash lines in Odoo that are not matched yet ({{ results|length }}), with the invoice or bill each one most likely pays ({{ n_sug }} found).
 Green suggestions are ticked for you. Yellow ones need a look. A difference (for example the customer's bank fee) is booked to
 {% if fee_acc %}<b>{{ fee_acc.code }} {{ fee_acc.name }}</b>{% else %}<b class="bad">no account – set one in Settings</b>{% endif %}.
 Every match is checked again in Odoo just before it is saved.</p>

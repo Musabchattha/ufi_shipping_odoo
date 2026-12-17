@@ -45,7 +45,7 @@ def worker():
             f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
             if f:
                 store.ex("UPDATE files SET status='reading' WHERE id=?", (fid,))
-                {"statement": bank.process_file, "ledger": ledgers.process_file}.get(f["kind"], bills.process_file)(fid)
+                {"statement": bank.process_file, "cash": bank.process_file, "ledger": ledgers.process_file}.get(f["kind"], bills.process_file)(fid)
         except Exception:
             store.ex("UPDATE files SET status='error', error=? WHERE id=?", (traceback.format_exc()[-800:], fid))
         finally:
@@ -155,6 +155,8 @@ def home(request: Request):
 async def upload(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     kind = form.get("kind") or "bill"
+    if kind not in ("bill", "statement", "cash", "ledger"):
+        kind = "bill"
     files: list[UploadFile] = [f for f in form.getlist("files") if hasattr(f, "filename") and f.filename]
     added, skipped = 0, []
     inbox = os.path.join(store.FILES_DIR, "inbox")
@@ -431,7 +433,7 @@ async def statement_action(request: Request, sid: int):
             bank.recheck(sid)
         if act == "import":
             r = bank.import_to_odoo(sid)
-            flash(request, f"{r['imported']} bank line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
+            flash(request, f"{r["imported"]} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
             return RedirectResponse(f"/match?journal_id={store.q1('SELECT journal_id FROM statements WHERE id=?', (sid,))['journal_id']}", 303)
         if act == "save":
             flash(request, "Saved and checked again.")

@@ -16,15 +16,16 @@ def process_file(file_id: int) -> None:
     try:
         with open(f["path"], "rb") as fh:
             data = fh.read()
+        cash = f["kind"] == "cash"
         out = ai.read_statement(store.get_setting("openai_api_key"), store.get_setting("openai_model", ai.DEFAULT_MODEL),
-                                data, f["filename"], f["mime"])
+                                data, f["filename"], f["mime"], cash=cash)
         lines = []
         for l in out.get("lines") or []:
             amt = (l.get("amount_in") or 0) - (l.get("amount_out") or 0)
             lines.append({"date": (l.get("date") or "")[:10], "description": l.get("description") or "",
                           "amount": rnd(amt, 2), "balance": l.get("balance"), "include": True})
         out["lines"] = lines
-        journal_id = _guess_journal(out)
+        journal_id = _guess_journal("cash" if cash else "bank")
         sid = store.ex("INSERT INTO statements(file_id,status,journal_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                        (file_id, "needs_review", journal_id, store.jdump(out), store.now(), store.now()))
         recheck(sid)
@@ -35,9 +36,9 @@ def process_file(file_id: int) -> None:
         store.log("statement read failed", {"file": f["filename"], "error": str(e)})
 
 
-def _guess_journal(out) -> int | None:
+def _guess_journal(jtype: str) -> int | None:
     try:
-        js = [j for j in ref_data()["bank_journals"] if j["type"] == "bank"]
+        js = [j for j in ref_data()["bank_journals"] if j["type"] == jtype]
     except Exception:
         return None
     return js[0]["id"] if len(js) == 1 else None
@@ -85,7 +86,7 @@ def run_checks(st: dict) -> list[dict]:
         elif any(l.get("balance") is not None for l in lines):
             out.append({"level": "ok", "text": "The running balance agrees on every line."})
     if not st.get("journal_id"):
-        out.append({"level": "error", "text": "Pick the Odoo bank journal this statement belongs to."})
+        out.append({"level": "error", "text": "Pick the Odoo bank or cash journal this statement belongs to."})
     else:
         try:
             out.extend(_odoo_checks(st, d, lines))
@@ -107,9 +108,9 @@ def _odoo_checks(st, d, lines) -> list[dict]:
     ob = d.get("opening_balance")
     if ob is not None:
         if abs(bal - ob) < 0.5:
-            out.append({"level": "ok", "text": f"Odoo's bank balance before {first} is {yen(bal)}, same as the statement's opening balance."})
+            out.append({"level": "ok", "text": f"The balance in Odoo before {first} is {yen(bal)}, same as the statement's opening balance."})
         else:
-            out.append({"level": "warning", "text": f"Odoo's bank balance before {first} is {yen(bal)}, but the statement opens at {yen(ob)}. Earlier lines may be missing in Odoo."})
+            out.append({"level": "warning", "text": f"The balance in Odoo before {first} is {yen(bal)}, but the statement opens at {yen(ob)}. Earlier lines may be missing in Odoo."})
     dup = duplicates(st["journal_id"], lines, first, last)
     n = sum(1 for x in dup if x)
     if n:

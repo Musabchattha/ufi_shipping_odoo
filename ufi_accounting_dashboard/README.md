@@ -22,7 +22,7 @@ so it works the same on the test copy and on the live Odoo.
 
 Red items block the entry. Yellow items need you to tick “I have checked the warnings”.
 
-**Bank statements**
+**Bank statements and cash books**
 - Opening balance + all lines = closing balance, so no line is missing.
 - The running balance agrees on every line, so no line is misread.
 - Odoo's bank balance before the statement equals the statement's opening balance.
@@ -84,7 +84,7 @@ The keys are stored encrypted on the server and are never shown again in the das
 
 ## Daily use
 
-1. **Upload** page: drop bills (PDF or photos) in the left box, bank statements (PDF, CSV or Excel) in the right box.
+1. **Upload** page: drop bills (PDF or photos) in the left box. In the middle box choose **Bank statement** or **Cash book**, then drop the file (PDF, CSV, Excel or photo). Cash books go to the Odoo Cash journal and are checked and matched the same way.
 2. **Bills & invoices → Needs your check**: open each one. The PDF is on the left, the entry on the right.
    Fix anything red, tick the warnings box if there are yellow items, then press **Post in Odoo**.
    You can also tick several on the list and press **Post in Odoo** once.
