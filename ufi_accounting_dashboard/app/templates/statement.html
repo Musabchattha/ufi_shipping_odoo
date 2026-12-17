@@ -5,7 +5,7 @@
 <a class="btn" href="/files/{{ f.id }}/raw" target="_blank">Open the original ↗</a></div>
 <form method="post" class="card">
 {% if d.odoo_end %}<div class="endbox"><b>Odoo has this journal up to {{ d.odoo_end.date }}</b> · balance then {{ d.odoo_end.balance|yen }} · {{ d.odoo_end.count }} lines.
-{% if d.cut and d.cut.index >= 0 %} This statement's line {{ d.cut.index + 1 }}{% if d.cut.date %} ({{ d.cut.date }}){% endif %} is the last one Odoo already has{{ ' (balances agree there)' if d.cut.how == 'balance' else ' (by date)' }}.{% endif %}</div>{% endif %}
+{% if d.cut and d.cut.index >= 0 %} This statement's line {{ d.cut.index + 1 }}{% if d.cut.date %} ({{ d.cut.date }}){% endif %} is the last one Odoo already has{{ ' (balances agree there)' if d.cut.how == 'balance' else ' (lines found in Odoo with the same date and amount)' }}.{% endif %}</div>{% endif %}
 <ul class="checks">{% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}</ul>
 <fieldset {{ 'disabled' if locked }}>
 <div class="row">
@@ -14,11 +14,17 @@
 <label>Opening balance<input name="opening_balance" class="num" value="{{ '%.0f'|format(d.opening_balance) if d.opening_balance is not none else '' }}"></label>
 <label>Closing balance<input name="closing_balance" class="num" value="{{ '%.0f'|format(d.closing_balance) if d.closing_balance is not none else '' }}"></label>
 </div>
+{% if sheets %}<input type="hidden" name="sheets_shown" value="1">
+<div class="sheets"><b>Tabs in this file:</b>
+{% for t in sheets %}<label class="chip {{ 'on' if t.on }}"><input type="checkbox" name="sheet_on" value="{{ t.name }}" {{ 'checked' if t.on }}>
+{{ t.name or '(no tab)' }} <small>{{ t.lines }} lines · {{ t.first or '' }}{{ ' → ' ~ t.last if t.last and t.last != t.first }} · {{ t.total|yen }}</small></label>{% endfor %}
+<span class="muted small">Untick a tab that is a summary or another month, then press Save &amp; check.</span></div>{% endif %}
 <table class="list compact">
-<tr><th title="Untick to leave a line out">Use</th><th>#</th><th>Date</th><th>Description</th><th class="num">Amount (+ in / − out)</th><th class="num">Balance printed</th><th class="num">Balance worked out</th></tr>
+<tr><th title="Untick to leave a line out">Use</th><th>#</th>{% if sheets %}<th>Tab</th>{% endif %}<th>Date</th><th>Description</th><th class="num">Amount (+ in / − out)</th><th class="num">Balance printed</th><th class="num">Balance worked out</th></tr>
 {% for l in d.lines %}
 <tr class="{{ 'rowred' if l.bad }} {{ 'covered' if d.cut and loop.index0 <= d.cut.index }} {{ 'off' if l.include is false }}"><td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if l.include is not false }}></td>
-<td>{{ loop.index }}</td>
+<td>{{ loop.index }}<input type="hidden" name="l_seq" value="{{ l.seq if l.seq is not none else loop.index0 }}"><input type="hidden" name="l_sheet" value="{{ l.sheet or '' }}"></td>
+{% if sheets %}<td class="small nowrap">{{ l.sheet }}</td>{% endif %}
 <td><input name="l_date" value="{{ l.date }}" size="10"></td>
 <td><input name="l_description" value="{{ l.description }}" class="wide"></td>
 <td><input name="l_amount" class="num" value="{{ '%.0f'|format(l.amount) if l.amount == l.amount|int else l.amount }}" size="10"></td>

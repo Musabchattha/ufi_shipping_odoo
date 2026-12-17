@@ -441,13 +441,19 @@ def statement(request: Request, sid: int):
         flash(request, f"Cannot load journals from Odoo: {e}", "error")
         return RedirectResponse("/settings", 303)
     d = store.jload(st["data"], {})
+    if st["journal_id"] and st["status"] != "imported":
+        try:  # where Odoo stops, worked out fresh each time the page opens
+            d["odoo_end"] = bank.odoo_end(st["journal_id"])
+            d["cut"] = bank.cut_point(d, d["odoo_end"], st["journal_id"]) if d["odoo_end"] else None
+        except Exception:
+            pass
     run = d.get("opening_balance")
     for l in d.get("lines", []):
         if run is not None:
             run = round(run + (l.get("amount") or 0), 2)
         l["running"] = run
         l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
-    return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []))
+    return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []), sheets=bank.sheets(d))
 
 
 @app.post("/statements/{sid}")
@@ -462,11 +468,16 @@ async def statement_action(request: Request, sid: int):
             d = store.jload(st["data"], {})
             d["opening_balance"] = _num(form.get("opening_balance"), None) if form.get("opening_balance") else None
             d["closing_balance"] = _num(form.get("closing_balance"), None) if form.get("closing_balance") else None
-            dates, descs, amts, bals = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance"))
+            dates, descs, amts, bals, seqs, shts = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance", "l_seq", "l_sheet"))
             inc = set(form.getlist("l_include"))
             d["lines"] = [{"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
-                           "balance": _num(bals[i], None) if bals[i].strip() else None, "include": str(i) in inc}
+                           "balance": _num(bals[i], None) if bals[i].strip() else None, "include": str(i) in inc,
+                           "seq": int(seqs[i]) if i < len(seqs) and seqs[i].isdigit() else i,
+                           "sheet": shts[i] if i < len(shts) else ""}
                           for i in range(len(dates))]
+            if form.get("sheets_shown"):
+                if bank.set_sheets(d, set(form.getlist("sheet_on"))):
+                    flash(request, "Tabs changed. The opening and closing balances now follow the tabs you chose; check them.")
             d["checked_warnings"] = form.get("checked_warnings") == "1"
             jid = form.get("journal_id")
             store.ex("UPDATE statements SET data=?, journal_id=? WHERE id=?",
@@ -480,7 +491,7 @@ async def statement_action(request: Request, sid: int):
             r = bank.import_to_odoo(sid)
             flash(request, f"{r['imported']} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
             return RedirectResponse(f"/match?journal_id={store.q1('SELECT journal_id FROM statements WHERE id=?', (sid,))['journal_id']}", 303)
-        if act == "save":
+        if act == "save" and "flash" not in request.session:
             flash(request, "Saved and checked again.")
         if act == "reread":
             store.ex("DELETE FROM statements WHERE id=?", (sid,))
@@ -601,6 +612,10 @@ async def ledger_save(request: Request, lid: int):
     form = await request.form(max_fields=50000, max_files=300)
     row, lg = _ledger(lid)
     if not row:
+        return RedirectResponse("/ledgers", 303)
+    if form.get("action") == "delete":
+        store.ex("DELETE FROM ledgers WHERE id=?", (lid,))
+        flash(request, "Ledger removed from the dashboard (the file and Odoo are not touched).")
         return RedirectResponse("/ledgers", 303)
     pid = form.get("partner_id") or ""
     lg["partner_id"] = int(pid) if pid.isdigit() else None

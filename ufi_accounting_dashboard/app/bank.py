@@ -25,9 +25,10 @@ def process_file(file_id: int) -> None:
             d = (l.get("date") or "")[:10]
             # rows with neither a date nor an amount are headings or balance brought/carried forward (繰越)
             keep = bool(_DATE.match(d)) or bool(amt)
-            lines.append({"date": d, "description": l.get("description") or "",
-                          "amount": rnd(amt, 2), "balance": l.get("balance"), "include": keep})
+            lines.append({"date": d, "description": l.get("description") or "", "sheet": l.get("sheet") or "",
+                          "amount": rnd(amt, 2), "balance": l.get("balance"), "include": keep, "seq": len(lines)})
         out["lines"] = lines
+        out["off_lines"] = []
         journal_id = _guess_journal("cash" if cash else "bank")
         sid = store.ex("INSERT INTO statements(file_id,status,journal_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                        (file_id, "needs_review", journal_id, store.jdump(out), store.now(), store.now()))
@@ -73,7 +74,7 @@ def run_checks(st: dict) -> list[dict]:
     if st.get("journal_id"):
         try:
             end = odoo_end(st["journal_id"])
-            cut = cut_point(d, end) if end else None
+            cut = cut_point(d, end, st["journal_id"]) if end else None
             covered_upto = cut["index"] if cut else -1
         except Exception:
             pass
@@ -124,27 +125,46 @@ def odoo_end(journal_id: int) -> dict | None:
     return {"date": last[0]["date"], "balance": rnd(sum(a["amount"] for a in all_amts), 2), "count": len(all_amts)}
 
 
-def cut_point(d: dict, end: dict) -> dict | None:
-    """Last line of the statement that is already covered by Odoo: where the statement's running balance
-    equals Odoo's balance on or before Odoo's last date. Falls back to the date alone."""
+def cut_point(d: dict, end: dict, journal_id: int | None = None) -> dict | None:
+    """Last line of the statement that Odoo already has.
+
+    1. Where the statement's running balance equals Odoo's end balance (dated no later than Odoo's last date).
+    2. Otherwise, the longest run of lines from the top that are all found in Odoo (same date and amount).
+    Lines out of date order are fine: nothing is claimed by date alone."""
     ob = d.get("opening_balance")
     lines = d.get("lines", [])
-    by_balance = None
+    dated = [l for l in lines if _DATE.match(l.get("date") or "")]
     if ob is not None:
-        if abs(ob - end["balance"]) < 0.5 and all((l.get("date") or "9999") > end["date"] for l in lines if _DATE.match(l.get("date") or "")):
+        if abs(ob - end["balance"]) < 0.5 and dated and min(l["date"] for l in dated) > end["date"]:
             return {"index": -1, "how": "balance", "date": None}
-        run = ob
+        run, by_balance = ob, None
         for i, l in enumerate(lines):
             run = rnd(run + (l.get("amount") or 0), 2)
             dt = l.get("date") or ""
             if _DATE.match(dt) and dt > end["date"]:
-                break
-            if abs(run - end["balance"]) < 0.5:
+                continue
+            if abs(run - end["balance"]) < 0.5 and l.get("amount"):
                 by_balance = i
-    if by_balance is not None:
-        return {"index": by_balance, "how": "balance", "date": lines[by_balance].get("date")}
-    idx = [i for i, l in enumerate(lines) if _DATE.match(l.get("date") or "") and l["date"] <= end["date"]]
-    return {"index": idx[-1], "how": "date", "date": lines[idx[-1]]["date"]} if idx else None
+        if by_balance is not None:
+            return {"index": by_balance, "how": "balance", "date": lines[by_balance].get("date")}
+    if not journal_id or not dated:
+        return None
+    first = min(l["date"] for l in dated)
+    existing = odoo().search_read("account.bank.statement.line",
+                                  [["journal_id", "=", journal_id], ["date", ">=", first], ["date", "<=", end["date"]]],
+                                  ["date", "amount"])
+    pool = Counter((e["date"], rnd(e["amount"], 2)) for e in existing)
+    last = None
+    for i, l in enumerate(lines):
+        if not l.get("amount"):
+            continue
+        k = ((l.get("date") or ""), rnd(l["amount"], 2))
+        if pool[k] > 0:
+            pool[k] -= 1
+            last = i
+        else:
+            break
+    return {"index": last, "how": "found", "date": lines[last].get("date")} if last is not None else None
 
 
 def _odoo_checks(st, d, lines) -> list[dict]:
@@ -157,12 +177,12 @@ def _odoo_checks(st, d, lines) -> list[dict]:
         out.append({"level": "ok", "text": "This journal has no lines in Odoo yet, so the whole statement is new."})
     else:
         out.append({"level": "ok", "text": f"Odoo already has this journal up to {end['date']} ({end['count']} lines), with a balance of {yen(end['balance'])}."})
-        cut = cut_point(d, end)
+        cut = cut_point(d, end, st["journal_id"])
         d["cut"] = cut
         if cut and cut["index"] >= 0:
             n_inc = sum(1 for l in d["lines"][:cut["index"] + 1] if l.get("include", True) and l.get("amount"))
             how = (f"the statement's balance reaches Odoo's {yen(end['balance'])} after line {cut['index'] + 1}"
-                   if cut["how"] == "balance" else f"lines up to {cut['index'] + 1} are dated on or before {end['date']}")
+                   if cut["how"] == "balance" else f"lines 1 to {cut['index'] + 1} are all found in Odoo with the same date and amount")
             if n_inc:
                 out.append({"level": "warning", "text": f"This statement overlaps Odoo: {how}. {n_inc} of those lines are still ticked. Press “Leave out what Odoo already has” to send only line {cut['index'] + 2} onwards."})
             else:
@@ -220,7 +240,7 @@ def recheck(sid: int) -> list[dict]:
         try:
             end = odoo_end(st["journal_id"])
             d["odoo_end"] = end
-            d["cut"] = cut_point(d, end) if end else None
+            d["cut"] = cut_point(d, end, st["journal_id"]) if end else None
             store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
         except Exception:
             pass
@@ -592,3 +612,38 @@ def leave_out_covered(sid: int) -> int:
     store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
     recheck(sid)
     return n
+
+
+def sheets(d: dict) -> list[dict]:
+    """Tabs of the original file, in order, with line counts and totals."""
+    off = {l.get("sheet") for l in d.get("off_lines", [])}
+    out, seen = [], {}
+    for l in sorted(d.get("lines", []) + d.get("off_lines", []), key=lambda x: x.get("seq", 0)):
+        name = l.get("sheet") or ""
+        if name not in seen:
+            seen[name] = {"name": name, "lines": 0, "total": 0.0, "first": None, "last": None,
+                          "on": name not in off}
+            out.append(seen[name])
+        t = seen[name]
+        t["lines"] += 1
+        t["total"] = rnd(t["total"] + (l.get("amount") or 0), 2)
+        if _DATE.match(l.get("date") or ""):
+            t["first"] = min(t["first"] or l["date"], l["date"])
+            t["last"] = max(t["last"] or l["date"], l["date"])
+    return out if len(out) > 1 or (out and out[0]["name"]) else []
+
+
+def set_sheets(d: dict, on: set[str]) -> bool:
+    """Use only the chosen tabs. Lines of other tabs are kept aside, not deleted. Returns True if it changed."""
+    every = sorted(d.get("lines", []) + d.get("off_lines", []), key=lambda x: x.get("seq", 0))
+    new_lines = [l for l in every if (l.get("sheet") or "") in on]
+    if len(new_lines) == len(d.get("lines", [])):
+        return False
+    d["lines"] = new_lines
+    d["off_lines"] = [l for l in every if (l.get("sheet") or "") not in on]
+    # opening and closing follow the chosen tabs when the rows carry balances
+    if new_lines and new_lines[0].get("balance") is not None:
+        d["opening_balance"] = rnd(new_lines[0]["balance"] - (new_lines[0].get("amount") or 0), 2)
+    if new_lines and new_lines[-1].get("balance") is not None:
+        d["closing_balance"] = new_lines[-1]["balance"]
+    return True

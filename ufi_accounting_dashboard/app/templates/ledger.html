@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Ledger {{ row.id }}{% endblock %}
 {% block body %}
-<div class="head"><h1>Ledger check: {{ lg.party_printed_name or 'ledger' }}</h1>
+<div class="head"><h1>Ledger check: {{ lg.party_printed_name or 'ledger' }}{% if lg.sheet %} <small class="muted">tab “{{ lg.sheet }}”</small>{% endif %}</h1>
 <div><a class="btn" href="/files/{{ f.id }}/raw" target="_blank">Open the original ↗</a>
 {% if res %}<a class="btn primary" href="/ledgers/{{ row.id }}/excel">Download Excel</a>{% endif %}</div></div>
 <form method="post" class="card">
@@ -13,7 +13,8 @@
 <label>Opening balance<input name="opening_balance" class="num" value="{{ '%g'|format(lg.opening_balance) if lg.opening_balance is not none else '' }}"></label>
 <label>Closing balance<input name="closing_balance" class="num" value="{{ '%g'|format(lg.closing_balance) if lg.closing_balance is not none else '' }}"></label>
 </div>
-<button class="btn">Save &amp; compare again</button>
+<button class="btn" name="action" value="save">Save &amp; compare again</button>
+<button class="btn ghost" name="action" value="delete" onclick="return confirm('Remove this ledger from the dashboard?')">Remove this ledger</button>
 </form>
 <ul class="checks">{% for c in own %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
 {% for w in lg.warnings or [] %}<li class="warning">AI note: {{ w }}</li>{% endfor %}</ul>

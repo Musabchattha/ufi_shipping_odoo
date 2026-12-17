@@ -65,6 +65,7 @@ STATEMENT_SCHEMA = _obj({
     "opening_balance": _n(True),
     "closing_balance": _n(True),
     "lines": {"type": "array", "items": _obj({
+        "sheet": _s(True),
         "date": _s(),
         "description": _s(),
         "amount_in": _n(True),
@@ -76,6 +77,7 @@ STATEMENT_SCHEMA = _obj({
 
 LEDGER_SCHEMA = _obj({
     "ledgers": {"type": "array", "items": _obj({
+        "sheet": _s(True),
         "party_printed_name": _s(True),
         "party_match": _s(True),
         "side": {"type": "string", "enum": ["customer", "vendor"]},
@@ -192,8 +194,8 @@ def read_bills(api_key, model, rules, accounts, taxes, partners, data, filename,
     partner_txt = "\n".join(p["name"] for p in partners)
     system = (
         "You are a careful Japanese bookkeeper entering documents into Odoo for UFI Shipping. "
-        "Read every page. One file may hold several separate invoices or receipts: return each as its own entry in "
-        "'documents' and say which pages it is on. Copy every amount exactly as printed; never invent numbers. "
+        "Read every page (and every tab of an Excel file, marked '# sheet NAME'). One file may hold several separate "
+        "invoices or receipts: return each as its own entry in 'documents' and say which pages or tab it is on. Copy every amount exactly as printed; never invent numbers. "
         "Dates must be YYYY-MM-DD (convert Japanese era dates, e.g. 令和8年 = 2026). "
         "partner_match must be copied exactly from the CONTACTS list, or null if no contact clearly matches. "
         "account_code must come from the ACCOUNTS list. tax_name must be copied exactly from the TAXES list, or null "
@@ -216,6 +218,10 @@ def read_statement(api_key, model, data, filename, mime, cash=False) -> dict:
         "set the other to null. Copy description text exactly as printed (keep katakana), including who bought or received it. balance = the running balance "
         "printed on that line (残高), or null. opening_balance = balance before the first line; closing_balance = "
         "balance after the last line. Never invent numbers; list anything unreadable in warnings."
+        " An Excel file may have several tabs, each starting with a line '# sheet NAME'. Read EVERY tab, in order, and put "
+        "the tab name in 'sheet' on each line (null for PDFs). opening_balance is the balance before the first line of "
+        "the first tab; closing_balance the balance after the last line of the last tab. If a tab looks like a summary "
+        "or a copy of other tabs, still list its rows but say so in warnings, naming the tab."
     )
     content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the statement."}]
     return _call(api_key, model, system, content, STATEMENT_SCHEMA, "statement")
@@ -243,7 +249,9 @@ def read_ledgers(api_key, model, partners, data, filename, mime) -> dict:
         "it (money received or paid, 入金/支払, or a credit note). Fill one, the other null. ref = the invoice or "
         "document number if shown. balance = running balance printed on the line, or null. opening_balance = balance "
         "brought forward before the first line (0 if none shown); closing_balance = last balance shown. Dates "
-        "YYYY-MM-DD. Copy amounts exactly; never invent numbers; note anything unreadable in warnings.\n\nCONTACTS:\n"
+        "YYYY-MM-DD. Copy amounts exactly; never invent numbers; note anything unreadable in warnings. An Excel file "
+        "may have several tabs, each starting with '# sheet NAME': read EVERY tab and put the tab name in 'sheet'. A tab "
+        "that is a summary of the others is its own ledger entry; say so in its warnings.\n\nCONTACTS:\n"
         + "\n".join(p["name"] for p in partners)
     )
     content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the ledgers."}]
