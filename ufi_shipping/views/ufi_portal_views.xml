@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_portal_invite_form" model="ir.ui.view">
+        <field name="name">ufi.portal.invite.form</field>
+        <field name="model">ufi.portal.invite</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="portal_state" invisible="1"/>
+                <field name="emailed" invisible="1"/>
+                <p invisible="portal_state != 'none'">With portal access this customer can sign in and follow their own cars, shipments,
+                    B/Ls and invoices. They never see other customers, your costs or your profit.</p>
+                <div class="alert alert-success" role="status" invisible="not link">
+                    Send this link to the customer. They open it and choose their own password. It works for 6 days and only once.
+                    <span invisible="not emailed">It was also sent to them by email.</span>
+                </div>
+                <div class="alert alert-info" role="status" invisible="link or portal_state != 'invited'">
+                    This customer has access but has not signed in yet. Press New link to send it again.</div>
+                <div class="alert alert-info" role="status" invisible="link or portal_state != 'active'">
+                    This customer uses the portal. Press New link if they forgot their password.</div>
+                <div class="alert alert-warning" role="alert" invisible="not office_only">
+                    This system's address only works inside your own network, so customers outside cannot open the link yet.
+                    Use it to try the portal yourself.</div>
+                <group>
+                    <field name="partner_id"/>
+                    <field name="email" invisible="portal_state != 'none'" placeholder="name@company.com"/>
+                    <field name="login" invisible="portal_state == 'none'"/>
+                    <field name="link" widget="CopyClipboardChar" invisible="not link"/>
+                    <field name="office_only" invisible="1"/>
+                </group>
+                <footer>
+                    <button name="action_give_access" type="object" string="Give access" class="btn-primary" icon="fa-key" invisible="portal_state != 'none'"/>
+                    <button name="action_whatsapp" type="object" string="Send by WhatsApp" class="btn-primary" icon="fa-whatsapp" invisible="not link"/>
+                    <button name="action_new_link" type="object" string="New link" icon="fa-refresh" invisible="portal_state == 'none'"/>
+                    <button name="action_stop_access" type="object" string="Stop access" icon="fa-ban" invisible="portal_state == 'none'"
+                            confirm="This customer can no longer sign in. You can give access again later."/>
+                    <button special="cancel" string="Close"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="res_partner_form_ufi_portal" model="ir.ui.view">
+        <field name="name">res.partner.form.ufi.portal</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_ufi_portal_access" type="object" class="oe_stat_button" icon="fa-globe"
+                        groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_admin">
+                    <div class="o_stat_info">
+                        <field name="ufi_portal_state" class="o_stat_value"/>
+                        <span class="o_stat_text">Customer portal</span>
+                    </div>
+                </button>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -17,6 +17,10 @@
         <field name="name">Ports</field>
         <field name="res_model">ufi.port</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No ports yet</p>
+            <p>Add the loading and destination ports used on bookings and cars.</p>
+        </field>
     </record>
 
     <!-- Vessels -->
@@ -36,6 +40,10 @@
         <field name="name">Vessels</field>
         <field name="res_model">ufi.vessel</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No vessels yet</p>
+            <p>Add the vessels the shipping lines use.</p>
+        </field>
     </record>
 
     <!-- Yards -->
@@ -47,7 +55,7 @@
                 <field name="name"/>
                 <field name="code"/>
                 <field name="address"/>
-                <field name="capacity"/>
+                <field name="capacity" string="Car places" width="110px"/>
             </list>
         </field>
     </record>
@@ -77,6 +85,10 @@
         <field name="name">Yards and zones</field>
         <field name="res_model">ufi.yard</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No yards yet</p>
+            <p>Add each yard and its zones so cars get a parking place at check-in.</p>
+        </field>
     </record>
 
     <!-- Car makes and models -->
@@ -110,6 +122,10 @@
         <field name="name">Car makes and models</field>
         <field name="res_model">ufi.car.make</field>
         <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No car makes yet</p>
+            <p>Add makes and their models. Every car needs a make and model.</p>
+        </field>
     </record>
 
     <!-- Rate sheet -->
@@ -124,7 +140,7 @@
                 <field name="date_from"/>
                 <field name="date_to"/>
                 <field name="cost"/>
-                <field name="price"/>
+                <field name="price" string="Selling price"/>
                 <field name="currency_id" column_invisible="1"/>
             </list>
         </field>
@@ -147,6 +163,10 @@
         <field name="name">Freight rate sheet</field>
         <field name="res_model">ufi.rate.sheet</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No freight rates yet</p>
+            <p>Add the shipping lines' rates per port and container size. They suggest the price on a new booking.</p>
+        </field>
     </record>
 
     <!-- Complaint categories -->
@@ -156,7 +176,7 @@
         <field name="arch" type="xml">
             <list editable="bottom">
                 <field name="name"/>
-                <field name="sla_hours"/>
+                <field name="sla_hours" width="160px"/>
                 <field name="manager_id"/>
             </list>
         </field>
@@ -165,6 +185,10 @@
         <field name="name">Complaint categories</field>
         <field name="res_model">ufi.complaint.category</field>
         <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No complaint categories yet</p>
+            <p>Add categories and the number of days to answer each one.</p>
+        </field>
     </record>
 
     <!-- Service products -->
@@ -179,14 +203,30 @@
             </xpath>
         </field>
     </record>
+    <record id="ufi_service_view_list" model="ir.ui.view">
+        <field name="name">ufi.service.list</field>
+        <field name="model">product.template</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="0" delete="0" open_form_view="1">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name" string="Service" readonly="1"/>
+                <field name="ufi_price_use" string="Where the usual price fills in" readonly="1"/>
+                <field name="list_price" string="Usual price" widget="monetary" readonly="not ufi_price_fills"/>
+                <field name="standard_price" string="Usual cost" widget="monetary" readonly="ufi_service_type != 'inspection'"/>
+                <field name="ufi_price_fills" column_invisible="1"/>
+                <field name="ufi_service_type" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
     <record id="action_ufi_service_products" model="ir.actions.act_window">
-        <field name="name">Service products</field>
+        <field name="name">Services</field>
         <field name="res_model">product.template</field>
         <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_service_view_list"/>
         <field name="domain">[('ufi_service_type', '!=', False)]</field>
         <field name="context">{'default_type': 'service', 'default_list_price': 0}</field>
-        <field name="help" type="html"><p>One shared product per service. It holds only the income account,
-            cost account and tax. Prices are typed on the booking, trip or job.</p></field>
+        <field name="help" type="html"><p>One line per service, with its usual price, accounts and tax.</p></field>
     </record>
 
     <!-- Partners -->
@@ -225,7 +265,11 @@
         <field name="res_model">res.partner</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="domain">[('customer_rank', '>', 0)]</field>
-        <field name="context">{'res_partner_search_mode': 'customer', 'default_customer_rank': 1}</field>
+        <field name="context">{'res_partner_search_mode': 'customer', 'default_customer_rank': 1, 'default_is_company': True}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No customers yet</p>
+            <p>Press New to add a customer, or create one while registering a car.</p>
+        </field>
     </record>
     <record id="action_ufi_vendors" model="ir.actions.act_window">
         <field name="name">Vendors, lines and auction houses</field>
@@ -233,5 +277,9 @@
         <field name="view_mode">list,form</field>
         <field name="domain">['|', '|', '|', '|', ('ufi_is_carrier', '=', True), ('ufi_is_inspection_company', '=', True),
                               ('ufi_is_auction_house', '=', True), ('ufi_is_transport_vendor', '=', True), ('supplier_rank', '>', 0)]</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No vendors yet</p>
+            <p>Add shipping lines, inspection companies, auction houses, workshops and transport companies.</p>
+        </field>
     </record>
 </odoo>

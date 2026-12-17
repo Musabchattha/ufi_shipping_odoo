@@ -1,0 +1,312 @@
+// Shared look for the UFI screens (kanban cards, booking space bars, journey bar).
+.o_ufi_kanban {
+    .o_kanban_record {
+        border-radius: 8px;
+    }
+
+    .badge {
+        font-weight: 500;
+    }
+}
+
+.o_ufi_bar {
+    height: 8px;
+    border-radius: 4px;
+    background-color: var(--bs-tertiary-bg, #eef0f3);
+}
+
+.o_form_view {
+    .o_ufi_journey, .o_ufi_space {
+        max-width: 640px;
+
+        .o_progressbar .o_progress {
+            flex-grow: 1;
+            height: 10px;
+            border-radius: 5px;
+        }
+    }
+}
+
+// Booking: container space boxes and side panels (as in the mockup)
+.o_ufi_panel {
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background-color: var(--bs-body-bg, #fff);
+
+    .o_ufi_panel_title {
+        font-weight: 600;
+        font-size: 1.05rem;
+        margin-bottom: 8px;
+    }
+
+    .o_ufi_money td {
+        padding: 6px;
+        vertical-align: middle;
+    }
+
+    .o_ufi_money .o_field_widget {
+        margin-bottom: 0 !important;
+    }
+}
+
+.o_ufi_slots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.o_ufi_slots {
+    flex-wrap: nowrap;
+}
+
+.o_ufi_slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 72px;
+    height: 40px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0 4px;
+}
+
+.o_ufi_slot_loaded { background-color: #017e84; color: #fff; }
+.o_ufi_slot_taken { background-color: #b3dfe1; color: #014b4f; }
+.o_ufi_slot_free { border: 2px dashed #adb5bd; color: #8a939b; font-weight: 400; }
+.o_ufi_slot_flag { box-shadow: inset 0 -4px 0 #d23f3f; }
+
+.o_ufi_key_box {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    vertical-align: middle;
+    margin-inline-end: 4px;
+    &.o_ufi_slot_flag { background-color: #fff; border: 1px solid #ccc; }
+}
+
+.o_ufi_next {
+    border: 0;
+    border-left: 4px solid var(--bs-primary, #714b67);
+    border-radius: 0;
+    background-color: color-mix(in srgb, var(--bs-primary, #714b67) 6%, var(--bs-body-bg, #fff));
+}
+
+.o_form_view .o_ufi_panel table.o_ufi_money {
+    tr, td {
+        height: auto !important;
+        padding-top: 5px !important;
+        padding-bottom: 5px !important;
+        line-height: 1.4;
+    }
+
+    .o_field_widget {
+        display: inline-block;
+        width: auto;
+        margin: 0 !important;
+        min-height: 0;
+        padding: 0 !important;
+    }
+}
+
+// Booking: the six-step container guide
+.o_ufi_guide {
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 12px;
+    padding: 14px 16px 6px;
+    margin-bottom: 16px;
+    background-color: var(--bs-body-bg, #fff);
+
+    .o_field_html, .o_field_widget.o_field_html { margin-bottom: 0; }
+}
+
+.o_ufi_gbar {
+    display: flex;
+    gap: 0;
+    margin-bottom: 14px;
+
+    .o_ufi_gbar_item {
+        flex: 1 1 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        position: relative;
+        font-size: 12px;
+        color: #6c757d;
+
+        &:not(:first-child)::before {
+            content: "";
+            position: absolute;
+            top: 17px;
+            right: 50%;
+            width: 100%;
+            height: 3px;
+            background-color: #dee2e6;
+            z-index: 0;
+        }
+    }
+
+    .o_ufi_gbar_num {
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 15px;
+        background-color: #e9ecef;
+        color: #6c757d;
+        position: relative;
+        z-index: 1;
+        margin-bottom: 4px;
+    }
+
+    .o_ufi_g_done {
+        color: #1e7e34;
+        .o_ufi_gbar_num { background-color: #28a745; color: #fff; }
+        &::before { background-color: #28a745 !important; }
+    }
+    .o_ufi_g_now {
+        color: var(--bs-primary, #714b67);
+        font-weight: 600;
+        .o_ufi_gbar_num { background-color: var(--bs-primary, #714b67); color: #fff; box-shadow: 0 0 0 4px color-mix(in srgb, var(--bs-primary, #714b67) 25%, transparent); }
+    }
+    .o_ufi_g_skip .o_ufi_gbar_num { background-color: #f1f3f5; color: #adb5bd; }
+}
+
+.o_ufi_gstep {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+
+    > .o_field_widget { flex: 1 1 420px; min-width: 0; }
+
+    &:has(.o_ufi_g_now) {
+        border-color: color-mix(in srgb, var(--bs-primary, #714b67) 45%, transparent);
+        background-color: color-mix(in srgb, var(--bs-primary, #714b67) 5%, var(--bs-body-bg, #fff));
+    }
+    // only the step to do now (or one left behind) is open; a click opens the others
+    &:not(:has(.o_ufi_g_now, .o_ufi_g_late)):not(.o_ufi_open) {
+        padding-top: 5px;
+        padding-bottom: 5px;
+        margin-bottom: 2px;
+        .o_ufi_gtext, .o_ufi_gmoney, .o_ufi_gactions, > .o_field_x2many { display: none; }
+        &:not(:has(.o_ufi_g_done)) .o_ufi_gdetail { display: none; }
+        .o_ufi_gdetail { font-weight: 400; color: #6c757d; margin-top: 0; }
+        &:hover { background-color: #f8f9fa; }
+    }
+    &:has(.o_ufi_g_now, .o_ufi_g_late) .o_ufi_gmore { display: none; }
+    &.o_ufi_open .o_ufi_gmore { transform: rotate(180deg); }
+    .o_ufi_gmore { color: #6c757d; margin-inline-start: 8px; }
+    &:has(.o_ufi_g_skip) { opacity: 0.6; }
+}
+
+.o_ufi_ghead {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+
+    .o_ufi_gnum {
+        flex: 0 0 30px;
+        height: 30px;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        background-color: #e9ecef;
+        color: #6c757d;
+    }
+    &.o_ufi_g_done .o_ufi_gnum { background-color: #28a745; color: #fff; }
+    &.o_ufi_g_now .o_ufi_gnum { background-color: var(--bs-primary, #714b67); color: #fff; }
+
+    .o_ufi_gbody { min-width: 0; flex: 1 1 auto; }
+    .o_ufi_gtitle { font-weight: 600; font-size: 1.05rem; }
+    .o_ufi_gpill {
+        font-size: 11px;
+        font-weight: 600;
+        border-radius: 10px;
+        padding: 1px 8px;
+        margin-inline-start: 6px;
+        background-color: #e9ecef;
+        color: #495057;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    &.o_ufi_g_done .o_ufi_gpill { background-color: #d4edda; color: #1e7e34; }
+    &.o_ufi_g_now .o_ufi_gpill { background-color: var(--bs-primary, #714b67); color: #fff; }
+    .o_ufi_gtext { color: #495057; margin-top: 2px; }
+    .o_ufi_gdetail { margin-top: 4px; font-weight: 500; }
+    .o_ufi_gmoney {
+        margin-top: 6px;
+        font-size: 12.5px;
+        color: #495057;
+        background-color: #f8f9fa;
+        border-left: 3px solid #17a2b8;
+        padding: 4px 8px;
+        border-radius: 4px;
+    }
+}
+
+.o_ufi_gactions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-top: 2px;
+
+    .o_ufi_ginputs {
+        display: grid;
+        grid-template-columns: auto minmax(190px, 240px);
+        margin-inline-end: 24px;
+        align-self: flex-start;
+        gap: 4px 10px;
+        align-items: center;
+
+        label { margin: 0; font-weight: 500; }
+        .o_field_widget { margin-bottom: 0; }
+    }
+}
+
+// a step left behind while later steps went ahead
+.o_ufi_gbar .o_ufi_g_late { color: #b26b00; .o_ufi_gbar_num { background-color: #f0ad4e; color: #fff; } }
+.o_ufi_ghead.o_ufi_g_late {
+    .o_ufi_gnum { background-color: #f0ad4e; color: #fff; }
+    .o_ufi_gpill { background-color: #fff3cd; color: #8a5300; }
+}
+.o_ufi_gstep:has(.o_ufi_g_late) { border-color: #f0ad4e; background-color: #fffaf0; }
+
+.o_ufi_slots_label { font-size: 12px; font-weight: 600; color: #495057; margin: 6px 0 3px; }
+.o_ufi_gcontainers { margin-top: 4px; .o_field_x2many { margin-bottom: 0; } }
+
+.o_ufi_gbar .o_ufi_gbar_item { cursor: pointer; }
+.o_ufi_ghead[role="button"] { cursor: pointer; }
+@media (max-width: 767px) {
+    .o_ufi_gbar .o_ufi_gbar_label { display: none; }
+    .oe_title .d-flex > .o_field_widget { flex: 0 1 auto !important; width: auto !important; min-width: 0; margin-bottom: 0; }
+    .oe_title .d-flex > .o_field_widget * { width: auto !important; }
+    .o_ufi_gactions .btn { width: 100%; }
+    .o_ufi_gactions .o_ufi_ginputs { grid-template-columns: 1fr; width: 100%; }
+}
+
+.o_ufi_loading_text {
+    white-space: pre-wrap;
+    padding: 12px 14px !important;
+    border: 1px solid var(--bs-border-color, #dee2e6);
+    border-radius: 10px;
+    background-color: #f8f9fa;
+}

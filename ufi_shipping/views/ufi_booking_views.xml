@@ -4,23 +4,34 @@
         <field name="name">ufi.booking.list</field>
         <field name="model">ufi.booking</field>
         <field name="arch" type="xml">
-            <list decoration-warning="state == 'open' and days_to_cutoff &lt;= 2">
-                <field name="name"/>
-                <field name="booking_type"/>
+            <list decoration-warning="cutoff_status == 'soon'" decoration-danger="cutoff_status == 'passed'"
+                  decoration-muted="state in ('done', 'cancel')" sample="1">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name" class="fw-bold"/>
+                <field name="booking_type" widget="badge" decoration-info="booking_type == 'roro'"/>
                 <field name="carrier_id"/>
-                <field name="carrier_reference"/>
+                <field name="carrier_reference" optional="show"/>
+                <field name="destination_country_id" optional="show"/>
                 <field name="pod_id"/>
                 <field name="vessel_id" optional="show"/>
                 <field name="etd"/>
                 <field name="eta"/>
-                <field name="cutoff"/>
-                <field name="days_to_cutoff" optional="show"/>
+                <field name="cutoff" widget="remaining_days" optional="show"/>
+                <field name="cutoff_status" column_invisible="1"/>
                 <field name="container_size" optional="show"/>
                 <field name="container_number" optional="show"/>
-                <field name="car_count"/>
-                <field name="max_cars" optional="show"/>
-                <field name="free_places"/>
-                <field name="state" widget="badge"/>
+                <field name="car_count" string="Cars"/>
+                <field name="max_cars" optional="show" string="Max"/>
+                <field name="fill_percent" widget="progressbar" string="Filled" optional="show"/>
+                <field name="free_places" decoration-success="free_places &gt; 0"/>
+                <field name="carrier_cost" optional="hide" sum="Total"/>
+                <field name="expected_margin" optional="hide" sum="Total"/>
+                <field name="state" widget="badge"
+                       decoration-info="state in ('draft',)"
+                       decoration-primary="state in ('open', 'vanning')"
+                       decoration-warning="state == 'closed'"
+                       decoration-success="state in ('shipped', 'done')"
+                       decoration-muted="state == 'cancel'"/>
             </list>
         </field>
     </record>
@@ -30,83 +41,344 @@
         <field name="model">ufi.booking</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
-                    <button name="action_confirm" type="object" string="Confirm booking" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_propose_cars" type="object" string="Propose cars" invisible="state not in ('open', 'vanning')"/>
-                    <button name="action_create_drayage" type="object" string="Drayage trip" invisible="booking_type != 'container' or state in ('draft', 'cancel')"/>
-                    <button name="action_start_vanning" type="object" string="Start vanning" invisible="state != 'open' or booking_type != 'container'"/>
-                    <button name="action_scan" type="object" string="Scan cars" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container'"/>
-                    <button name="action_close_vanning" type="object" string="Close container" class="btn-primary" invisible="state not in ('open', 'vanning') or booking_type != 'container'"/>
-                    <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary" invisible="state != 'open' or booking_type != 'roro'"/>
-                    <button name="action_export_done" type="object" string="Export papers done" invisible="state not in ('closed', 'shipped') or export_papers_done"/>
-                    <button name="action_issue_bl" type="object" string="Issue B/L" invisible="state not in ('closed', 'shipped')"/>
-                    <button name="action_release_bl" type="object" string="Release B/L" invisible="not bl_number or bl_released"/>
-                    <button name="action_sail" type="object" string="Sailed" invisible="state != 'closed'"/>
-                    <button name="action_create_demurrage" type="object" string="Charge demurrage" invisible="booking_type != 'container' or demurrage_charged or state in ('draft', 'cancel')"/>
-                    <button name="action_done" type="object" string="Close booking" invisible="state != 'shipped'"/>
+                    <field name="carrier_bill_id" invisible="1" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"/>
+                    <button name="action_create_demurrage" type="object" string="Charge demurrage" invisible="booking_type != 'container' or demurrage_charged or state != 'shipped'"/>
                     <button name="action_cancel" type="object" string="Cancel" invisible="state not in ('draft', 'open', 'vanning')"
                             confirm="Cancel this booking? Any cost held in WIP is booked as cancellation / dead freight."/>
+                    <field name="bl_issued" invisible="1"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,open,vanning,closed,shipped,done"/>
                 </header>
+                <div class="alert alert-danger mb-0 d-flex align-items-center gap-2" role="alert" invisible="cutoff_status != 'passed'">
+                    <i class="fa fa-clock-o" title="Note"/><span><b>Cut-off has passed.</b> Close the container or move the cars to another booking.</span>
+                </div>
+                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="cutoff_status != 'soon'">
+                    <i class="fa fa-clock-o" title="Note"/><span>Cut-off in <b><field name="days_to_cutoff" class="oe_inline"/> day(s)</b>. <field name="free_places" class="oe_inline"/> place(s) still free.</span>
+                </div>
+                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="not failed_inspection_count">
+                    <i class="fa fa-exclamation-triangle" title="Note"/><span><field name="failed_inspection_count" class="oe_inline"/> car(s) on this booking failed inspection. They can still be loaded (warning only).</span>
+                </div>
+                <div class="alert alert-warning mb-0 d-flex flex-wrap align-items-center gap-2" role="alert"
+                     invisible="not hybrid_count or hybrid_papers_sent or state not in ('draft', 'open', 'vanning', 'closed')">
+                    <i class="fa fa-bolt" title="Hybrid or electric"/>
+                    <span><b><field name="hybrid_count" class="oe_inline"/> hybrid or electric car(s):</b> <field name="hybrid_cars" class="oe_inline"/>.
+                        The shipping line needs an extra declaration.</span>
+                    <button name="action_hybrid_papers_sent" type="object" string="Declaration sent" icon="fa-check" class="btn btn-sm btn-secondary ms-auto"/>
+                </div>
+                <div class="alert alert-warning mb-0 d-flex align-items-center gap-2" role="alert" invisible="not container_number_problem">
+                    <i class="fa fa-exclamation-triangle" title="Check"/><span><b>Check the container number.</b> <field name="container_number_problem" class="oe_inline"/></span>
+                </div>
+                <div class="alert alert-info mb-0 d-flex align-items-center gap-2" role="alert" invisible="not bl_unpaid">
+                    <i class="fa fa-lock" title="Note"/><span>Master B/L <field name="bl_number" class="oe_inline" readonly="1"/> is here. Each customer's own B/L is held until that customer pays (or a manager approves early release).</span>
+                </div>
                 <sheet>
-                    <div class="oe_button_box" name="button_box">
-                        <button name="action_open_profit" type="object" class="oe_stat_button" icon="fa-line-chart">
+                    <div class="oe_button_box" name="button_box" invisible="state == 'draft'">
+                        <button name="action_ui_cars" type="object" class="oe_stat_button" icon="fa-car">
                             <div class="o_stat_info">
-                                <field name="profit" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_text">Cars</span>
+                                <span class="o_stat_value"><field name="car_count" class="oe_inline"/><span invisible="booking_type != 'container'"> of <field name="max_cars" class="oe_inline"/></span></span>
+                            </div>
+                        </button>
+                        <button name="action_ui_drayage" type="object" class="oe_stat_button" icon="fa-truck"
+                                invisible="booking_type != 'container'">
+                            <field name="drayage_count" widget="statinfo" string="Drayage"/>
+                        </button>
+                        <button name="action_ui_charges" type="object" class="oe_stat_button" icon="fa-list-ul">
+                            <field name="charge_count" widget="statinfo" string="To invoice"/>
+                        </button>
+                        <button name="action_ui_invoices" type="object" class="oe_stat_button" icon="fa-pencil-square-o"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <field name="invoice_count" widget="statinfo" string="Invoices"/>
+                        </button>
+                        <button name="action_ui_bills" type="object" class="oe_stat_button" icon="fa-file-text-o"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <field name="bill_count" widget="statinfo" string="Vendor bills"/>
+                        </button>
+                        <button name="action_open_profit" type="object" class="oe_stat_button" icon="fa-line-chart"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <div class="o_stat_info">
+                                <span class="o_stat_value"><field name="profit" widget="monetary"/></span>
                                 <span class="o_stat_text">Gross profit</span>
                             </div>
                         </button>
-                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-archive">
+                        <button name="action_open_move_lines" type="object" class="oe_stat_button" icon="fa-archive"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <div class="o_stat_info">
-                                <field name="wip_balance" widget="monetary" class="o_stat_value"/>
+                                <span class="o_stat_value"><field name="wip_balance" widget="monetary"/></span>
                                 <span class="o_stat_text">Held in WIP</span>
                             </div>
                         </button>
                     </div>
+                    <widget name="web_ribbon" title="Cancelled" bg_color="text-bg-danger" invisible="state != 'cancel'"/>
+                    <widget name="web_ribbon" title="B/L held" bg_color="text-bg-warning" invisible="state == 'cancel' or not bl_unpaid"/>
+                    <widget name="web_ribbon" title="Full" bg_color="text-bg-success" invisible="state == 'cancel' or bl_unpaid or space_status != 'full'"/>
+                    <field name="bl_unpaid" invisible="1"/>
+                    <field name="space_status" invisible="1"/>
+                    <field name="cutoff_status" invisible="1"/>
                     <div class="oe_title">
                         <h1><field name="name" readonly="1"/></h1>
+                        <div class="d-flex flex-wrap gap-2 text-muted">
+                            <field name="carrier_id" readonly="1" class="oe_inline" invisible="not carrier_id" options="{'no_open': True}"/>
+                            <span invisible="not pod_id">→</span>
+                            <field name="pod_id" readonly="1" class="oe_inline" invisible="not pod_id" options="{'no_open': True}"/>
+                        </div>
                     </div>
-                    <group>
-                        <group string="Booking">
-                            <field name="booking_type" readonly="state != 'draft'"/>
-                            <field name="carrier_id"/>
-                            <field name="carrier_reference"/>
-                            <field name="vessel_id"/>
-                            <field name="voyage"/>
-                            <field name="pol_id"/>
-                            <field name="pod_id"/>
-                        </group>
-                        <group string="Dates">
-                            <field name="etd"/>
-                            <field name="eta"/>
-                            <field name="cutoff"/>
-                            <field name="days_to_cutoff"/>
-                            <field name="notify_customers"/>
-                        </group>
-                        <group string="Container" invisible="booking_type != 'container'">
-                            <field name="container_size"/>
-                            <field name="depot"/>
-                            <field name="release_number"/>
-                            <field name="container_number"/>
-                            <field name="seal_number"/>
-                            <field name="max_cars"/>
-                            <field name="car_count"/>
-                            <field name="loaded_count"/>
-                            <field name="free_places"/>
-                        </group>
-                        <group string="Price and cost">
-                            <field name="suggested_price"/>
-                            <field name="carrier_cost"/>
-                            <field name="expected_revenue"/>
-                            <field name="expected_margin"/>
-                            <field name="revenue"/>
-                            <field name="cost"/>
-                        </group>
-                    </group>
+                    <div class="o_ufi_guide" invisible="state == 'cancel'">
+                        <field name="guide_current" invisible="1"/>
+                        <field name="guide_bill_state" invisible="1"/>
+                        <field name="guide_leg2_done" invisible="1"/>
+                        <field name="guide_bar_html" nolabel="1" readonly="1"/>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h1" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state != 'draft'">
+                                <div class="o_ufi_ginputs">
+                                    <label for="booking_type" string="Ship by"/>
+                                    <field name="booking_type" widget="radio" options="{'horizontal': true}"/>
+                                    <label for="carrier_id" string="Shipping line"/>
+                                    <field name="carrier_id"/>
+                                    <label for="destination_country_id" string="Destination country"/>
+                                    <field name="destination_country_id" options="{'no_create': True}"/>
+                                    <label for="pod_id" string="Destination port"/>
+                                    <field name="pod_id"/>
+                                    <label for="container_size" string="Container size" invisible="booking_type != 'container'"/>
+                                    <field name="container_size" invisible="booking_type != 'container'"/>
+                                </div>
+                                <div class="o_ufi_ginputs">
+                                    <label for="carrier_reference" string="Carrier booking number"/>
+                                    <field name="carrier_reference" placeholder="e.g. MAEU123456"/>
+                                    <label for="container_count" string="Number of containers" invisible="booking_type != 'container'"/>
+                                    <field name="container_count" invisible="booking_type != 'container'"/>
+                                    <label for="cutoff" string="Cut-off"/>
+                                    <field name="cutoff"/>
+                                    <label for="carrier_cost" string="Shipping line's cost"/>
+                                    <field name="carrier_cost"/>
+                                    <label for="carrier_confirmation" string="Booking confirmation"/>
+                                    <field name="carrier_confirmation" filename="carrier_confirmation_name"/>
+                                    <field name="carrier_confirmation_name" invisible="1"/>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h2" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state in ('draft', 'cancel') or guide_bill_state == 'posted'"
+                                 groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin">
+                                <field name="guide_setup_missing" invisible="1"/>
+                                <div class="o_ufi_ginputs" invisible="guide_bill_state != 'none'">
+                                    <label for="carrier_cost" string="Shipping line's cost"/>
+                                    <field name="carrier_cost"/>
+                                </div>
+                                <button name="action_guide_record_carrier_bill" type="object" string="Record carrier bill" icon="fa-file-text-o"
+                                        class="btn-primary" invisible="guide_bill_state != 'none'"
+                                        confirm="Record the shipping line's bill for the cost typed here? It is confirmed at once and its cost goes into WIP (not cost yet)."/>
+                                <button name="action_guide_confirm_carrier_bill" type="object" string="Confirm carrier bill" icon="fa-check"
+                                        class="btn-primary" invisible="guide_bill_state != 'draft'"
+                                        confirm="Confirm the carrier bill? Check first that the amount matches the shipping line's invoice. Its cost goes into WIP."/>
+                                <button name="action_create_carrier_bill" type="object" string="Open the bill" icon="fa-external-link"
+                                        invisible="guide_bill_state != 'draft'"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h3" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="booking_type != 'container' or state in ('draft', 'cancel', 'closed', 'shipped', 'done') or all_empty_arrived">
+                                <field name="all_empty_arrived" invisible="1"/>
+                                <div class="o_ufi_gcontainers w-100" invisible="container_count &lt; 2">
+                                    <field name="container_ids" nolabel="1">
+                                        <list editable="bottom" create="0" delete="0">
+                                            <field name="name" string="Container" readonly="1"/>
+                                            <field name="container_number" placeholder="Type when known"/>
+                                            <field name="drayage_info"/>
+                                            <field name="empty_in_date" readonly="1"/>
+                                            <button name="action_open_drayage" type="object" string="Truck" icon="fa-truck"
+                                                    groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                            <button name="action_empty_arrived" type="object" string="Received" icon="fa-check" invisible="empty_in_date"
+                                                    groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                        </list>
+                                    </field>
+                                </div>
+                                <button name="action_create_drayage" type="object" string="Plan a truck for each container" icon="fa-truck"
+                                        class="btn-primary" invisible="container_count &lt; 2"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_guide_empty_arrived" type="object" string="Empty container received in yard" icon="fa-check" class="btn-primary" invisible="container_count &gt; 1"
+                                        confirm="Record that the empty container is at the yard today? This move is marked done on the drayage trip."/>
+                                <button name="action_create_drayage" type="object" string="Open drayage trip" icon="fa-external-link" invisible="not drayage_count or container_count &gt; 1"/>
+                                <button name="action_create_drayage" type="object" string="Plan the truck" icon="fa-truck" invisible="drayage_count or container_count &gt; 1"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h4" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state not in ('open', 'vanning')">
+                                <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus"
+                                        class="btn-primary" invisible="(booking_type == 'container' and not free_places) or loaded_count"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_ui_add_cars" type="object" string="Add cars" icon="fa-plus"
+                                        invisible="(booking_type == 'container' and not free_places) or not loaded_count"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_add_container" type="object" string="Add a container" icon="fa-cube"
+                                        invisible="booking_type != 'container'"/>
+                                <button name="action_paste_loading_list" type="object" string="Paste loading list" icon="fa-clipboard"
+                                        invisible="booking_type != 'container'"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_loading_list" type="object" string="Share loading list" icon="fa-share-alt"
+                                        invisible="booking_type != 'container' or not loaded_count"/>
+                                <button name="action_scan" type="object" string="Scan cars" icon="fa-barcode" class="btn-primary"
+                                        invisible="booking_type != 'container' or not car_count or loaded_count == car_count"/>
+                                <div class="o_ufi_gcontainers w-100" invisible="booking_type != 'container'">
+                                    <field name="container_ids" nolabel="1" context="{'default_container_size': container_size}">
+                                        <list editable="bottom" create="0">
+                                            <field name="name" string="Container" readonly="1" column_invisible="parent.container_count &lt; 2"/>
+                                            <field name="container_number" placeholder="Type when known"/>
+                                            <field name="seal_number" placeholder="Type when sealed"/>
+                                            <field name="container_size"/>
+                                            <field name="max_cars"/>
+                                            <field name="loaded_count" string="Loaded"/>
+                                            <field name="free_places" string="Free"/>
+                                        </list>
+                                    </field>
+                                </div>
+                                <button name="action_close_vanning" type="object" string="Close container" icon="fa-lock" class="btn-primary"
+                                        invisible="booking_type != 'container' or not loaded_count or container_count &gt; 1"
+                                        confirm="Close the container? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car."/>
+                                <button name="action_close_vanning" type="object" string="Close all containers" icon="fa-lock" class="btn-primary"
+                                        invisible="booking_type != 'container' or not loaded_count or container_count &lt; 2"
+                                        confirm="Close every container of this booking? Loaded cars leave the yard, the lines to invoice are created and the carrier cost moves from WIP to cost of sales per loaded car. Empty places count as unused space at sailing."/>
+                                <div class="w-100" invisible="booking_type != 'roro' or not car_count">
+                                    <div class="small text-muted mb-1">Type the terminal receipt number for each car when it is handed in at the RoRo terminal.</div>
+                                    <field name="vehicle_ids" nolabel="1">
+                                        <list editable="bottom" create="0" delete="0">
+                                            <field name="chassis_number" readonly="1"/>
+                                            <field name="partner_id" readonly="1"/>
+                                            <field name="model_id" readonly="1"/>
+                                            <field name="terminal_receipt" placeholder="Receipt number"/>
+                                            <field name="state" widget="badge" readonly="1"/>
+                                        </list>
+                                    </field>
+                                </div>
+                                <button name="action_close_vanning" type="object" string="Cars at terminal" class="btn-primary"
+                                        invisible="booking_type != 'roro' or state != 'open' or not car_count"/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h5" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state != 'closed' and not (state == 'shipped' and not bl_issued)">
+                                <div class="o_ufi_ginputs" invisible="bl_issued or bl_count">
+                                    <label for="bl_number" string="Master B/L number"/>
+                                    <field name="bl_number" placeholder="From the shipping line"/>
+                                </div>
+                                <button name="action_guide_issue_bl" type="object" string="Master B/L received" icon="fa-file-o" class="btn-primary"
+                                        invisible="bl_issued"
+                                        confirm="Customs has cleared the export papers and the shipping line has given you this B/L? Each customer then gets a B/L for their own cars. It stays held until that customer pays."/>
+                                <button name="action_loading_list" type="object" string="Share loading list" icon="fa-share-alt"
+                                        invisible="booking_type != 'container' or not loaded_count"/>
+                                <button name="action_guide_bl" type="object" string="Open master B/L" icon="fa-external-link" invisible="not bl_count"/>
+                                <button name="action_plan_combined_drayage" type="object" string="Take to port, bring an empty back" icon="fa-truck"
+                                        invisible="booking_type != 'container' or state != 'closed' or container_return_date"
+                                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                <button name="action_sail" type="object" string="Sailed" icon="fa-ship"
+                                        invisible="state != 'closed'" class="btn-primary"
+                                        confirm="Mark the vessel as sailed? Any cost still in WIP (empty places) is booked as unused space."/>
+                            </div>
+                        </div>
+                        <div class="o_ufi_gstep">
+                            <field name="guide_h6" nolabel="1" readonly="1"/>
+                            <div class="o_ufi_gactions" invisible="state not in ('closed', 'shipped')">
+                                <field name="guide_draft_invoices" invisible="1"/>
+                                <button name="action_guide_invoice_confirm" type="object" string="Invoice customers" icon="fa-pencil-square-o" class="btn-primary"
+                                        invisible="not to_invoice_amount and not guide_draft_invoices"
+                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_admin"
+                                        confirm="Make and confirm one invoice per customer for everything waiting on this booking and its cars? You can still add a credit note later if something is wrong."/>
+                                <button name="action_ui_invoices" type="object" string="Invoices" icon="fa-external-link"
+                                        invisible="not invoice_count"
+                                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
+                                <button name="action_release_bl" type="object" string="Release paid B/Ls" icon="fa-unlock" invisible="not bl_issued or bl_released"/>
+                                <button name="action_done" type="object" string="Close booking" icon="fa-flag-checkered" class="btn-primary"
+                                        invisible="state != 'shipped' or not bl_released"/>
+                            </div>
+                            <field name="house_bl_ids" nolabel="1" readonly="1" invisible="not bl_issued">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="partner_id"/>
+                                    <field name="car_count" string="Cars"/>
+                                    <field name="currency_id" column_invisible="1"/>
+                                    <field name="amount_due"/>
+                                    <field name="paid"/>
+                                    <field name="state" widget="badge" decoration-info="state == 'draft'"
+                                           decoration-warning="state == 'issued'" decoration-success="state == 'released'"/>
+                                    <button name="action_release" type="object" string="Release" icon="fa-unlock"
+                                            invisible="state != 'issued' or not paid"/>
+                                    <button name="action_release_early" type="object" string="Release early" icon="fa-unlock"
+                                            invisible="state != 'issued' or paid"
+                                            groups="ufi_shipping.group_ufi_operator,ufi_shipping.group_ufi_admin"
+                                            confirm="This customer has not paid everything. Release the B/L anyway? It is recorded in your name."/>
+                                    <button name="action_print" type="object" string="Print" icon="fa-print"/>
+                                </list>
+                            </field>
+                        </div>
+                    </div>
+                    <div class="row g-3 mb-3 o_ufi_panels" invisible="state in ('draft', 'cancel')">
+                        <div class="col-lg-6" invisible="booking_type != 'container'">
+                            <div class="o_ufi_panel">
+                                <div class="o_ufi_panel_title">Container space</div>
+                                <field name="space_html" nolabel="1" readonly="1"/>
+                                <div class="small mt-2"><field name="space_summary" nolabel="1"/></div>
+                                <div class="small mt-1 text-muted"><span class="o_ufi_key_box o_ufi_slot_loaded"/>loaded <span class="o_ufi_key_box o_ufi_slot_taken ms-2"/>on the plan <span class="o_ufi_key_box o_ufi_slot_flag ms-2"/>failed inspection</div>
+                            </div>
+                        </div>
+                        <div class="col-lg-6" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
+                            <div class="o_ufi_panel">
+                                <div class="o_ufi_panel_title">Cost and margin</div>
+                                <table class="table table-sm mb-0 o_ufi_money">
+                                    <tr><td>Carrier cost (expected)</td><td class="text-end"><field name="carrier_cost" nolabel="1" readonly="1"/></td></tr>
+                                    <tr groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"><td>Held in WIP now</td><td class="text-end"><field name="wip_balance" nolabel="1" readonly="1"/></td></tr>
+                                    <tr invisible="booking_type != 'container'"><td>Cost per place</td><td class="text-end"><field name="cost_per_place" nolabel="1" readonly="1"/></td></tr>
+                                    <tr><td>Freight sold so far</td><td class="text-end"><field name="expected_revenue" nolabel="1" readonly="1"/></td></tr>
+                                    <tr invisible="booking_type != 'container' or not free_places"><td>Lost if free places stay empty</td><td class="text-end text-danger"><field name="unfilled_cost" nolabel="1" readonly="1"/></td></tr>
+                                    <tr class="fw-bold"><td>Expected margin</td><td class="text-end"><field name="expected_margin" nolabel="1" readonly="1" decoration-danger="expected_margin &lt; 0"/></td></tr>
+                                    <tr><td>Waiting to be invoiced</td><td class="text-end"><field name="to_invoice_amount" nolabel="1" readonly="1"/></td></tr>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
                     <notebook>
-                        <page string="Customers" name="customers">
+                        <page string="Booking details" name="details">
+                            <group>
+                                <group string="Booking">
+                                    <field name="booking_type" readonly="1" invisible="state == 'draft'"/>
+                                    <field name="carrier_id" invisible="state == 'draft'"/>
+                                    <field name="carrier_reference" invisible="state == 'draft'"/>
+                                    <field name="destination_country_id" options="{'no_create': True}" invisible="state == 'draft'"/>
+                                    <field name="pod_id" invisible="state == 'draft'"/>
+                                    <field name="pol_id"/>
+                                    <field name="vessel_id"/>
+                                    <field name="voyage"/>
+                                </group>
+                                <group string="Dates">
+                                    <field name="cutoff" invisible="state == 'draft'"/>
+                                    <field name="etd"/>
+                                    <field name="eta"/>
+                                    <field name="notify_customers"/>
+                                </group>
+                                <group string="Container" invisible="booking_type != 'container'">
+                                    <field name="container_size" invisible="state == 'draft'"/>
+                                    <field name="container_count" readonly="state not in ('draft', 'open', 'vanning')" invisible="state == 'draft'"/>
+                                    <field name="max_cars" readonly="container_count &gt; 1"/>
+                                    <field name="depot"/>
+                                    <field name="release_number"/>
+                                    <field name="container_number" invisible="container_count &gt; 1 or state == 'draft'"/>
+                                    <field name="seal_number" invisible="container_count &gt; 1 or state == 'draft'"/>
+                                </group>
+                                <group string="Price and papers">
+                                    <field name="carrier_cost" string="Shipping line's cost" invisible="state == 'draft'"/>
+                                    <field name="suggested_price"/>
+                                    <field name="carrier_confirmation" filename="carrier_confirmation_name" invisible="state == 'draft'"/>
+                                </group>
+                            </group>
+                        </page>
+                        <page string="Customers" name="customers" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_yard,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <field name="customer_line_ids">
                                 <list editable="bottom">
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="partner_id"/>
                                     <field name="mode"/>
                                     <field name="freight_price"/>
@@ -118,23 +390,21 @@
                             </field>
                         </page>
                         <page string="Cars / vanning plan" name="cars">
-                            <div class="alert alert-warning" role="alert" invisible="not failed_inspection_count">
-                                <field name="failed_inspection_count" class="oe_inline"/> car(s) failed inspection. They can still be loaded (flag only).
-                            </div>
                             <field name="vehicle_ids" context="{'default_booking_id': id}">
                                 <list decoration-danger="inspection_failed" decoration-success="loaded">
-                                    <field name="loading_sequence"/>
+                                    <field name="loading_sequence" widget="handle"/>
                                     <field name="chassis_number"/>
                                     <field name="partner_id"/>
                                     <field name="make_id"/>
                                     <field name="model_id"/>
                                     <field name="yard_id"/>
                                     <field name="yard_slot"/>
-                                    <field name="inspection_result"/>
+                                    <field name="container_number" string="Container" optional="show"/>
+                                    <field name="inspection_result" widget="badge" decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                                     <field name="inspection_failed" column_invisible="1"/>
                                     <field name="terminal_receipt" column_invisible="parent.booking_type != 'roro'"/>
-                                    <field name="loaded"/>
-                                    <field name="state"/>
+                                    <field name="loaded" widget="boolean_toggle"/>
+                                    <field name="state" widget="badge"/>
                                 </list>
                             </field>
                         </page>
@@ -149,30 +419,54 @@
                                     <field name="demurrage_rate"/>
                                 </group>
                                 <group>
-                                    <field name="container_out_date"/>
-                                    <field name="container_return_date"/>
+                                    <field name="container_out_date" readonly="container_count &gt; 1"/>
+                                    <field name="container_return_date" readonly="container_count &gt; 1"/>
                                     <field name="container_days"/>
                                     <field name="free_days_left" decoration-danger="free_days_left &lt; 0"/>
                                     <field name="demurrage_charged"/>
                                 </group>
                             </group>
+                            <field name="container_ids" invisible="container_count &lt; 2">
+                                <list editable="bottom" create="0" delete="0">
+                                    <field name="name" string="Container" readonly="1"/>
+                                    <field name="empty_in_date"/>
+                                    <field name="returned_date"/>
+                                    <field name="days_used"/>
+                                    <field name="gross_weight"/>
+                                    <field name="terminal_slot"/>
+                                </list>
+                            </field>
                         </page>
                         <page string="Customs and B/L" name="papers">
                             <group>
                                 <group>
                                     <field name="export_papers_done"/>
                                     <field name="customs_reference"/>
+                                    <field name="hybrid_papers_sent" invisible="not hybrid_count"/>
+                                    <field name="hybrid_declaration" filename="hybrid_declaration_name" invisible="not hybrid_count"/>
+                                    <field name="hybrid_declaration_name" invisible="1"/>
                                 </group>
                                 <group>
-                                    <field name="bl_number"/>
+                                    <field name="bl_number" readonly="1"/>
                                     <field name="bl_released"/>
-                                    <field name="bl_release_approved_by"/>
+                                    <field name="bl_release_approved_by" invisible="not bl_release_approved_by"/>
                                 </group>
                             </group>
+                            <field name="bl_count" invisible="1"/>
+                            <field name="bl_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="house_summary"/>
+                                    <field name="container_count"/>
+                                    <field name="container_list"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
                         </page>
-                        <page string="Invoicing and costs" name="billing">
+                        <page string="Invoicing and costs" name="billing" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <field name="charge_ids" readonly="1">
                                 <list>
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="date"/>
                                     <field name="partner_id"/>
                                     <field name="vehicle_id"/>
@@ -182,12 +476,100 @@
                                     <field name="invoice_id"/>
                                 </list>
                             </field>
-                            <field name="wip_move_ids" readonly="1"/>
+                            <field name="wip_move_ids" readonly="1" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
                         </page>
                     </notebook>
                 </sheet>
                 <chatter/>
             </form>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_kanban" model="ir.ui.view">
+        <field name="name">ufi.booking.kanban</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban" records_draggable="0" group_create="0">
+                <field name="booking_type"/>
+                <field name="state"/>
+                <field name="loaded_count"/>
+                <field name="cutoff_status"/>
+                <field name="days_to_cutoff"/>
+                <field name="fill_percent"/>
+                <field name="car_count"/>
+                <field name="max_cars"/>
+                <field name="free_places"/>
+                <field name="failed_inspection_count"/>
+                <field name="bl_unpaid"/>
+                <progressbar field="space_status" colors='{"full": "success", "filling": "warning", "empty": "danger", "na": "info"}'/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <field name="name" class="fw-bold fs-6"/>
+                                <div class="small text-muted"><field name="carrier_id"/></div>
+                            </div>
+                            <span t-if="record.booking_type.raw_value == 'roro'" class="badge rounded-pill text-bg-info">RoRo</span>
+                            <span t-else="" class="badge rounded-pill text-bg-light border"><field name="container_size"/></span>
+                        </div>
+                        <div class="mt-2 fs-6">
+                            <i class="fa fa-anchor text-muted me-1" title="Destination"/><field name="pod_id"/><t t-if="record.destination_country_id.raw_value">, <field name="destination_country_id"/></t>
+                        </div>
+                        <div class="small text-muted">
+                            <t t-if="record.vessel_id.raw_value"><i class="fa fa-ship me-1" title="Vessel"/><field name="vessel_id"/> <field name="voyage"/> · </t>
+                            <t t-if="record.etd.raw_value">ETD <field name="etd"/></t><t t-else="">Sailing date not set</t>
+                        </div>
+                        <div t-if="record.booking_type.raw_value == 'container' and ['draft', 'open', 'vanning'].includes(record.state.raw_value)" class="mt-2">
+                            <div class="d-flex justify-content-between small">
+                                <span><b t-esc="record.car_count.raw_value"/> / <t t-esc="record.max_cars.raw_value"/> cars</span>
+                                <span t-if="record.free_places.raw_value" class="text-success"><t t-esc="record.free_places.raw_value"/> free</span>
+                                <span t-else="" class="text-muted">full</span>
+                            </div>
+                            <div class="progress o_ufi_bar" role="progressbar" t-att-aria-valuenow="record.fill_percent.raw_value" aria-valuemin="0" aria-valuemax="100">
+                                <div t-att-class="'progress-bar ' + (record.fill_percent.raw_value &gt;= 100 ? 'bg-success' : (record.fill_percent.raw_value &gt;= 50 ? 'bg-primary' : 'bg-warning'))"
+                                     t-att-style="'width: ' + record.fill_percent.raw_value + '%'"/>
+                            </div>
+                        </div>
+                        <div t-elif="['draft', 'open', 'vanning'].includes(record.state.raw_value)" class="mt-2 small"><b t-esc="record.car_count.raw_value"/> car(s) booked</div>
+                        <div t-else="" class="mt-2 small"><i class="fa fa-check-circle text-success me-1" title="Loaded"/><b t-esc="record.loaded_count.raw_value or record.car_count.raw_value"/> car(s) loaded</div>
+                        <div class="d-flex flex-wrap gap-1 mt-2">
+                            <span t-if="record.failed_inspection_count.raw_value" class="badge text-bg-danger"><i class="fa fa-exclamation-triangle me-1"/><t t-esc="record.failed_inspection_count.raw_value"/> failed</span>
+                            <span t-if="record.bl_unpaid.raw_value" class="badge text-bg-warning"><i class="fa fa-lock me-1"/>B/L held</span>
+                        </div>
+                        <footer class="pt-2">
+                            <span t-if="record.cutoff_status.raw_value == 'passed'" class="badge text-bg-danger"><i class="fa fa-clock-o me-1"/>Cut-off passed</span>
+                            <span t-elif="record.cutoff_status.raw_value == 'soon'" class="badge text-bg-warning"><i class="fa fa-clock-o me-1"/>Cut-off in <t t-esc="record.days_to_cutoff.raw_value"/> d</span>
+                            <span t-elif="record.cutoff_status.raw_value == 'ok'" class="badge text-bg-light border"><i class="fa fa-clock-o me-1"/>Cut-off in <t t-esc="record.days_to_cutoff.raw_value"/> d</span>
+                            <field name="activity_ids" widget="kanban_activity" class="ms-auto"/>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_graph" model="ir.ui.view">
+        <field name="name">ufi.booking.graph</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <graph type="bar" sample="1">
+                <field name="pod_id"/>
+                <field name="car_count" type="measure"/>
+                <field name="free_places" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="ufi_booking_view_pivot" model="ir.ui.view">
+        <field name="name">ufi.booking.pivot</field>
+        <field name="model">ufi.booking</field>
+        <field name="arch" type="xml">
+            <pivot sample="1">
+                <field name="pod_id" type="row"/>
+                <field name="state" type="col"/>
+                <field name="car_count" type="measure"/>
+                <field name="carrier_cost" type="measure"/>
+            </pivot>
         </field>
     </record>
 
@@ -202,14 +584,19 @@
                 <field name="bl_number"/>
                 <field name="carrier_id"/>
                 <field name="pod_id"/>
+                <field name="destination_country_id"/>
                 <field name="customer_line_ids" string="Customer" filter_domain="[('customer_line_ids.partner_id', 'ilike', self)]"/>
+                <filter name="active" string="Not closed" domain="[('state', 'not in', ('done', 'cancel'))]"/>
+                <separator/>
                 <filter name="filling" string="Open, with free space" domain="[('state', 'in', ('open', 'vanning')), ('free_places', '>', 0)]"/>
                 <filter name="no_customer" string="No customer yet" domain="[('customer_line_ids', '=', False), ('state', 'not in', ('cancel', 'done'))]"/>
                 <filter name="sailed" string="Sailed" domain="[('state', '=', 'shipped')]"/>
+                <filter name="bl_held" string="B/L held" domain="[('bl_number', '!=', False), ('bl_released', '=', False)]"/>
                 <separator/>
                 <filter name="container" string="Container" domain="[('booking_type', '=', 'container')]"/>
                 <filter name="roro" string="RoRo" domain="[('booking_type', '=', 'roro')]"/>
                 <group>
+                    <filter name="group_country" string="Destination country" context="{'group_by': 'destination_country_id'}"/>
                     <filter name="group_port" string="Destination port" context="{'group_by': 'pod_id'}"/>
                     <filter name="group_carrier" string="Shipping line" context="{'group_by': 'carrier_id'}"/>
                     <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
@@ -233,28 +620,61 @@
     <record id="action_ufi_booking" model="ir.actions.act_window">
         <field name="name">Bookings</field>
         <field name="res_model">ufi.booking</field>
-        <field name="view_mode">list,form,calendar</field>
+        <field name="view_mode">kanban,list,form,calendar,pivot,graph,activity</field>
+        <field name="context">{'search_default_active': 1}</field>
         <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Book a container ahead</p>
             <p>No customer is needed. Add customers and cars until the cut-off.</p></field>
     </record>
     <record id="action_ufi_booking_free_space" model="ir.actions.act_window">
         <field name="name">Free space</field>
         <field name="res_model">ufi.booking</field>
-        <field name="view_mode">list,form</field>
-        <field name="context">{'search_default_filling': 1, 'search_default_container': 1}</field>
+        <field name="view_mode">kanban,list,form</field>
+        <field name="context">{'search_default_filling': 1, 'search_default_container': 1, 'search_default_group_port': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No container has free space</p>
+            <p>Book a container in Purchases &gt; Container bookings. It shows here until it is full or the cut-off passes.</p>
+        </field>
+    </record>
+    <record id="ufi_booking_view_list_eta" model="ir.ui.view">
+        <field name="name">ufi.booking.list.eta</field>
+        <field name="model">ufi.booking</field>
+        <field name="priority">50</field>
+        <field name="arch" type="xml">
+            <list create="0" expand="1">
+                <field name="eta"/>
+                <field name="name" class="fw-bold"/>
+                <field name="pod_id"/>
+                <field name="vessel_id"/>
+                <field name="voyage"/>
+                <field name="etd"/>
+                <field name="container_number" string="Container"/>
+                <field name="car_count" string="Cars" sum="Cars"/>
+                <field name="bl_number" string="Master B/L"/>
+                <field name="state" widget="badge" decoration-warning="state == 'closed'" decoration-success="state == 'shipped'"/>
+            </list>
+        </field>
     </record>
     <record id="action_ufi_booking_eta" model="ir.actions.act_window">
         <field name="name">Shipments by ETA</field>
         <field name="res_model">ufi.booking</field>
         <field name="view_mode">list,form,calendar</field>
+        <field name="view_id" ref="ufi_booking_view_list_eta"/>
         <field name="domain">[('state', 'in', ('closed', 'shipped'))]</field>
         <field name="context">{'search_default_group_eta': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Nothing on the water</p>
+            <p>A booking appears here once its container is closed or has sailed, sorted by ETA.</p>
+        </field>
     </record>
     <record id="action_ufi_booking_roro" model="ir.actions.act_window">
         <field name="name">RoRo bookings</field>
         <field name="res_model">ufi.booking</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">kanban,list,form,calendar</field>
         <field name="domain">[('booking_type', '=', 'roro')]</field>
         <field name="context">{'default_booking_type': 'roro', 'default_max_cars': 0}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No RoRo bookings yet</p>
+            <p>Press New to book a RoRo sailing. Cars go on board one by one, with no container.</p>
+        </field>
     </record>
 </odoo>

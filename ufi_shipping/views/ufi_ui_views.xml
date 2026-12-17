@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Main menu: one card per area, the first screen of the app -->
+    <record id="action_ufi_home" model="ir.actions.client">
+        <field name="name">Main menu</field>
+        <field name="tag">ufi_home</field>
+    </record>
+
+    <!-- Dashboard (Dashboard > Overview) -->
+    <record id="action_ufi_dashboard" model="ir.actions.client">
+        <field name="name">UFI Dashboard</field>
+        <field name="tag">ufi_dashboard</field>
+    </record>
+
+    <!-- Yard: cars parked, as cards per yard -->
+    <record id="ufi_yard_stay_view_kanban" model="ir.ui.view">
+        <field name="name">ufi.yard.stay.kanban</field>
+        <field name="model">ufi.yard.stay</field>
+        <field name="arch" type="xml">
+            <kanban quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
+                <field name="state"/>
+                <field name="over_free_days"/>
+                <field name="unexpected"/>
+                <field name="days_parked"/>
+                <field name="free_days"/>
+                <field name="chargeable_days"/>
+                <progressbar field="state" colors='{"expected": "info", "in": "success", "out": "200"}'/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div class="text-truncate">
+                                <field name="vehicle_id" class="fw-bold font-monospace"/>
+                                <div class="small text-muted"><field name="make_model"/></div>
+                            </div>
+                            <span class="badge fs-6 text-bg-dark font-monospace" t-if="record.slot.raw_value"><field name="slot"/></span>
+                        </div>
+                        <div class="small mt-1"><field name="partner_id"/></div>
+                        <div class="small text-muted">
+                            <i class="fa fa-th me-1" title="Yard"/><field name="yard_id"/>
+                            <t t-if="record.zone_id.raw_value"> · zone <field name="zone_id"/></t>
+                        </div>
+                        <div class="d-flex flex-wrap gap-1 mt-2">
+                            <span t-if="record.state.raw_value == 'expected'" class="badge text-bg-info"><i class="fa fa-truck me-1"/>Expected <field name="expected_date"/></span>
+                            <span t-if="record.unexpected.raw_value" class="badge text-bg-warning">Arrived unexpected</span>
+                                                    </div>
+                        <footer class="pt-2" t-if="record.state.raw_value == 'in'">
+                            <span t-att-class="'badge ' + (record.over_free_days.raw_value ? 'text-bg-danger' : 'text-bg-light border')">
+                                <i class="fa fa-clock-o me-1" title="Parking"/><t t-if="record.over_free_days.raw_value"><t t-esc="record.days_parked.raw_value"/> days here, <t t-esc="record.chargeable_days.raw_value"/> to charge</t><t t-else="">Day <t t-esc="record.days_parked.raw_value"/> of <t t-esc="record.free_days.raw_value"/> free days</t>
+                            </span>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <!-- Inspections as cards by result -->
+    <record id="ufi_inspection_view_kanban" model="ir.ui.view">
+        <field name="name">ufi.inspection.kanban</field>
+        <field name="model">ufi.inspection</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="result" quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
+                <field name="currency_id"/>
+                <field name="result"/>
+                <field name="attempt"/>
+                <field name="follow_up"/>
+                <field name="invoiced"/>
+                <field name="vendor_billed"/>
+                <templates>
+                    <t t-name="card">
+                        <div class="d-flex justify-content-between">
+                            <field name="vehicle_id" class="fw-bold font-monospace"/>
+                            <field name="result" widget="badge" decoration-success="result == 'passed'"
+                                   decoration-danger="result == 'failed'" decoration-info="result == 'pending'"/>
+                        </div>
+                        <div class="small"><field name="partner_id"/></div>
+                        <div class="small text-muted"><i class="fa fa-building-o me-1" title="Inspection company"/><field name="inspection_company_id"/> · <field name="date"/></div>
+                        <div t-if="record.attempt.raw_value &gt; 1" class="mt-1"><span class="badge text-bg-info"><i class="fa fa-repeat me-1" title="Re-inspection"/>Re-inspection <t t-esc="record.attempt.raw_value - 1"/></span></div>
+                        <div t-if="record.notes.raw_value" class="small text-danger mt-1"><field name="notes"/></div>
+                        <div t-if="record.follow_up.raw_value == 'repair'" class="small mt-1"><i class="fa fa-wrench me-1 text-danger" title="Next step"/>Fix the car, then re-inspect</div>
+                        <div t-if="record.follow_up.raw_value == 'repairing'" class="small mt-1 text-warning"><i class="fa fa-wrench me-1" title="Repair"/>Repair in progress</div>
+                        <div t-if="record.follow_up.raw_value == 'reinspect'" class="small mt-1 fw-bold text-warning"><i class="fa fa-repeat me-1" title="Next step"/>Repair done: book re-inspection</div>
+                        <div t-if="record.follow_up.raw_value == 'booked'" class="small mt-1 text-muted"><i class="fa fa-calendar-check-o me-1" title="Booked"/>Re-inspection booked</div>
+                        <footer class="pt-2">
+                            <span t-att-class="'small ' + (record.invoiced.raw_value ? 'text-success' : 'text-muted')"><i t-att-class="'fa me-1 ' + (record.invoiced.raw_value ? 'fa-check' : 'fa-circle-o')" title="Customer"/><t t-esc="record.invoiced.raw_value ? 'Invoiced' : 'Not invoiced'"/></span>
+                            <span t-att-class="'small ms-2 ' + (record.vendor_billed.raw_value ? 'text-success' : 'text-muted')"><i t-att-class="'fa me-1 ' + (record.vendor_billed.raw_value ? 'fa-check' : 'fa-circle-o')" title="Vendor"/><t t-esc="record.vendor_billed.raw_value ? 'Vendor billed' : 'No vendor bill'"/></span>
+                            <field name="customer_price" widget="monetary" class="ms-auto small"/>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <!-- Repair jobs as a workshop board -->
+    <record id="ufi_repair_view_kanban" model="ir.ui.view">
+        <field name="name">ufi.repair.kanban</field>
+        <field name="model">ufi.repair</field>
+        <field name="arch" type="xml">
+            <kanban default_group_by="state" quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
+                <field name="currency_id"/>
+                <templates>
+                    <t t-name="card">
+                        <field name="name" class="fw-bold"/>
+                        <div class="small font-monospace"><field name="vehicle_id"/></div>
+                        <div class="small text-muted"><field name="partner_id"/></div>
+                        <div class="small text-muted"><i class="fa fa-wrench me-1" title="Workshop"/><field name="workshop_id"/></div>
+                        <footer class="pt-2">
+                            <span class="small text-muted">Price</span>
+                            <field name="price" widget="monetary" class="ms-auto fw-bold"/>
+                        </footer>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <!-- Customer form: smart buttons to UFI records -->
+    <record id="res_partner_form_ufi_buttons" model="ir.ui.view">
+        <field name="name">res.partner.form.ufi.buttons</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="ufi_shipping.res_partner_form_ufi"/>
+        <field name="arch" type="xml">
+            <xpath expr="//button[@name='action_ufi_open_vehicles']" position="after">
+                <button name="action_ufi_open_bookings" type="object" class="oe_stat_button" icon="fa-ship"
+                        invisible="not ufi_booking_count"
+                        groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                    <field name="ufi_booking_count" widget="statinfo" string="Bookings"/>
+                </button>
+                <button name="action_ufi_open_charges" type="object" class="oe_stat_button" icon="fa-list-ul"
+                        invisible="not ufi_charge_count"
+                        groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
+                    <field name="ufi_charge_count" widget="statinfo" string="To invoice"/>
+                </button>
+                <button name="action_ufi_open_complaints" type="object" class="oe_stat_button" icon="fa-comments-o"
+                        invisible="not ufi_complaint_count"
+                        groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_management">
+                    <field name="ufi_complaint_count" widget="statinfo" string="Complaints"/>
+                </button>
+            </xpath>
+        </field>
+    </record>
+</odoo>

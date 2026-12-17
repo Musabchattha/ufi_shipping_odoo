@@ -72,8 +72,14 @@ class UfiCharge(models.Model):
             product = Product.search(domain, limit=1)
         if not product:
             raise UserError(f"No service product is set up for '{service_type}'. "
-                            "Create it under Settings > Service products.")
+                            "Create it under Sales > Services.")
         return product
+
+    @api.model
+    def _usual_price(self, service_type, field="list_price"):
+        """The usual price (or cost) typed on the service in Sales > Services. It fills in new work and can be changed there."""
+        product = self.env["product.product"].sudo().search([("ufi_service_type", "=", service_type)], limit=1)
+        return product[field] if product else 0.0
 
     @api.model
     def _create_for(self, service_type, partner, price, vehicle=None, booking=None, trip=None,

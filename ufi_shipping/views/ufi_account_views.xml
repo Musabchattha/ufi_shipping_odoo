@@ -22,26 +22,80 @@
         </field>
     </record>
 
+    <record id="ufi_invoice_view_list" model="ir.ui.view">
+        <field name="name">account.move.list.ufi.invoice</field>
+        <field name="model">account.move</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list decoration-info="state == 'draft'" decoration-muted="state == 'cancel'">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name" class="fw-bold"/>
+                <field name="partner_id" string="Customer"/>
+                <field name="ref" string="Reference" optional="hide"/>
+                <field name="invoice_date" string="Date"/>
+                <field name="invoice_date_due" string="Due" widget="remaining_days" invisible="payment_state in ('paid', 'reversed') or state != 'posted'"/>
+                <field name="amount_total" string="Total"/>
+                <field name="amount_residual" string="Still to pay" decoration-danger="amount_residual &gt; 0 and state == 'posted'"/>
+                <field name="move_type" optional="hide"/>
+                <field name="payment_state" widget="badge" string="Payment" invisible="state != 'posted'"
+                       decoration-success="payment_state in ('paid', 'in_payment')" decoration-warning="payment_state == 'partial'" decoration-danger="payment_state == 'not_paid'"/>
+                <field name="state" widget="badge" decoration-info="state == 'draft'" decoration-success="state == 'posted'"/>
+            </list>
+        </field>
+    </record>
+    <record id="ufi_bill_view_list" model="ir.ui.view">
+        <field name="name">account.move.list.ufi.bill</field>
+        <field name="model">account.move</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <list decoration-info="state == 'draft'" decoration-muted="state == 'cancel'">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name" class="fw-bold"/>
+                <field name="partner_id" string="Vendor"/>
+                <field name="ref" string="Their bill number" optional="show"/>
+                <field name="invoice_date" string="Date"/>
+                <field name="invoice_date_due" string="Due" widget="remaining_days" invisible="payment_state in ('paid', 'reversed') or state != 'posted'"/>
+                <field name="amount_total" string="Total"/>
+                <field name="amount_residual" string="Still to pay" decoration-danger="amount_residual &gt; 0 and state == 'posted'"/>
+                <field name="move_type" optional="hide"/>
+                <field name="payment_state" widget="badge" string="Payment" invisible="state != 'posted'"
+                       decoration-success="payment_state in ('paid', 'in_payment')" decoration-warning="payment_state == 'partial'" decoration-danger="payment_state == 'not_paid'"/>
+                <field name="state" widget="badge" decoration-info="state == 'draft'" decoration-success="state == 'posted'"/>
+            </list>
+        </field>
+    </record>
+
     <record id="action_ufi_customer_invoices" model="ir.actions.act_window">
         <field name="name">Customer invoices</field>
         <field name="res_model">account.move</field>
         <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_invoice_view_list"/>
         <field name="domain">[('move_type', 'in', ('out_invoice', 'out_refund'))]</field>
         <field name="context">{'default_move_type': 'out_invoice'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No customer invoices yet</p>
+            <p>Invoices are made from Sales &gt; Customer invoicing &gt; Lines to invoice, or with Invoice booking on a container booking.</p>
+        </field>
     </record>
     <record id="action_ufi_overdue_invoices" model="ir.actions.act_window">
         <field name="name">Overdue invoices</field>
         <field name="res_model">account.move</field>
         <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_invoice_view_list"/>
         <field name="domain">[('move_type', '=', 'out_invoice')]</field>
         <field name="context">{'search_default_late': 1, 'default_move_type': 'out_invoice'}</field>
-        <field name="help" type="html"><p>Only invoices past their due date are listed here (P1.1).</p></field>
+        <field name="help" type="html"><p>Only invoices past their due date are listed here.</p></field>
     </record>
     <record id="action_ufi_vendor_bills" model="ir.actions.act_window">
         <field name="name">Vendor bills</field>
         <field name="res_model">account.move</field>
         <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_bill_view_list"/>
         <field name="domain">[('move_type', 'in', ('in_invoice', 'in_refund'))]</field>
         <field name="context">{'default_move_type': 'in_invoice'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No vendor bills yet</p>
+            <p>Enter the shipping line, inspection, workshop and transport bills here. Put the car or booking on each line so the cost lands on the right car.</p>
+        </field>
     </record>
 </odoo>

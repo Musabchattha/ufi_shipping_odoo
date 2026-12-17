@@ -15,6 +15,8 @@
                                 <div class="row"><label for="ufi_unrecovered_account_id" class="col-lg-5"/><field name="ufi_unrecovered_account_id"/></div>
                                 <div class="row"><label for="ufi_accrued_cost_account_id" class="col-lg-5"/><field name="ufi_accrued_cost_account_id"/></div>
                                 <div class="row"><label for="ufi_wip_journal_id" class="col-lg-5"/><field name="ufi_wip_journal_id"/></div>
+                                <button name="action_ufi_setup_accounts" type="object" class="btn-link mt-2" icon="fa-magic"
+                                        string="Fill the empty ones for me (uses 500001 / 500007 if they exist, else creates them)"/>
                             </div>
                         </setting>
                     </block>
@@ -25,10 +27,37 @@
                                 <div class="row"><label for="ufi_parking_rate" class="col-lg-5"/><field name="ufi_parking_rate"/></div>
                             </div>
                         </setting>
+                        <setting string="Re-inspection" help="Price of a re-inspection after a failed inspection."
+                                 id="ufi_reinspection">
+                            <field name="ufi_reinspection_fee_set"/>
+                            <div class="content-group" invisible="not ufi_reinspection_fee_set">
+                                <div class="row mt8"><label for="ufi_reinspection_fee" class="col-lg-5"/><field name="ufi_reinspection_fee"/></div>
+                                <div class="row"><label for="ufi_reinspection_price" class="col-lg-5"/><field name="ufi_reinspection_price"/></div>
+                            </div>
+                        </setting>
                         <setting string="Warnings">
                             <div class="content-group">
                                 <div class="row mt8"><label for="ufi_vanning_check_days" class="col-lg-5"/><field name="ufi_vanning_check_days"/></div>
                                 <div class="row"><label for="ufi_licence_warning_days" class="col-lg-5"/><field name="ufi_licence_warning_days"/></div>
+                            </div>
+                        </setting>
+                    </block>
+                    <block title="Customer B/L" name="ufi_bl">
+                        <setting string="Terms and conditions" help="Printed at the bottom of every B/L that UFI gives a customer.">
+                            <field name="ufi_bl_terms" placeholder="Paste your B/L terms here"/>
+                        </setting>
+                    </block>
+                    <block title="Sample data" name="ufi_sample">
+                        <setting string="Sample cars, bookings and trips"
+                                 help="Fills the screens with made-up customers, cars, bookings, trips and lines to invoice so you can try the app. For test databases only. No accounting entry is posted.">
+                            <field name="ufi_sample_loaded" invisible="1"/>
+                            <div class="mt8">
+                                <button name="action_ufi_load_sample" type="object" string="Load sample data" icon="fa-magic"
+                                        class="btn-primary" invisible="ufi_sample_loaded"
+                                        confirm="Load made-up sample customers, cars and bookings? Use this on a test database only."/>
+                                <button name="action_ufi_remove_sample" type="object" string="Remove sample data" icon="fa-trash"
+                                        class="btn-secondary" invisible="not ufi_sample_loaded"
+                                        confirm="Remove every sample record created by 'Load sample data'?"/>
                             </div>
                         </setting>
                     </block>

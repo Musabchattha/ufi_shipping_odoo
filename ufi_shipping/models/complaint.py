@@ -22,7 +22,7 @@ class UfiComplaint(models.Model):
     stage = fields.Selection([("new", "New"), ("in_progress", "In progress"), ("resolved", "Resolved"),
                               ("closed", "Closed")], default="new", required=True, tracking=True,
                              group_expand="_expand_stages")
-    sla_deadline = fields.Datetime("SLA deadline", compute="_compute_sla", store=True, readonly=False)
+    sla_deadline = fields.Datetime("Answer by", compute="_compute_sla", store=True, readonly=False)
     overdue = fields.Boolean(compute="_compute_overdue", search="_search_overdue")
     resolution = fields.Text()
 
@@ -68,6 +68,6 @@ class UfiComplaint(models.Model):
     def _cron_alert_overdue(self):
         for rec in self.search([("overdue", "=", True)]):
             manager = rec.category_id.manager_id or rec.user_id
-            summary = f"Complaint {rec.name} is past its SLA deadline"
+            summary = f"Complaint {rec.name} should have been answered by now"
             if not rec.activity_ids.filtered(lambda a: a.summary == summary):
                 rec.activity_schedule("mail.mail_activity_data_todo", user_id=manager.id, summary=summary)

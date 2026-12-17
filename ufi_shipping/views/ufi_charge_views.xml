@@ -4,12 +4,13 @@
         <field name="name">ufi.charge.list</field>
         <field name="model">ufi.charge</field>
         <field name="arch" type="xml">
-            <list decoration-muted="state != 'to_invoice'">
+            <list decoration-muted="state != 'to_invoice'" decoration-danger="state == 'to_invoice' and age_days &gt; 30" sample="1">
+                <field name="currency_id" column_invisible="1"/>
                 <header>
                     <button name="action_create_invoices" type="object" string="Create invoices" class="btn-primary"/>
                 </header>
                 <field name="date"/>
-                <field name="partner_id"/>
+                <field name="partner_id" widget="many2one_avatar"/>
                 <field name="vehicle_id"/>
                 <field name="booking_id" optional="show"/>
                 <field name="trip_id" optional="hide"/>
@@ -18,8 +19,8 @@
                 <field name="quantity" optional="hide"/>
                 <field name="price_unit" optional="hide"/>
                 <field name="amount" sum="Total"/>
-                <field name="age_days" optional="show"/>
-                <field name="state" widget="badge"/>
+                <field name="age_days" string="Days" width="60px" optional="show" decoration-danger="age_days &gt; 30" decoration-warning="age_days &gt; 14"/>
+                <field name="state" widget="badge" decoration-warning="state == 'to_invoice'" decoration-success="state == 'invoiced'"/>
                 <field name="invoice_id" optional="show"/>
             </list>
         </field>
@@ -29,6 +30,7 @@
         <field name="model">ufi.charge</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_create_invoices" type="object" string="Create invoice" class="btn-primary" invisible="state != 'to_invoice'"/>
                     <button name="action_cancel" type="object" string="Cancel line" invisible="state != 'to_invoice'"/>
@@ -58,6 +60,17 @@
             </form>
         </field>
     </record>
+    <record id="ufi_charge_view_graph" model="ir.ui.view">
+        <field name="name">ufi.charge.graph</field>
+        <field name="model">ufi.charge</field>
+        <field name="arch" type="xml">
+            <graph type="bar" stacked="1" sample="1">
+                <field name="partner_id"/>
+                <field name="service_type"/>
+                <field name="amount" type="measure"/>
+            </graph>
+        </field>
+    </record>
     <record id="ufi_charge_view_search" model="ir.ui.view">
         <field name="name">ufi.charge.search</field>
         <field name="model">ufi.charge</field>
@@ -85,7 +98,7 @@
     <record id="action_ufi_charge" model="ir.actions.act_window">
         <field name="name">Lines to invoice</field>
         <field name="res_model">ufi.charge</field>
-        <field name="view_mode">list,form,pivot</field>
+        <field name="view_mode">list,form,pivot,graph</field>
         <field name="context">{'search_default_to_invoice': 1, 'search_default_group_partner': 1}</field>
         <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Nothing waiting to be invoiced</p>
             <p>Every finished service (trip, parking, inspection, repair, vanning, freight, demurrage) creates a line here.</p></field>
@@ -95,6 +108,10 @@
         <field name="res_model">ufi.charge</field>
         <field name="view_mode">list,form</field>
         <field name="context">{'search_default_old': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Nothing waiting over 30 days</p>
+            <p>Good: every line to invoice is less than 30 days old.</p>
+        </field>
     </record>
     <record id="action_ufi_charge_invoice_wizard" model="ir.actions.act_window">
         <field name="name">Invoice a customer / booking / month</field>
