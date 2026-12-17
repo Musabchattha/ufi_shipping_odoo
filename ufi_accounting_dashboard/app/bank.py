@@ -604,7 +604,7 @@ def account_guess(text: str, rd: dict):
     return None
 
 
-def book_to_account(st_line_id: int, account_id: int) -> None:
+def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> None:
     """For bank lines with no invoice or bill (bank fees, interest, transfers): book them straight to an account."""
     o = odoo()
     st = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled", "amount", "move_id", "journal_id", "payment_ref"])[0]
@@ -621,7 +621,8 @@ def book_to_account(st_line_id: int, account_id: int) -> None:
         o.write("account.move.line", [susp[0]["id"]], {"account_id": account_id})
     finally:
         o.call("account.move", "action_post", ids=[move_id])
-    store.ex("INSERT OR REPLACE INTO account_memory(text, account_id) VALUES(?,?)", (norm(st["payment_ref"] or ""), account_id))
+    if remember:
+        store.ex("INSERT OR REPLACE INTO account_memory(text, account_id) VALUES(?,?)", (norm(st["payment_ref"] or ""), account_id))
     store.log("booked to account", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": st["amount"], "account_id": account_id})
 
 
@@ -803,17 +804,19 @@ def reconcile_transfer(line_id: int, other: str) -> None:
     if a["is_reconciled"]:
         raise ValueError("This line is already matched in Odoo.")
     if kind == "line":
-        b = o.read("account.bank.statement.line", [oid], ["amount", "is_reconciled", "move_id"])[0]
+        b = o.read("account.bank.statement.line", [oid], ["amount", "is_reconciled", "move_id", "payment_ref"])[0]
         if b["is_reconciled"] or abs(a["amount"] + b["amount"]) >= 0.5:
             raise ValueError("The other side changed in Odoo. Refresh the page.")
     else:
         b_aml = o.read("account.move.line", [oid], ["balance", "reconciled", "account_id"])[0]
         if b_aml["reconciled"] or abs(b_aml["balance"] - a["amount"]) >= 0.5:
             raise ValueError("The other side changed in Odoo. Refresh the page.")
-    book_to_account(line_id, acc["id"])
+    # only remember the bank text for the transfer account when the text itself says transfer (ATM, ﾌﾘｶｴ...),
+    # so a pair found by amount alone does not teach the dashboard that e.g. a person's name means 'transfer'
+    book_to_account(line_id, acc["id"], remember=looks_like_transfer(a["payment_ref"] or ""))
     a_aml = o.search_read("account.move.line", [["move_id", "=", a["move_id"][0]], ["account_id", "=", acc["id"]]], ["id"])[0]["id"]
     if kind == "line":
-        book_to_account(oid, acc["id"])
+        book_to_account(oid, acc["id"], remember=looks_like_transfer(b["payment_ref"] or ""))
         b_aml_id = o.search_read("account.move.line", [["move_id", "=", b["move_id"][0]], ["account_id", "=", acc["id"]]], ["id"])[0]["id"]
     else:
         b_aml_id = oid
