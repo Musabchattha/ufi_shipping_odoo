@@ -465,7 +465,7 @@ def statement(request: Request, sid: int):
         except Exception as e:
             flash(request, f"Could not compare with Odoo: {e}", "warn")
     end = d.get("odoo_end")
-    stats = {"odoo": 0, "new": 0, "check": 0, "nodate": 0, "head": 0, "send": 0}
+    stats = {"odoo": 0, "new": 0, "check": 0, "nodate": 0, "head": 0, "covered": 0, "send": 0}
     for l in d.get("lines", []):
         l["status"] = bank.line_status(l, end)
         stats[l["status"]] += 1
@@ -504,7 +504,7 @@ async def statement_action(request: Request, sid: int):
                 nl = {"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
                       "balance": _num(bals[i], None) if bals[i].strip() else None, "include": inc_now,
                       "seq": seq, "sheet": shts[i] if i < len(shts) else ""}
-                for k in ("in_odoo", "odoo_date", "date_from_odoo", "user_set"):
+                for k in ("in_odoo", "odoo_date", "date_from_odoo", "user_set", "covered"):
                     if k in old_l:
                         nl[k] = old_l[k]
                 if inc_now != old_l.get("include", True):

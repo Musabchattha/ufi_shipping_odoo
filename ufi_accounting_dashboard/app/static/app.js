@@ -56,7 +56,7 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
   const f = b.dataset.f;
   document.querySelectorAll('table.stlines tr[data-s]').forEach(tr => {
     const s = tr.dataset.s;
-    const show = f === 'all' || (f === 'attn' && (s === 'check' || s === 'nodate')) || (f === 'odoo' && s === 'odoo') || (f === 'send' && tr.dataset.send === '1');
+    const show = f === 'all' || (f === 'attn' && (s === 'check' || s === 'nodate')) || (f === 'odoo' && (s === 'odoo' || s === 'covered')) || (f === 'send' && tr.dataset.send === '1');
     tr.style.display = show ? '' : 'none';
   });
 }));

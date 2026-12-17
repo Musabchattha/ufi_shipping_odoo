@@ -9,7 +9,7 @@
 <form method="post" id="stform">
 <div class="kpis five">
   <div class="kpi"><span class="muted">Lines in file</span><b>{{ d.lines|length }}</b></div>
-  <div class="kpi grey"><span class="muted">Already in Odoo</span><b>{{ stats.odoo }}</b><small>left out by themselves</small></div>
+  <div class="kpi grey"><span class="muted">Already in Odoo</span><b>{{ stats.odoo + stats.covered }}</b><small>left out by themselves</small></div>
   <div class="kpi good"><span class="muted">Will be sent</span><b>{{ stats.send }}</b></div>
   <div class="kpi {{ 'bad' if stats.check or stats.nodate else '' }}"><span class="muted">Need a look</span><b>{{ stats.check + stats.nodate }}</b>
     <small>{{ stats.nodate }} without date · {{ stats.check }} not found in Odoo</small></div>
@@ -51,7 +51,7 @@
   <button type="button" class="fbtn on" data-f="all">All {{ d.lines|length }}</button>
   <button type="button" class="fbtn" data-f="attn">Need a look {{ stats.check + stats.nodate }}</button>
   <button type="button" class="fbtn" data-f="send">Will be sent {{ stats.send }}</button>
-  <button type="button" class="fbtn" data-f="odoo">Already in Odoo {{ stats.odoo }}</button>
+  <button type="button" class="fbtn" data-f="odoo">Already in Odoo {{ stats.odoo + stats.covered }}</button>
 </div>
 <table class="list compact stlines">
 <tr><th title="Ticked lines are sent to Odoo">Send</th><th>#</th><th>Status</th>{% if sheets %}<th>Tab</th>{% endif %}<th>Date</th><th>Description</th><th class="num">Amount</th><th class="num">Balance printed</th><th class="num">Worked out</th></tr>
@@ -60,7 +60,7 @@
 <tr class="st-{{ l.status }} {{ 'rowred' if l.bad }} {{ 'off' if not inc }}" data-s="{{ l.status }}" data-send="{{ '1' if inc and l.amount else '0' }}">
 <td><input type="checkbox" name="l_include" value="{{ loop.index0 }}" {{ 'checked' if inc }}></td>
 <td class="muted">{{ loop.index }}<input type="hidden" name="l_seq" value="{{ l.seq if l.seq is not none else loop.index0 }}"><input type="hidden" name="l_sheet" value="{{ l.sheet or '' }}"></td>
-<td class="nowrap">{% if l.status == 'odoo' %}<span class="tag">In Odoo</span>{% elif l.status == 'new' %}<span class="tag green">New</span>{% elif l.status == 'check' %}<span class="tag yellow" title="Dated before Odoo's last date but not found in Odoo">Not in Odoo?</span>{% elif l.status == 'nodate' %}<span class="tag red">Date?</span>{% else %}<span class="tag">Heading</span>{% endif %}</td>
+<td class="nowrap">{% if l.status == 'odoo' %}<span class="tag">In Odoo</span>{% elif l.status == 'covered' %}<span class="tag" title="Booked differently in Odoo, but the balances agree after this part">In Odoo’s balance</span>{% elif l.status == 'new' %}<span class="tag green">New</span>{% elif l.status == 'check' %}<span class="tag yellow" title="Dated before Odoo's last date but not found in Odoo">Not in Odoo?</span>{% elif l.status == 'nodate' %}<span class="tag red">Date?</span>{% else %}<span class="tag">Heading</span>{% endif %}</td>
 {% if sheets %}<td class="small nowrap">{{ l.sheet }}</td>{% endif %}
 <td><input name="l_date" value="{{ l.date }}" size="10" placeholder="YYYY-MM-DD" class="{{ 'need' if l.status == 'nodate' and inc }}" title="{{ 'Date taken from Odoo' if l.date_from_odoo }}">{% if l.date_from_odoo %}<small class="muted">from Odoo</small>{% endif %}</td>
 <td><input name="l_description" value="{{ l.description }}" class="wide"></td>

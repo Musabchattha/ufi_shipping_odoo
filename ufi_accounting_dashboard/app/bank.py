@@ -76,7 +76,7 @@ def run_checks(st: dict) -> list[dict]:
     heads = [i for i, l in enumerate(all_lines, 1) if not l.get("include", True) and not l.get("amount")]
     if heads:
         out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, heads[:10]))} have no amount (headings or balance brought forward) and are not sent to Odoo."})
-    left = [(i, l) for i, l in enumerate(all_lines, 1) if not l.get("include", True) and l.get("amount") and not l.get("in_odoo")]
+    left = [(i, l) for i, l in enumerate(all_lines, 1) if not l.get("include", True) and l.get("amount") and not l.get("in_odoo") and not l.get("covered")]
     if left:
         out.append({"level": "warning", "text": f"Line(s) {', '.join(str(i) for i, _ in left[:12])}{'…' if len(left) > 12 else ''} have amounts (total {yen(sum(l['amount'] for _, l in left))}) but are unticked, so they will NOT be sent to Odoo. They are not found in Odoo, so tick them unless you are sure Odoo has them."})
     zero = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not l.get("amount")]
@@ -175,10 +175,37 @@ def classify(d: dict, journal_id: int) -> dict:
     return {"end": end, "found": sum(1 for l in lines if l["in_odoo"])}
 
 
+def balance_point(d: dict, end: dict | None) -> int:
+    """Index of the last line where the statement's running balance equals Odoo's end balance, or -1.
+
+    Only trusted when at least 90% of the lines up to there were also found in Odoo one by one, so that a
+    balance that is equal by chance claims nothing. Call after classify()."""
+    if not end or d.get("opening_balance") is None:
+        return -1
+    run, point, n, hit = d["opening_balance"], -1, 0, 0
+    for i, l in enumerate(d.get("lines", [])):
+        if not l.get("amount"):
+            continue
+        run = rnd(run + l["amount"], 2)
+        n += 1
+        hit += bool(l.get("in_odoo"))
+        dated = _DATE.match(l.get("date") or "")
+        if dated and l["date"] <= end["date"] and abs(run - end["balance"]) < 0.5 and hit >= 0.9 * n:
+            point = i
+    return point
+
+
 def auto_leave_out(d: dict, journal_id: int) -> dict:
     """Untick what Odoo already has, fill missing dates from Odoo, keep everything else ticked."""
     res = classify(d, journal_id)
-    for l in d.get("lines", []):
+    point = balance_point(d, res["end"])
+    for i, l in enumerate(d.get("lines", [])):
+        l.pop("covered", None)
+        if i <= point and l.get("amount") and not l.get("in_odoo") and not l.get("user_set"):
+            # Odoo booked this stretch differently, but both balances agree after it: sending it would count it twice
+            l["covered"] = True
+            l["include"] = False
+            continue
         if l.get("in_odoo"):
             l["include"] = False
             if not _DATE.match(l.get("date") or "") and l.get("odoo_date"):
@@ -196,6 +223,8 @@ def line_status(l: dict, end: dict | None) -> str:
         return "head"
     if l.get("in_odoo"):
         return "odoo"
+    if l.get("covered") and not l.get("include", True):
+        return "covered"
     if not _DATE.match(l.get("date") or ""):
         return "nodate"
     if end and l["date"] <= end["date"]:
@@ -220,6 +249,10 @@ def _odoo_checks(st, d, lines) -> list[dict]:
         filled = sum(1 for l in d["lines"] if l.get("date_from_odoo"))
         if filled:
             out.append({"level": "ok", "text": f"{filled} undated line(s) were found in Odoo; their date was taken from Odoo."})
+        cov = [i for i, l in enumerate(d["lines"], 1) if line_status(l, end) == "covered"]
+        if cov:
+            out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, cov[:10]))} are not in Odoo one by one, but the statement's balance reaches Odoo's "
+                                               f"{yen(end['balance'])} after line {balance_point(d, end) + 1}, so Odoo already accounts for them. They are left out and need no date."})
         chk = [i for i, l in enumerate(d["lines"], 1) if l.get("include", True) and line_status(l, end) == "check"]
         if chk:
             out.append({"level": "warning", "text": f"{len(chk)} line(s) (e.g. line {', '.join(map(str, chk[:6]))}) are dated on or before {end['date']} but are not in Odoo. They will be sent; untick any that Odoo has under a different date or amount."})
