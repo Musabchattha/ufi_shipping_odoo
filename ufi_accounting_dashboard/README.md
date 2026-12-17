@@ -46,6 +46,11 @@ Red items block the entry. Yellow items need you to tick “I have checked the w
 - If a customer paid a little less (the bank transfer fee), the difference goes to 620000 Bank Fees.
   The largest difference allowed is set in Settings (default ¥1,000).
 - Bank fees, interest and transfers with no invoice can be booked straight to an account.
+- Internal transfers (ATM cash from the bank into the cash book, bank to bank): when the same amount leaves one
+  bank/cash journal and arrives in another within 3 days, the two lines are shown as a pair. Both go to the
+  Liquidity Transfer account (Odoo's own, or the one set in Settings) and are matched to each other, so the money
+  is not counted as income or expense and not counted twice. If only one side is in Odoo yet, book it to the
+  transfer account; when the other side arrives it is matched to it.
 - Everything is checked again in Odoo just before the match is saved.
 - The dashboard remembers which contact a bank name belongs to and which account you used for a bank text.
 

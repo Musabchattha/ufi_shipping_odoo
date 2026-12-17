@@ -561,18 +561,27 @@ def match(request: Request, journal_id: int = 0):
             results = bank.suggest(journal_id)
         except Exception as e:
             error = str(e)
+    xacc = None
+    try:
+        xacc = bank.transfer_account()
+    except Exception:
+        pass
     for r in results:
+        if not r["suggestion"] and not r.get("transfer") and xacc and bank.looks_like_transfer(r["line"]["payment_ref"] or ""):
+            r["xfer_hint"] = True  # looks like a transfer, other side not in Odoo yet
         if not r["suggestion"]:
             lr = r.get("learned") or {}
             mine = bank.account_guess(r["line"]["payment_ref"] or "", rd)
             r["acc_guess"] = mine or lr.get("account_id")
             # tick it for you only for your own earlier choice or 3+ consistent earlier lines in Odoo
             r["acc_tick"] = bool(mine) or (bool(lr.get("account_id")) and lr.get("examples", 0) >= 3)
+            if r.get("xfer_hint") and not r["acc_guess"]:
+                r["acc_guess"] = xacc["id"]
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
     return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
                   fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"), accounts=rd["accounts"],
-                  n_sug=sum(1 for r in results if r["suggestion"]), n_open=len(results))
+                  n_sug=sum(1 for r in results if r["suggestion"] or r.get("transfer")), n_open=len(results), xacc=xacc)
 
 
 @app.post("/match")
@@ -586,6 +595,14 @@ async def match_do(request: Request):
         line_id = int(key)
         items = [int(x) for x in (form.get(f"items_{line_id}") or "").split(",") if x.isdigit()]
         acc = form.get(f"acc_{line_id}") or ""
+        xfer = form.get(f"xfer_{line_id}") or ""
+        if xfer and not items and not acc.isdigit():
+            try:
+                bank.reconcile_transfer(line_id, xfer)
+                done += 1
+            except Exception as e:
+                failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
+            continue
         if not items:
             if acc.isdigit():
                 try:
@@ -686,7 +703,7 @@ def ledger_xlsx(lid: int):
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request):
     s = {k: store.get_setting(k) for k in ("odoo_url", "odoo_db", "openai_model", "rules", "auto_draft", "auto_post",
-                                           "fee_tolerance", "fee_account_code")}
+                                           "fee_tolerance", "fee_account_code", "transfer_account_code")}
     s.setdefault("openai_model", ai.DEFAULT_MODEL)
     return render(request, "settings.html", s=s, odoo_key=store.masked("odoo_api_key"), ai_key=store.masked("openai_api_key"),
                   default_model=ai.DEFAULT_MODEL)
@@ -697,7 +714,7 @@ async def settings_save(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action", "save")
     if act == "save":
-        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code"):
+        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code"):
             store.set_setting(k, (form.get(k) or "").strip())
         store.set_setting("rules", (form.get("rules") or "").strip() or DEFAULT_RULES)
         store.set_setting("auto_draft", "1" if form.get("auto_draft") else "0")

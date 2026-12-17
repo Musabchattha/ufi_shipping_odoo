@@ -15,8 +15,8 @@ Every match is checked again in Odoo just before it is saved.</p>
 <table class="list match">
 <tr><th></th><th>Date</th><th>Bank text</th><th class="num">Amount</th><th>Pays</th><th class="num">Open amount</th><th class="num">Difference</th><th>Why</th></tr>
 {% for r in results %}{% set l = r.line %}{% set s = r.suggestion %}
-<tr class="{{ 'sug-' ~ s.confidence if s else 'nosug' }}">
-<td>{% if s %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if s.confidence == 'high' and not s.difference }}>{% endif %}
+<tr class="{{ 'sug-' ~ s.confidence if s else ('sug-' ~ r.transfer.confidence if r.transfer else 'nosug') }}">
+<td>{% if s %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if s.confidence == 'high' and not s.difference }}>{% elif r.transfer %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.transfer.confidence == 'high' }}>{% endif %}
 <input type="hidden" name="text_{{ l.id }}" value="{{ l.payment_ref }}">
 {% if s %}<input type="hidden" name="items_{{ l.id }}" value="{{ s['items']|map(attribute='id')|join(',') }}">
 {% set p = s['items'][0].partner_id %}{% if p %}<input type="hidden" name="pid_{{ l.id }}" value="{{ p[0] }}"><input type="hidden" name="pname_{{ l.id }}" value="{{ p[1] }}">{% endif %}{% endif %}</td>
@@ -28,8 +28,13 @@ Every match is checked again in Odoo just before it is saved.</p>
 <td class="num">{% for i in s['items'] %}<div>{{ i.amount_residual|yen }}</div>{% endfor %}</td>
 <td class="num">{{ s.difference|yen if s.difference else '' }}</td>
 <td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence=='medium' else 'red' }}">{{ s.confidence }}</span> <small>{{ s.why }}</small></td>
+{% elif r.transfer %}{% set x = r.transfer %}
+<td colspan="3"><b>Internal transfer</b> ↔ {{ x.journal }}: {{ x.date }} “{{ x.text }}” {{ x.amount|yen }}
+<input type="hidden" name="xfer_{{ l.id }}" value="{{ x.kind }}:{{ x.id }}">
+<br><small class="muted">Both sides go to {{ xacc.code if xacc }} {{ xacc.name if xacc }} and are matched together, so it is neither income nor expense and is not counted twice.</small></td>
+<td><span class="tag {{ 'green' if x.confidence=='high' else 'yellow' }}">{{ x.confidence }}</span> <small>Opposite amount in {{ x.journal }}{{ ', same day' if x.gap == 0 else ', ' ~ x.gap ~ ' day(s) apart' }}.</small></td>
 {% else %}
-<td colspan="4"><span class="muted">No invoice or bill found.</span>
+<td colspan="4"><span class="muted">No invoice or bill found.</span>{% if r.xfer_hint %} <span class="tag yellow">Looks like an internal transfer</span> <small class="muted">The other side (e.g. the cash book) is not in Odoo yet. Booking it to the transfer account now is fine: it will be matched when the other side arrives.</small>{% endif %}
 <div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_tick }} title="Tick to book this line straight to the account">
 <select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
 {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>

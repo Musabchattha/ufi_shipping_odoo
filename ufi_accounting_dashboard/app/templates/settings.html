@@ -21,6 +21,7 @@
 <div class="row">
 <label>Largest difference to book as a fee (¥)<input name="fee_tolerance" class="num" value="{{ s.fee_tolerance or '1000' }}"></label>
 <label>Account for differences<input name="fee_account_code" value="{{ s.fee_account_code or '620000' }}"></label>
+<label>Internal transfer account <small class="muted">(empty = Odoo's own)</small><input name="transfer_account_code" value="{{ s.transfer_account_code or '' }}"></label>
 </div>
 <h2>Accounting rules the AI follows</h2>
 <p class="muted">Plain English. Add a rule whenever the AI gets something wrong, for example “Bills from Oyama Remicon go to 151002”.</p>

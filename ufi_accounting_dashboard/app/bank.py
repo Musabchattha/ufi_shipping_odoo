@@ -471,6 +471,15 @@ def suggest(journal_id: int) -> list[dict]:
             used.update(i["id"] for i in sug["items"])
         res["candidates"] = sorted(pool, key=lambda i: abs(i["amount_residual"] - amt))[:8]
         results.append(res)
+    # internal transfers for lines that pay no invoice
+    try:
+        xf = transfer_candidates(journal_id, [r["line"] for r in results if not r["suggestion"]])
+    except Exception as e:
+        store.log("transfer search failed", str(e))
+        xf = {}
+    for r in results:
+        if not r["suggestion"] and r["line"]["id"] in xf:
+            r["transfer"] = xf[r["line"]["id"]]
     results.sort(key=lambda r: (r["line"]["date"], r["line"]["id"]))
     return results
 
@@ -699,3 +708,114 @@ def set_sheets(d: dict, on: set[str]) -> bool:
     if new_lines and new_lines[-1].get("balance") is not None:
         d["closing_balance"] = new_lines[-1]["balance"]
     return True
+
+
+# -- internal transfers (bank <-> cash, bank <-> bank) -------------------------------
+XFER_WORDS = ("ATM", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ", "ﾋｷﾀﾞｼ", "ﾌﾘｶｴ", "振替", "引出", "現金", "預入", "ﾖﾃﾞﾝ", "ｱｽﾞｹｲﾚ", "TRANSFER", "DEPOSIT", "WITHDRAW")
+
+
+def transfer_account() -> dict | None:
+    """The company's internal (liquidity) transfer account, or the one set in Settings."""
+    rd = ref_data()
+    code = store.get_setting("transfer_account_code", "")
+    if code and code in rd["acc_by_code"]:
+        return rd["acc_by_code"][code]
+    try:
+        comp = odoo().read("res.company", [rd["me"]["company_id"]], ["transfer_account_id"])[0]
+        if comp["transfer_account_id"]:
+            return rd["acc_by_id"].get(comp["transfer_account_id"][0])
+    except Exception:
+        pass
+    return None
+
+
+def looks_like_transfer(text: str) -> bool:
+    t = norm(text)
+    return any(norm(w) in t for w in XFER_WORDS)
+
+
+def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
+    """For bank/cash lines of this journal: the other side of an internal transfer, if one is in Odoo.
+
+    Other side = an unmatched line in another bank/cash journal with the opposite amount within 3 days,
+    or an open line on the transfer account (the other side was already booked as a transfer)."""
+    acc = transfer_account()
+    rd = ref_data()
+    others = [j["id"] for j in rd["bank_journals"] if j["id"] != journal_id]
+    if not lines:
+        return {}
+    dates = [l["date"] for l in lines]
+    lo = (date.fromisoformat(min(dates)) - timedelta(days=3)).isoformat()
+    hi = (date.fromisoformat(max(dates)) + timedelta(days=3)).isoformat()
+    o = odoo()
+    other_lines = o.search_read("account.bank.statement.line", [["journal_id", "in", others], ["is_reconciled", "=", False],
+                                                                 ["date", ">=", lo], ["date", "<=", hi]],
+                                ["date", "payment_ref", "amount", "journal_id"]) if others else []
+    open_xfer = o.search_read("account.move.line", [["account_id", "=", acc["id"]], ["reconciled", "=", False],
+                                                    ["parent_state", "=", "posted"], ["date", ">=", lo], ["date", "<=", hi]],
+                              ["date", "name", "balance", "journal_id", "move_name"]) if acc and acc["reconcile"] else []
+    used: set = set()
+    out = {}
+    for l in sorted(lines, key=lambda x: 0 if looks_like_transfer(x["payment_ref"] or "") else 1):
+        d0 = date.fromisoformat(l["date"])
+        best = None
+        for c in other_lines:
+            key = ("line", c["id"])
+            if key in used or abs(c["amount"] + l["amount"]) >= 0.5:
+                continue
+            gap = abs((date.fromisoformat(c["date"]) - d0).days)
+            if gap > 3:
+                continue
+            score = (2 if looks_like_transfer(l["payment_ref"] or "") or looks_like_transfer(c["payment_ref"] or "") else 0) + (3 - gap)
+            if not best or score > best["score"]:
+                best = {"kind": "line", "id": c["id"], "date": c["date"], "text": c["payment_ref"], "journal": c["journal_id"][1],
+                        "amount": c["amount"], "score": score, "gap": gap}
+        for a in open_xfer:
+            key = ("aml", a["id"])
+            # bank line booked to the transfer account has balance = -amount of the money that moved in that journal
+            if key in used or abs(a["balance"] - l["amount"]) >= 0.5:
+                continue
+            gap = abs((date.fromisoformat(a["date"]) - d0).days)
+            if gap > 3:
+                continue
+            score = 1 + (3 - gap) + (2 if looks_like_transfer(l["payment_ref"] or "") else 0)
+            if not best or score > best["score"]:
+                best = {"kind": "aml", "id": a["id"], "date": a["date"], "text": a["name"], "journal": a["journal_id"][1],
+                        "amount": -a["balance"], "score": score, "gap": gap}
+        if best:
+            used.add((best["kind"], best["id"]))
+            best["confidence"] = "high" if best["score"] >= 4 else "medium"
+            out[l["id"]] = best
+    return out
+
+
+def reconcile_transfer(line_id: int, other: str) -> None:
+    """Book both sides of an internal transfer to the transfer account and match them together."""
+    acc = transfer_account()
+    if not acc:
+        raise ValueError("No internal transfer account found. Set one in Settings.")
+    if not acc["reconcile"]:
+        raise ValueError(f"The account {acc['code']} {acc['name']} does not allow matching. Tick 'Allow Reconciliation' on it in Odoo.")
+    kind, oid = other.split(":")
+    oid = int(oid)
+    o = odoo()
+    a = o.read("account.bank.statement.line", [line_id], ["amount", "is_reconciled", "move_id", "payment_ref"])[0]
+    if a["is_reconciled"]:
+        raise ValueError("This line is already matched in Odoo.")
+    if kind == "line":
+        b = o.read("account.bank.statement.line", [oid], ["amount", "is_reconciled", "move_id"])[0]
+        if b["is_reconciled"] or abs(a["amount"] + b["amount"]) >= 0.5:
+            raise ValueError("The other side changed in Odoo. Refresh the page.")
+    else:
+        b_aml = o.read("account.move.line", [oid], ["balance", "reconciled", "account_id"])[0]
+        if b_aml["reconciled"] or abs(b_aml["balance"] - a["amount"]) >= 0.5:
+            raise ValueError("The other side changed in Odoo. Refresh the page.")
+    book_to_account(line_id, acc["id"])
+    a_aml = o.search_read("account.move.line", [["move_id", "=", a["move_id"][0]], ["account_id", "=", acc["id"]]], ["id"])[0]["id"]
+    if kind == "line":
+        book_to_account(oid, acc["id"])
+        b_aml_id = o.search_read("account.move.line", [["move_id", "=", b["move_id"][0]], ["account_id", "=", acc["id"]]], ["id"])[0]["id"]
+    else:
+        b_aml_id = oid
+    o.call("account.move.line", "reconcile", ids=[a_aml, b_aml_id])
+    store.log("internal transfer", {"line": line_id, "text": a["payment_ref"], "amount": a["amount"], "other": other})
