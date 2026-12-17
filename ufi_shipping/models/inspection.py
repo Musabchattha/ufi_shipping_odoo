@@ -20,8 +20,10 @@ class UfiInspection(models.Model):
     result = fields.Selection([("pending", "Pending"), ("passed", "Passed"), ("failed", "Failed")],
                               default="pending", required=True, tracking=True, group_expand="_expand_results")
     notes = fields.Text()
-    vendor_fee = fields.Monetary("Fee charged by inspection company", currency_field="currency_id")
-    customer_price = fields.Monetary("Price to customer", currency_field="currency_id")
+    vendor_fee = fields.Monetary("Fee charged by inspection company", currency_field="currency_id",
+                                 default=lambda self: self.env["ufi.charge"]._usual_price("inspection", "standard_price"))
+    customer_price = fields.Monetary("Price to customer", currency_field="currency_id",
+                                     default=lambda self: self.env["ufi.charge"]._usual_price("inspection"))
     charge_id = fields.Many2one("ufi.charge", "Line to invoice", readonly=True, copy=False)
     invoiced = fields.Boolean(compute="_compute_billing", search="_search_invoiced")
     vendor_billed = fields.Boolean(compute="_compute_billing", search="_search_vendor_billed",
@@ -223,13 +225,13 @@ class UfiRepair(models.Model):
 class UfiVehicleInspection(models.Model):
     _inherit = "ufi.vehicle"
 
-    last_failed_inspection_id = fields.Many2one("ufi.inspection", compute="_compute_inspection_follow_up")
+    last_failed_inspection_id = fields.Many2one("ufi.inspection", compute="_compute_inspection_follow_up", compute_sudo=True)
     inspection_follow_up = fields.Selection(
         [("none", "Nothing to do"), ("repair", "Fix the car"), ("repairing", "Repair in progress"),
          ("reinspect", "Book the re-inspection"),
-         ("booked", "Re-inspection booked")], compute="_compute_inspection_follow_up",
+         ("booked", "Re-inspection booked")], compute="_compute_inspection_follow_up", compute_sudo=True,
         string="After the failed inspection")
-    inspection_attempts = fields.Integer(compute="_compute_inspection_follow_up",
+    inspection_attempts = fields.Integer(compute="_compute_inspection_follow_up", compute_sudo=True,
                                          help="Highest attempt number: 2 or more means re-inspected.")
 
     @api.depends("inspection_failed", "inspection_ids.result", "inspection_ids.attempt",

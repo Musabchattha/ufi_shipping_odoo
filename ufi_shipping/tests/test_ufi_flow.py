@@ -7,8 +7,8 @@ from odoo.tests import Form, tagged
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 
 
-@tagged("post_install", "-at_install")
-class TestUfiFlow(AccountTestInvoicingCommon):
+class UfiCommon(AccountTestInvoicingCommon):
+    """Company, accounts, customers and cars shared by the test classes."""
 
     @classmethod
     def setUpClass(cls):
@@ -80,7 +80,10 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         bill.action_post()
         return bill
 
-    # tests ---------------------------------------------------------------
+
+@tagged("post_install", "-at_install")
+class TestUfiFlow(UfiCommon):
+
     def test_numbers(self):
         trip = self.env["ufi.trip"].create({"trip_type": "truck"})
         pickup = self.env["ufi.trip"].create({"trip_type": "pickup"})
@@ -646,6 +649,36 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         self.assertFalse(trip.charge_ids)
         trip.customer_charge = 38000
         self.assertEqual(trip.charge_ids.mapped("price_unit"), [38000])
+
+    def test_usual_prices(self):
+        """The prices on the service list fill in new work; what is typed on the job wins."""
+        Charge = self.env["ufi.charge"]
+        for service, price in (("inspection", 9000), ("transport", 22000), ("drayage", 38000), ("vanning", 7000),
+                               ("doc_fee", 3000)):
+            Charge._find_product(service).list_price = price
+        Charge._find_product("inspection").standard_price = 6000
+        car = self._car(self.cust_a, "UP1")
+        inspection = self.env["ufi.inspection"].create({"vehicle_id": car.id, "inspection_company_id": self.eaa.id})
+        self.assertEqual((inspection.customer_price, inspection.vendor_fee), (9000, 6000))
+        with Form(self.env["ufi.trip"].with_context(default_trip_type="truck")) as form:
+            with form.line_ids.new() as line:
+                line.vehicle_id = car
+            with form.line_ids.new() as line:
+                line.vehicle_id = self._car(self.cust_b, "UP2")
+                line.charge = 15000
+        self.assertEqual(form.record.line_ids.mapped("charge"), [22000, 15000])
+        booking = self._booking()
+        booking.customer_line_ids = [Command.create({"partner_id": self.cust_a.id, "freight_price": 150000})]
+        self.assertEqual((booking.customer_line_ids.vanning_price, booking.customer_line_ids.doc_fee), (7000, 3000))
+        booking.container_ids.action_empty_arrived()
+        self.assertEqual(booking.drayage_trip_ids.customer_charge, 38000)
+
+    def test_one_arrival_per_car(self):
+        """Checking a car in closes every other line that still expects it."""
+        car = self._car(self.cust_a, "EX1", in_yard=False)
+        first, second = self.env["ufi.yard.stay"].create([{"vehicle_id": car.id, "yard_id": self.yard.id}] * 2)
+        first.action_check_in()
+        self.assertEqual((first.state, second.state), ("in", "cancel"))
 
     def test_trip_planned_end(self):
         """A new trip is not late at once, and a start in the future moves its end along."""

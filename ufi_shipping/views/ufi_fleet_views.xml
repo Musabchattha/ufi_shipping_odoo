@@ -8,11 +8,11 @@
                 <field name="code"/>
                 <field name="unit_type"/>
                 <field name="trailer_type"/>
-                <field name="capacity_cars"/>
-                <field name="capacity_container"/>
+                <field name="capacity_cars" string="Cars" width="60px"/>
+                <field name="capacity_container" string="Container"/>
                 <field name="plate"/>
-                <field name="shaken_expiry"/>
-                <field name="insurance_expiry"/>
+                <field name="shaken_expiry" string="Shaken"/>
+                <field name="insurance_expiry" string="Insurance"/>
                 <field name="expiry_state" widget="badge"/>
             </list>
         </field>

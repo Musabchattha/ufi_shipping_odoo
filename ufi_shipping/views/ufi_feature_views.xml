@@ -61,9 +61,9 @@
                 <field name="recycle_refund_state" widget="badge"
                        decoration-warning="recycle_refund_state == 'to_claim'" decoration-info="recycle_refund_state == 'claimed'"
                        decoration-success="recycle_refund_state == 'received'"/>
-                <field name="recycle_claim_date"/>
-                <field name="recycle_refund_date"/>
-                <field name="recycle_refund_amount" sum="Total"/>
+                <field name="recycle_claim_date" string="Claimed on"/>
+                <field name="recycle_refund_date" string="Received on"/>
+                <field name="recycle_refund_amount" string="Refund" sum="Total"/>
                 <field name="currency_id" column_invisible="1"/>
             </list>
         </field>
@@ -100,8 +100,8 @@
                         <field name="recycle_refund_state"/>
                     </group>
                     <group invisible="recycle_refund_state in ('none', 'to_claim')">
-                        <field name="recycle_claim_date"/>
-                        <field name="recycle_refund_date"/>
+                        <field name="recycle_claim_date" string="Claimed on"/>
+                        <field name="recycle_refund_date" string="Received on"/>
                         <field name="recycle_refund_amount"/>
                     </group>
                 </group>

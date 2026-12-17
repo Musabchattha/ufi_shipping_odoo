@@ -103,6 +103,8 @@ class UfiTrip(models.Model):
 
     @api.onchange("trip_type", "drayage_pattern", "booking_id", "empty_booking_id")
     def _onchange_drayage_legs(self):
+        if self.trip_type == "drayage" and not self.customer_charge and not self.charge_ids:
+            self.customer_charge = self.env["ufi.charge"]._usual_price("drayage")
         if self.trip_type != "drayage" or self.leg_ids.filtered(
                 lambda l: l.state == "done" or l.vendor_charge or l.extra_fees):
             return
@@ -418,6 +420,8 @@ class UfiTripLine(models.Model):
         car = self.vehicle_id
         if not car:
             return
+        if not self.charge and self.trip_id.trip_type in ("truck", "pickup"):
+            self.charge = self.env["ufi.charge"]._usual_price(SERVICE_BY_TYPE[self.trip_id.trip_type])
         if self.trip_id.trip_type == "pickup":
             if not self.from_location and car.auction_house_id:
                 self.from_location = car.auction_house_id.name

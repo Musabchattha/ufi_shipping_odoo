@@ -17,7 +17,7 @@
         <field name="name">ufi.yard.stay.kanban</field>
         <field name="model">ufi.yard.stay</field>
         <field name="arch" type="xml">
-            <kanban quick_create="false" class="o_ufi_kanban" sample="1">
+            <kanban quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
                 <field name="state"/>
                 <field name="over_free_days"/>
                 <field name="unexpected"/>
@@ -59,7 +59,7 @@
         <field name="name">ufi.inspection.kanban</field>
         <field name="model">ufi.inspection</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="result" quick_create="false" class="o_ufi_kanban" sample="1">
+            <kanban default_group_by="result" quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
                 <field name="currency_id"/>
                 <field name="result"/>
                 <field name="attempt"/>
@@ -97,7 +97,7 @@
         <field name="name">ufi.repair.kanban</field>
         <field name="model">ufi.repair</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" quick_create="false" class="o_ufi_kanban" sample="1">
+            <kanban default_group_by="state" quick_create="false" class="o_ufi_kanban" sample="1" records_draggable="0" group_create="0">
                 <field name="currency_id"/>
                 <templates>
                     <t t-name="card">

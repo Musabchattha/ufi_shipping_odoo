@@ -118,48 +118,55 @@ class UfiHome(models.AbstractModel):
         now = fields.Datetime.now()
         warn = env.company.ufi_vanning_check_days or 2
 
-        def add(model, domain, text, hint, icon, action=None):
-            if not env[model].has_access("read"):
+        def add(who, model, domain, text, hint, icon, action=None):
+            # everyone sees the work of their own role; management and administrators see all of it
+            if not any(env.user.has_group(f"ufi_shipping.group_ufi_{g}") for g in who + ("management",)) \
+                    or not env[model].has_access("read"):
                 return
             count = env[model].search_count(domain)
             if count:
                 out.append({"key": text, "count": count, "text": text, "hint": hint, "icon": icon,
                             "action": action or _list(text, model, domain)})
 
-        add("ufi.vehicle", [("state", "=", "new")], "New cars to collect",
+        if env.user.has_group("ufi_shipping.group_ufi_driver"):
+            add(("driver",), "ufi.trip", [("driver_id.user_id", "=", env.uid),
+                                          ("state", "in", ("planned", "picked_up", "on_way"))],
+                "Your trips to do", "Open a trip, then press Picked up and Delivered", "fa-truck",
+                env["ir.actions.act_window"]._for_xml_id("ufi_shipping.action_ufi_trip_mine"))
+        add(("operations",), "ufi.vehicle", [("state", "=", "new")], "New cars to collect",
             "Plan an auction pickup or truck trip", "fa-road")
-        add("ufi.yard.stay", [("state", "=", "expected")], "Cars expected at the gate",
+        add(("yard",), "ufi.yard.stay", [("state", "=", "expected")], "Cars expected at the gate",
             "Check them in when they arrive", "fa-sign-in")
-        add("ufi.vehicle", [("state", "=", "in_yard"), ("inspection_result", "=", "none"), ("inspection_needed", "=", True)], "Cars to inspect",
+        add(("yard",), "ufi.vehicle", [("state", "=", "in_yard"), ("inspection_result", "=", "none"), ("inspection_needed", "=", True)], "Cars to inspect",
             "Record the inspection result", "fa-search")
-        add("ufi.inspection", [("result", "=", "failed"), ("reinspection_ids", "=", False)],
+        add(("yard", "operations"), "ufi.inspection", [("result", "=", "failed"), ("reinspection_ids", "=", False)],
             "Failed inspections to follow up", "Send to repair, then book the re-inspection", "fa-wrench")
-        add("ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False),
+        add(("operations",), "ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False),
                             ("export_papers_ready", "=", True)], "Cars ready, no container yet",
             "Add them to a booking", "fa-cube")
-        add("ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
+        add(("operations",), "ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
                             ("cutoff", "<=", now + timedelta(days=warn))], "Containers closing soon",
             "Scan the cars and close the container before the cut-off", "fa-clock-o")
-        add("ufi.booking", [("state", "in", ("open", "vanning", "closed")), ("hybrid_papers_sent", "=", False),
+        add(("operations",), "ufi.booking", [("state", "in", ("open", "vanning", "closed")), ("hybrid_papers_sent", "=", False),
                             ("vehicle_ids.fuel_type", "in", ("hybrid", "electric"))], "Hybrid cars: declaration to send",
             "The shipping line needs an extra paper for hybrid and electric cars", "fa-bolt")
-        add("ufi.booking.container", [("stage", "=", "ready")], "Containers ready for drayage to port",
+        add(("operations",), "ufi.booking.container", [("stage", "=", "ready")], "Containers ready for drayage to port",
             "Plan the truck that takes them to the port", "fa-truck",
             _list(
                 "Containers ready for drayage to port", "ufi.booking.container", [("stage", "=", "ready")],
                 ("list", "kanban")))
-        add("ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "Master B/L to record",
+        add(("operations",), "ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "Master B/L to record",
             "Type the shipping line's B/L number: each customer's own B/L is then made", "fa-file-text-o")
-        add("ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
+        add(("accounts",), "ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
             "Invoice a customer, or Invoice booking", "fa-pencil-square-o")
         if env["account.move"].has_access("read"):
-            add("account.move", [("move_type", "=", "out_invoice"), ("state", "=", "draft"),
+            add(("accounts",), "account.move", [("move_type", "=", "out_invoice"), ("state", "=", "draft"),
                                  ("invoice_line_ids.ufi_charge_ids", "!=", False)],
                 "Draft customer invoices", "Check and press Confirm", "fa-check-square-o",
                 _list("Draft customer invoices", "account.move",
                       [("move_type", "=", "out_invoice"), ("state", "=", "draft"),
                        ("invoice_line_ids.ufi_charge_ids", "!=", False)], ("list", "form")))
-        add("ufi.inspection", [("result", "!=", "pending"), ("vendor_billed", "=", False), ("vendor_fee", ">", 0)],
+        add(("accounts",), "ufi.inspection", [("result", "!=", "pending"), ("vendor_billed", "=", False), ("vendor_fee", ">", 0)],
             "Inspections not billed by the vendor yet", "Create vendor bill from work done", "fa-file-o")
         return out
 
@@ -220,7 +227,8 @@ class UfiHome(models.AbstractModel):
                 action = self.env.ref(action).id
             starts.append({"label": label, "text": text, "icon": icon, "action": action})
         steps = []
-        if self.env["ufi.vehicle"].has_access("read"):
+        office = any(user.has_group(f"ufi_shipping.group_ufi_{g}") for g in UFI_GROUPS if g != "driver")
+        if office and self.env["ufi.vehicle"].has_access("read"):  # a driver only needs their trips
             Vehicle = self.env["ufi.vehicle"]
             counts = dict(Vehicle._read_group([("state", "!=", "closed")], ["state"], ["__count"]))
             for n, (states, step, who, what) in enumerate(STEPS, 1):
@@ -230,7 +238,7 @@ class UfiHome(models.AbstractModel):
                                          "res_model": "ufi.vehicle", "domain": [("state", "in", states)],
                                          "views": [[False, "list"], [False, "kanban"], [False, "form"]]}})
         return {"user": self.env.user.name, "starts": starts, "steps": steps, "todo": self._todo(), "company": self.env.company.name, "areas": areas,
-                "can_search_cars": self.env["ufi.vehicle"].has_access("read")}
+                "can_search_cars": office and self.env["ufi.vehicle"].has_access("read")}
 
 
 UFI_GROUPS = ("sales", "operations", "driver", "yard", "accounts", "management", "admin")

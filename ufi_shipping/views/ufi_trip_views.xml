@@ -46,7 +46,7 @@
         <field name="name">ufi.trip.kanban</field>
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" class="o_kanban_mobile o_ufi_kanban" quick_create="false" sample="1"
+            <kanban default_group_by="state" class="o_kanban_mobile o_ufi_kanban" quick_create="false" sample="1" records_draggable="0" group_create="0"
                     highlight_color="type_color">
                 <field name="currency_id"/>
                 <field name="trip_type"/>
@@ -239,6 +239,7 @@
                 <field name="trailer_id"/>
                 <field name="line_ids" string="Chassis" filter_domain="[('line_ids.vehicle_id.chassis_number', 'ilike', self)]"/>
                 <filter name="my_trips" string="My trips" domain="[('driver_id.user_id', '=', uid)]"/>
+                <separator/>
                 <filter name="today" string="Today" domain="[('date_start', '&gt;=', context_today().strftime('%Y-%m-%d')), ('date_start', '&lt;', (context_today() + relativedelta(days=1)).strftime('%Y-%m-%d'))]"/>
                 <filter name="active_trips" string="Open" domain="[('state', 'in', ('planned', 'picked_up', 'on_way', 'delivered'))]"/>
                 <separator/>
@@ -291,7 +292,7 @@
         <field name="name">Truck and driver calendar</field>
         <field name="res_model">ufi.trip</field>
         <field name="view_mode">calendar,list,form</field>
-        <field name="domain">[('state', '!=', 'cancel')]</field>
+        <field name="domain">[('state', '!=', 'cancel'), '|', ('state', '!=', 'draft'), '|', ('driver_id', '!=', False), '|', ('truck_id', '!=', False), ('head_id', '!=', False)]</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No trips planned</p>
             <p>Planned trips show here by day so you can see free trucks and drivers.</p>

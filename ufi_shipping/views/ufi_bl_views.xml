@@ -12,7 +12,7 @@
                 <field name="pod_id"/>
                 <field name="consignee_id" optional="hide"/>
                 <field name="house_summary" optional="show"/>
-                <field name="container_count"/>
+                <field name="container_count" string="Boxes" optional="hide"/>
                 <field name="container_list" optional="show"/>
                 <field name="car_count"/>
                 <field name="amount_due" optional="show"/>

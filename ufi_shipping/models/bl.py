@@ -55,12 +55,12 @@ class UfiBl(models.Model):
     car_count = fields.Integer("Car count", compute="_compute_counts")
     container_list = fields.Char("Container numbers", compute="_compute_counts")
     vehicle_ids = fields.Many2many("ufi.vehicle", string="Cars", compute="_compute_counts")
-    invoice_ids = fields.Many2many("account.move", string="Customer invoices", compute="_compute_payment")
-    amount_due = fields.Monetary("Still to pay", compute="_compute_payment", currency_field="currency_id")
-    to_invoice_amount = fields.Monetary("Waiting to be invoiced", compute="_compute_payment",
+    invoice_ids = fields.Many2many("account.move", string="Customer invoices", compute="_compute_payment", compute_sudo=True)
+    amount_due = fields.Monetary("Still to pay", compute="_compute_payment", compute_sudo=True, currency_field="currency_id")
+    to_invoice_amount = fields.Monetary("Waiting to be invoiced", compute="_compute_payment", compute_sudo=True,
                                         currency_field="currency_id")
-    paid = fields.Boolean("Fully paid", compute="_compute_payment")
-    next_step = fields.Char(compute="_compute_payment")
+    paid = fields.Boolean("Fully paid", compute="_compute_payment", compute_sudo=True)
+    next_step = fields.Char(compute="_compute_payment", compute_sudo=True)
     company_id = fields.Many2one("res.company", default=lambda self: self.env.company, required=True)
     currency_id = fields.Many2one(related="company_id.currency_id")
 

@@ -55,7 +55,7 @@
                 <field name="name"/>
                 <field name="code"/>
                 <field name="address"/>
-                <field name="capacity"/>
+                <field name="capacity" string="Car places" width="110px"/>
             </list>
         </field>
     </record>
@@ -140,7 +140,7 @@
                 <field name="date_from"/>
                 <field name="date_to"/>
                 <field name="cost"/>
-                <field name="price"/>
+                <field name="price" string="Selling price"/>
                 <field name="currency_id" column_invisible="1"/>
             </list>
         </field>
@@ -176,7 +176,7 @@
         <field name="arch" type="xml">
             <list editable="bottom">
                 <field name="name"/>
-                <field name="sla_hours"/>
+                <field name="sla_hours" width="160px"/>
                 <field name="manager_id"/>
             </list>
         </field>
@@ -203,14 +203,30 @@
             </xpath>
         </field>
     </record>
+    <record id="ufi_service_view_list" model="ir.ui.view">
+        <field name="name">ufi.service.list</field>
+        <field name="model">product.template</field>
+        <field name="priority">99</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="0" delete="0" open_form_view="1">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name" string="Service" readonly="1"/>
+                <field name="ufi_price_use" string="Where the usual price fills in" readonly="1"/>
+                <field name="list_price" string="Usual price" widget="monetary" readonly="not ufi_price_fills"/>
+                <field name="standard_price" string="Usual cost" widget="monetary" readonly="ufi_service_type != 'inspection'"/>
+                <field name="ufi_price_fills" column_invisible="1"/>
+                <field name="ufi_service_type" column_invisible="1"/>
+            </list>
+        </field>
+    </record>
     <record id="action_ufi_service_products" model="ir.actions.act_window">
         <field name="name">Services</field>
         <field name="res_model">product.template</field>
         <field name="view_mode">list,form</field>
+        <field name="view_id" ref="ufi_service_view_list"/>
         <field name="domain">[('ufi_service_type', '!=', False)]</field>
         <field name="context">{'default_type': 'service', 'default_list_price': 0}</field>
-        <field name="help" type="html"><p>One shared product per service. It holds only the income account,
-            cost account and tax. Prices are typed on the booking, trip or job.</p></field>
+        <field name="help" type="html"><p>One line per service, with its usual price, accounts and tax.</p></field>
     </record>
 
     <!-- Partners -->

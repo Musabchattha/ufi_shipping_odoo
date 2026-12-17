@@ -76,6 +76,12 @@ class UfiCharge(models.Model):
         return product
 
     @api.model
+    def _usual_price(self, service_type, field="list_price"):
+        """The usual price (or cost) typed on the service in Sales > Services. It fills in new work and can be changed there."""
+        product = self.env["product.product"].sudo().search([("ufi_service_type", "=", service_type)], limit=1)
+        return product[field] if product else 0.0
+
+    @api.model
     def _create_for(self, service_type, partner, price, vehicle=None, booking=None, trip=None,
                     qty=1.0, name=None, container_size=None):
         if not partner or not price:

@@ -24,7 +24,8 @@ class UfiBookingAddCars(models.TransientModel):
     freight_price = fields.Monetary("Freight price", currency_field="currency_id",
                                     help="Per car, or for the whole container. Used only for customers that are "
                                          "not on the booking yet.")
-    vanning_price = fields.Monetary("Vanning price per car (new customers)", currency_field="currency_id")
+    vanning_price = fields.Monetary("Vanning price per car (new customers)", currency_field="currency_id",
+                                    default=lambda self: self.env["ufi.charge"]._usual_price("vanning"))
     currency_id = fields.Many2one(related="booking_id.currency_id")
     new_customer_names = fields.Char(compute="_compute_new_customers")
     line_ids = fields.One2many("ufi.booking.add.cars.line", "wizard_id", "Cars waiting")
@@ -46,7 +47,7 @@ class UfiBookingAddCars(models.TransientModel):
             per_car = booking.customer_line_ids.filtered(lambda l: l.mode == "per_car")[:1]
             if per_car:
                 res.setdefault("freight_price", per_car.freight_price)
-                res.setdefault("vanning_price", per_car.vanning_price)
+                res["vanning_price"] = per_car.vanning_price
             elif booking.suggested_price and booking.max_cars:
                 res.setdefault("freight_price", round(booking.suggested_price / booking.max_cars, -3))
             if "line_ids" in fields_list:

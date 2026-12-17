@@ -195,3 +195,7 @@ access_ufi_car_paste_line_sales,ufi_car_paste_line.sales,model_ufi_car_paste_lin
 access_ufi_car_paste_line_operations,ufi_car_paste_line.operations,model_ufi_car_paste_line,group_ufi_operations,1,1,1,1
 access_ufi_car_paste_line_yard,ufi_car_paste_line.yard,model_ufi_car_paste_line,group_ufi_yard,1,1,1,1
 access_ufi_car_paste_line_admin,ufi_car_paste_line.admin,model_ufi_car_paste_line,group_ufi_admin,1,1,1,1
+access_ufi_trip_leg_sales,ufi_trip_leg.sales,model_ufi_trip_leg,group_ufi_sales,1,0,0,0
+access_ufi_trip_leg_yard,ufi_trip_leg.yard,model_ufi_trip_leg,group_ufi_yard,1,0,0,0
+access_ufi_service_template_accounts,ufi_service_template.accounts,product.model_product_template,group_ufi_accounts,1,1,0,0
+access_ufi_service_product_accounts,ufi_service_product.accounts,product.model_product_product,group_ufi_accounts,1,1,0,0

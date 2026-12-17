@@ -13,7 +13,7 @@
                 <field name="color" optional="hide"/>
                 <field name="fuel_type" optional="hide"/>
                 <field name="consignee_id" optional="hide"/>
-                <field name="state" widget="badge"
+                <field name="state" widget="badge" readonly="1"
                        decoration-info="state in ('new', 'pickup')"
                        decoration-primary="state in ('in_yard',)"
                        decoration-success="state in ('ready', 'closed')"
@@ -23,13 +23,13 @@
                 <field name="shipping_method" optional="hide"/>
                 <field name="yard_id" optional="show"/>
                 <field name="yard_slot" optional="show"/>
-                <field name="waiting_days" string="Days in yard" optional="show"
+                <field name="waiting_days" string="Days" width="60px" optional="show"
                        decoration-danger="waiting_days &gt; 7" decoration-warning="waiting_days &gt; 4"/>
                 <field name="inspection_result" widget="badge" optional="show"
                        decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                 <field name="inspection_failed" column_invisible="1"/>
-                <field name="export_papers_ready" widget="boolean_toggle" optional="show" string="Papers"/>
-                <field name="booking_id" optional="show"/>
+                <field name="export_papers_ready" widget="boolean_toggle" readonly="1" optional="show" string="Papers"/>
+                <field name="booking_id" readonly="1" optional="show"/>
                 <field name="container_number" optional="hide"/>
                 <field name="bl_number" optional="hide"/>
                 <field name="purchase_status" widget="badge" optional="hide"/>
@@ -42,7 +42,7 @@
         <field name="name">ufi.vehicle.kanban</field>
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban"
+            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban" records_draggable="0" group_create="0"
                     highlight_color="color_index">
                 <field name="year"/>
                 <field name="inspection_failed"/>
@@ -273,7 +273,7 @@
                                 </list>
                             </field>
                         </page>
-                        <page string="Inspection and repair" name="inspection">
+                        <page string="Inspection and repair" name="inspection" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_yard,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <field name="inspection_ids" context="{'default_vehicle_id': id}">
                                 <list editable="bottom" decoration-danger="result == 'failed'" decoration-success="result == 'passed'">
                                     <field name="currency_id" column_invisible="1"/>
@@ -320,7 +320,7 @@
                                 </group>
                             </group>
                         </page>
-                        <page string="Complaints" name="complaints" invisible="not complaint_ids">
+                        <page string="Complaints" name="complaints" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_yard,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management" invisible="not complaint_ids">
                             <field name="complaint_ids" readonly="1">
                                 <list>
                                     <field name="name"/>
@@ -422,7 +422,7 @@
                 <field name="partner_id" optional="show"/>
                 <field name="destination_port_id" optional="show"/>
                 <field name="yard_slot"/>
-                <field name="waiting_days" string="Days in yard" decoration-danger="waiting_days &gt; 7" decoration-warning="waiting_days &gt; 4"/>
+                <field name="waiting_days" string="Days" width="60px" decoration-danger="waiting_days &gt; 7" decoration-warning="waiting_days &gt; 4"/>
                 <field name="inspection_result" widget="badge"
                        decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                 <field name="inspection_failed" column_invisible="1"/>

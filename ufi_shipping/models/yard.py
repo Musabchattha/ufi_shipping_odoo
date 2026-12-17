@@ -63,6 +63,9 @@ class UfiYardStay(models.Model):
             rec.write(vals)
             rec._set_parking_terms()
             rec.vehicle_id._advance_to("in_yard")
+            # the car is here: other lines that still expect it (made twice, or by another trip) are closed
+            self.search([("vehicle_id", "=", rec.vehicle_id.id), ("state", "=", "expected"),
+                         ("id", "!=", rec.id)]).action_cancel()
             if rec.source_trip_id:
                 rec.source_trip_id._check_arrived()
 

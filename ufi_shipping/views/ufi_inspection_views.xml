@@ -14,9 +14,9 @@
                 <field name="result" widget="badge" decoration-success="result == 'passed'" decoration-danger="result == 'failed'" decoration-info="result == 'pending'"/>
                 <field name="follow_up" widget="badge" optional="show" invisible="result != 'failed'"
                        decoration-danger="follow_up == 'repair'" decoration-warning="follow_up in ('repairing', 'reinspect')" decoration-info="follow_up == 'booked'"/>
-                <field name="vendor_fee" sum="Total"/>
+                <field name="vendor_fee" string="Their fee" sum="Total"/>
                 <field name="customer_price" string="Price" sum="Total"/>
-                <field name="vendor_billed" widget="boolean_toggle" readonly="1"/>
+                <field name="vendor_billed" string="Vendor bill" widget="boolean_toggle" readonly="1"/>
                 <field name="invoiced" widget="boolean_toggle" readonly="1"/>
             </list>
         </field>
@@ -160,8 +160,8 @@
                 <field name="partner_id"/>
                 <field name="name"/>
                 <field name="workshop_id"/>
-                <field name="price" sum="Total"/>
-                <field name="expected_cost" sum="Total"/>
+                <field name="price" string="Price" sum="Total"/>
+                <field name="expected_cost" string="Cost" sum="Total"/>
                 <field name="state" widget="badge" decoration-info="state == 'draft'" decoration-warning="state == 'in_progress'" decoration-success="state == 'done'"/>
             </list>
         </field>

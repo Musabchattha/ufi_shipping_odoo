@@ -58,12 +58,12 @@ class UfiHouseBl(models.Model):
     release_date = fields.Date(readonly=True, copy=False)
     released_early_by = fields.Many2one("res.users", "Early release approved by", readonly=True, copy=False)
 
-    invoice_ids = fields.Many2many("account.move", string="Customer invoices", compute="_compute_payment")
-    amount_due = fields.Monetary("Still to pay", compute="_compute_payment", currency_field="currency_id")
-    to_invoice_amount = fields.Monetary("Waiting to be invoiced", compute="_compute_payment",
+    invoice_ids = fields.Many2many("account.move", string="Customer invoices", compute="_compute_payment", compute_sudo=True)
+    amount_due = fields.Monetary("Still to pay", compute="_compute_payment", compute_sudo=True, currency_field="currency_id")
+    to_invoice_amount = fields.Monetary("Waiting to be invoiced", compute="_compute_payment", compute_sudo=True,
                                         currency_field="currency_id")
-    paid = fields.Boolean("Fully paid", compute="_compute_payment")
-    next_step = fields.Char(compute="_compute_payment")
+    paid = fields.Boolean("Fully paid", compute="_compute_payment", compute_sudo=True)
+    next_step = fields.Char(compute="_compute_payment", compute_sudo=True)
     company_id = fields.Many2one(related="master_id.company_id", store=True)
     currency_id = fields.Many2one(related="company_id.currency_id")
 

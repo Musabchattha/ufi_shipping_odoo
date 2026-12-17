@@ -215,6 +215,7 @@ class UfiVehicle(models.Model):
 
     def action_close(self):
         self._advance_to("closed")
+        self.yard_stay_ids.action_cancel()  # nobody waits at the gate for a car that has arrived abroad
 
     def action_open_journey(self):
         """Full history of the car (P2.9): pickup, yard, inspection, vanning, B/L, invoice, payment."""

@@ -19,7 +19,7 @@
                 <field name="quantity" optional="hide"/>
                 <field name="price_unit" optional="hide"/>
                 <field name="amount" sum="Total"/>
-                <field name="age_days" optional="show" decoration-danger="age_days &gt; 30" decoration-warning="age_days &gt; 14"/>
+                <field name="age_days" string="Days" width="60px" optional="show" decoration-danger="age_days &gt; 30" decoration-warning="age_days &gt; 14"/>
                 <field name="state" widget="badge" decoration-warning="state == 'to_invoice'" decoration-success="state == 'invoiced'"/>
                 <field name="invoice_id" optional="show"/>
             </list>

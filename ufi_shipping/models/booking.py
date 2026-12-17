@@ -256,6 +256,7 @@ class UfiBooking(models.Model):
         return self.env["ufi.trip"].create({
             "trip_type": "drayage", "booking_id": self.id,
             "date_start": now, "date_end": now + timedelta(hours=4),
+            "customer_charge": self.env["ufi.charge"]._usual_price("drayage") if "2_loaded" in leg_types else 0,
             "leg_ids": [(0, 0, dict(self._drayage_leg_vals(leg_type, container), sequence=10 * i))
                         for i, leg_type in enumerate(leg_types, 1)],
         })
@@ -350,7 +351,7 @@ class UfiBooking(models.Model):
 
     def _customer_invoices(self):
         self.ensure_one()
-        moves = self.charge_ids.invoice_id | self.move_line_ids.move_id
+        moves = self.sudo().charge_ids.invoice_id | self.sudo().move_line_ids.move_id
         return moves.filtered(lambda m: m.move_type == "out_invoice" and m.state == "posted")
 
     def action_release_bl(self):
@@ -488,8 +489,9 @@ class UfiBooking(models.Model):
 
     def _release_wip(self, moves=None):
         """Move each loaded car's share from WIP to cost: freight to the freight cost account, drayage to the
-        drayage cost account. With `moves` (a bill confirmed after closing) only that bill is shared out."""
-        for rec in self:
+        drayage cost account. With `moves` (a bill confirmed after closing) only that bill is shared out.
+        The app makes these entries itself, so whoever closes the container needs no accounting rights."""
+        for rec in self.sudo():
             if not rec._wip_accounts_ok():
                 rec.message_post(body="WIP accounts are not set in Configuration, so no WIP release entry was made.")
                 continue
@@ -522,7 +524,7 @@ class UfiBooking(models.Model):
                 released += per_place
             if not lines:
                 continue
-            move = self.env["account.move"].create({
+            move = rec.env["account.move"].create({
                 "move_type": "entry", "journal_id": c.ufi_wip_journal_id.id, "ref": f"{rec.name} WIP release",
                 "line_ids": lines})
             move.action_post()
@@ -543,14 +545,14 @@ class UfiBooking(models.Model):
         return self._drayage_expense_account() if self else self.env["account.account"]
 
     def _book_unused_space(self, reason="Unused container space"):
-        for rec in self:
+        for rec in self.sudo():  # an entry of the app itself, see _release_wip
             c = rec.company_id
             if not rec._wip_accounts_ok() or not c.ufi_unrecovered_account_id:
                 continue
             balance = rec.wip_balance
             if rec.currency_id.is_zero(balance):
                 continue
-            move = self.env["account.move"].create({
+            move = rec.env["account.move"].create({
                 "move_type": "entry", "journal_id": c.ufi_wip_journal_id.id, "ref": f"{rec.name} {reason}",
                 "line_ids": [
                     (0, 0, {"name": f"{rec.name} {reason}", "account_id": c.ufi_unrecovered_account_id.id,
@@ -602,8 +604,10 @@ class UfiBookingCustomer(models.Model):
                             required=True, default="per_car")
     freight_price = fields.Monetary("Freight price", currency_field="currency_id", required=True,
                                     help="Per container for whole container, per car for per car. RoRo: per car.")
-    vanning_price = fields.Monetary("Vanning price", currency_field="currency_id")
-    doc_fee = fields.Monetary("Documentation fee", currency_field="currency_id")
+    vanning_price = fields.Monetary("Vanning price", currency_field="currency_id",
+                                    default=lambda self: self.env["ufi.charge"]._usual_price("vanning"))
+    doc_fee = fields.Monetary("Documentation fee", currency_field="currency_id",
+                              default=lambda self: self.env["ufi.charge"]._usual_price("doc_fee"))
     car_count = fields.Integer(compute="_compute_car_count")
     charges_created = fields.Boolean(readonly=True, copy=False)
     currency_id = fields.Many2one(related="booking_id.currency_id")

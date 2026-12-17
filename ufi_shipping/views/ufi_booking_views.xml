@@ -375,7 +375,7 @@
                                 </group>
                             </group>
                         </page>
-                        <page string="Customers" name="customers">
+                        <page string="Customers" name="customers" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_yard,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <field name="customer_line_ids">
                                 <list editable="bottom">
                                     <field name="currency_id" column_invisible="1"/>
@@ -463,7 +463,7 @@
                                 </list>
                             </field>
                         </page>
-                        <page string="Invoicing and costs" name="billing">
+                        <page string="Invoicing and costs" name="billing" groups="ufi_shipping.group_ufi_sales,ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
                             <field name="charge_ids" readonly="1">
                                 <list>
                                     <field name="currency_id" column_invisible="1"/>
@@ -476,7 +476,7 @@
                                     <field name="invoice_id"/>
                                 </list>
                             </field>
-                            <field name="wip_move_ids" readonly="1"/>
+                            <field name="wip_move_ids" readonly="1" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management"/>
                         </page>
                     </notebook>
                 </sheet>
@@ -489,7 +489,7 @@
         <field name="name">ufi.booking.kanban</field>
         <field name="model">ufi.booking</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban">
+            <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban" records_draggable="0" group_create="0">
                 <field name="booking_type"/>
                 <field name="state"/>
                 <field name="loaded_count"/>
