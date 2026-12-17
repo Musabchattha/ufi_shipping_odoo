@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS statements (
     imported INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, error TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS aliases (text TEXT PRIMARY KEY, partner_id INTEGER, partner_name TEXT, source TEXT);
 CREATE TABLE IF NOT EXISTS account_memory (text TEXT PRIMARY KEY, account_id INTEGER);
+CREATE TABLE IF NOT EXISTS ledgers (id INTEGER PRIMARY KEY, file_id INTEGER, part INTEGER, data TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at TEXT, action TEXT, detail TEXT);
 """
 

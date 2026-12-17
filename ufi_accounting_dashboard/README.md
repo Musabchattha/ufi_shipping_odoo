@@ -37,6 +37,15 @@ Red items block the entry. Yellow items need you to tick “I have checked the w
 - Everything is checked again in Odoo just before the match is saved.
 - The dashboard remembers which contact a bank name belongs to and which account you used for a bank text.
 
+**Manual ledgers (Ledger check)**
+- Upload the Japan team's customer or supplier ledgers (Excel, CSV or PDF; one file may hold several).
+- First it checks the ledger itself: opening + charges − payments = closing, and the running balance on every line
+  (this is how errors such as a ¥721,000 that should be ¥721,700 show up).
+- Then it compares it with the contact's receivable (customer) or payable (supplier) lines in Odoo: the balance at the
+  end of the period, and every line, in four groups: matched, in the ledger but not in Odoo, in Odoo but not in the
+  ledger, and same document with a different amount (including payments short by a bank fee).
+- It says whether the lines fully explain the balance difference, and gives an Excel file of the result.
+
 Files are tidied into `data/files/<year-month>/<type>/<date>_<contact>_<number>.pdf`, and each PDF is attached to its
 bill in Odoo. Every action is written to the **Activity log**.
 
@@ -80,7 +89,9 @@ The keys are stored encrypted on the server and are never shown again in the das
    Fix anything red, tick the warnings box if there are yellow items, then press **Post in Odoo**.
    You can also tick several on the list and press **Post in Odoo** once.
 3. **Bank statements**: open the new statement. If all checks are green, press **Send to Odoo**.
-4. **Match bank lines**: green suggestions are already ticked. Look at the yellow and red ones, tick the right ones,
+4. **Ledger check**: upload a manual ledger, check the Odoo contact is right, and read the four groups.
+   Press **Download Excel** to send the differences to the Japan team.
+5. **Match bank lines**: green suggestions are already ticked. Look at the yellow and red ones, tick the right ones,
    and press **Match ticked lines in Odoo**. Lines with no match are usually missing invoices: add them in Odoo and refresh.
 
 If the AI gets something wrong again and again (for example the account for one vendor), add one plain sentence to

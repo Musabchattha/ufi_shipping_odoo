@@ -53,3 +53,5 @@ body.login{align-items:center;justify-content:center}.loginbox{width:340px}
 code{font-size:12px;word-break:break-all}.wide{width:100%}
 .row.tight{gap:6px;align-items:center;flex-wrap:nowrap;margin:4px 0}.row.tight input[type=checkbox]{width:auto}.bookacc{max-width:320px}
 .btn[disabled]{opacity:.45;cursor:not-allowed}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}@media(max-width:1100px){.grid3{grid-template-columns:1fr}}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:16px}.kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 14px}.kpi b{display:block;font-size:20px}.kpi.bad b{color:var(--red)}.kpi.good b{color:var(--green)}

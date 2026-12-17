@@ -13,12 +13,12 @@ import traceback
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, store
+from . import ai, bank, bills, ledgers, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -45,7 +45,7 @@ def worker():
             f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
             if f:
                 store.ex("UPDATE files SET status='reading' WHERE id=?", (fid,))
-                (bank.process_file if f["kind"] == "statement" else bills.process_file)(fid)
+                {"statement": bank.process_file, "ledger": ledgers.process_file}.get(f["kind"], bills.process_file)(fid)
         except Exception:
             store.ex("UPDATE files SET status='error', error=? WHERE id=?", (traceback.format_exc()[-800:], fid))
         finally:
@@ -214,6 +214,7 @@ async def file_action(request: Request, fid: int):
         else:
             store.ex("DELETE FROM documents WHERE file_id=?", (fid,))
             store.ex("DELETE FROM statements WHERE file_id=?", (fid,))
+            store.ex("DELETE FROM ledgers WHERE file_id=?", (fid,))
             store.ex("DELETE FROM files WHERE id=?", (fid,))
             if f["path"] and os.path.exists(f["path"]):
                 os.remove(f["path"])
@@ -502,6 +503,77 @@ async def match_do(request: Request):
     flash(request, f"{done} bank line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
           "warn" if failed else "ok")
     return RedirectResponse(f"/match?journal_id={journal_id}", 303)
+
+
+# -- manual ledgers ---------------------------------------------------------------
+@app.get("/ledgers", response_class=HTMLResponse)
+def ledgers_list(request: Request):
+    rows = store.q("SELECT l.*, f.filename FROM ledgers l JOIN files f ON f.id=l.file_id ORDER BY l.id DESC")
+    try:
+        rd = ref_data()
+    except Exception:
+        rd = None
+    for r in rows:
+        r["d"] = store.jload(r["data"], {})
+        r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None)
+    return render(request, "ledgers.html", rows=rows)
+
+
+def _ledger(lid):
+    row = store.q1("SELECT * FROM ledgers WHERE id=?", (lid,))
+    return row, (store.jload(row["data"], {}) if row else None)
+
+
+@app.get("/ledgers/{lid}", response_class=HTMLResponse)
+def ledger_page(request: Request, lid: int):
+    row, lg = _ledger(lid)
+    if not row:
+        return RedirectResponse("/ledgers", 303)
+    try:
+        rd = ref_data()
+    except Exception as e:
+        flash(request, f"Cannot reach Odoo: {e}", "error")
+        return RedirectResponse("/settings", 303)
+    res, error = None, None
+    if lg.get("partner_id"):
+        try:
+            res = ledgers.compare(lg)
+        except Exception as e:
+            error = str(e)
+    f = store.q1("SELECT * FROM files WHERE id=?", (row["file_id"],))
+    return render(request, "ledger.html", row=row, lg=lg, rd=rd, res=res, error=error, f=f,
+                  own=ledgers.own_checks(lg), odoo_url=store.get_setting("odoo_url").rstrip("/"))
+
+
+@app.post("/ledgers/{lid}")
+async def ledger_save(request: Request, lid: int):
+    form = await request.form(max_fields=50000, max_files=300)
+    row, lg = _ledger(lid)
+    if not row:
+        return RedirectResponse("/ledgers", 303)
+    pid = form.get("partner_id") or ""
+    lg["partner_id"] = int(pid) if pid.isdigit() else None
+    lg["side"] = form.get("side") or lg.get("side") or "customer"
+    for k in ("period_start", "period_end"):
+        lg[k] = (form.get(k) or "").strip() or None
+    for k in ("opening_balance", "closing_balance"):
+        lg[k] = _num(form.get(k), None) if (form.get(k) or "").strip() else None
+    store.ex("UPDATE ledgers SET data=?, updated_at=? WHERE id=?", (store.jdump(lg), store.now(), lid))
+    flash(request, "Saved. The comparison below uses the latest figures from Odoo.")
+    return RedirectResponse(f"/ledgers/{lid}", 303)
+
+
+@app.get("/ledgers/{lid}/excel")
+def ledger_xlsx(lid: int):
+    row, lg = _ledger(lid)
+    if not row or not lg.get("partner_id"):
+        return HTMLResponse("Pick the contact first.", 400)
+    rd = ref_data()
+    name = rd["partner_by_id"].get(lg["partner_id"], {}).get("name", "ledger")
+    data = ledgers.to_xlsx(lg, ledgers.compare(lg), name)
+    fn = f"Ledger_check_{bills._safe(name)}_{lg.get('period_end') or ''}.xlsx"
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
 
 # -- settings ---------------------------------------------------------------------

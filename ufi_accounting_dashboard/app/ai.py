@@ -74,6 +74,27 @@ STATEMENT_SCHEMA = _obj({
     "warnings": {"type": "array", "items": _s()},
 })
 
+LEDGER_SCHEMA = _obj({
+    "ledgers": {"type": "array", "items": _obj({
+        "party_printed_name": _s(True),
+        "party_match": _s(True),
+        "side": {"type": "string", "enum": ["customer", "vendor"]},
+        "period_start": _s(True),
+        "period_end": _s(True),
+        "opening_balance": _n(True),
+        "closing_balance": _n(True),
+        "lines": {"type": "array", "items": _obj({
+            "date": _s(True),
+            "ref": _s(True),
+            "description": _s(),
+            "charge": _n(True),
+            "payment": _n(True),
+            "balance": _n(True),
+        })},
+        "warnings": {"type": "array", "items": _s()},
+    })},
+})
+
 ALIAS_SCHEMA = _obj({
     "matches": {"type": "array", "items": _obj({
         "text": _s(),
@@ -199,3 +220,20 @@ def guess_partners(api_key, model, texts: list[str], partners: list[str]) -> dic
     content = [{"type": "input_text", "text": "DESCRIPTIONS:\n" + "\n".join(texts)}]
     out = _call(api_key, model, system, content, ALIAS_SCHEMA, "aliases")
     return {m["text"]: m for m in out.get("matches", [])}
+
+
+def read_ledgers(api_key, model, partners, data, filename, mime) -> dict:
+    system = (
+        "You read manual customer or supplier ledgers (account statements) kept by UFI Shipping's Japan team, in "
+        "Excel, CSV or PDF. A file may hold several ledgers (one per sheet or per company): return each one separately. "
+        "For each ledger say whose it is (party_match copied exactly from CONTACTS, or null) and whether that party is a "
+        "customer (owes UFI money) or a vendor (UFI owes them). Return EVERY line in order, nothing skipped or merged. "
+        "charge = amount that increases what is owed (an invoice or bill, 請求/売上/仕入); payment = amount that reduces "
+        "it (money received or paid, 入金/支払, or a credit note). Fill one, the other null. ref = the invoice or "
+        "document number if shown. balance = running balance printed on the line, or null. opening_balance = balance "
+        "brought forward before the first line (0 if none shown); closing_balance = last balance shown. Dates "
+        "YYYY-MM-DD. Copy amounts exactly; never invent numbers; note anything unreadable in warnings.\n\nCONTACTS:\n"
+        + "\n".join(p["name"] for p in partners)
+    )
+    content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the ledgers."}]
+    return _call(api_key, model, system, content, LEDGER_SCHEMA, "ledgers")

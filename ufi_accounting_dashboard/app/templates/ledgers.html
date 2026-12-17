@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Ledger check{% endblock %}
+{% block body %}
+<h1>Ledger check</h1>
+<p class="muted">Upload the Japan team's manual ledgers on the <a href="/">Upload</a> page. Each customer or supplier ledger is compared with Odoo: the balance at the end of the period, and every line (matched, missing in Odoo, missing in the ledger, or different amount).</p>
+<table class="list">
+<tr><th>#</th><th>File</th><th>Name in ledger</th><th>Contact in Odoo</th><th>Side</th><th>Period</th><th class="num">Lines</th><th class="num">Closing balance</th></tr>
+{% for r in rows %}
+<tr><td><a href="/ledgers/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.filename }}</td>
+<td><a href="/ledgers/{{ r.id }}">{{ r.d.party_printed_name or '—' }}</a></td>
+<td>{% if r.partner %}{{ r.partner }}{% else %}<span class="tag red">pick contact</span>{% endif %}</td>
+<td>{{ r.d.side }}</td><td class="nowrap">{{ r.d.period_start or '' }} → {{ r.d.period_end or '' }}</td>
+<td class="num">{{ r.d.lines|length }}</td><td class="num">{{ r.d.closing_balance|yen }}</td></tr>
+{% else %}<tr><td colspan="8" class="muted">No ledgers yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

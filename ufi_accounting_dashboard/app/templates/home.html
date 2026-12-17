@@ -2,7 +2,7 @@
 {% block body %}
 <h1>Upload documents</h1>
 {% if not configured %}<div class="flash warn">First open <a href="/settings">Settings</a> and add the Odoo address, the Odoo API key and the OpenAI key.</div>{% endif %}
-<div class="grid2">
+<div class="grid3">
 <form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="bill">
   <h2>Bills, receipts &amp; invoices</h2>
   <p class="muted">PDF or photo. One file may hold several bills; each becomes its own entry.</p>
@@ -11,10 +11,18 @@
     <span>Drop files here or click to choose</span></label>
   <button class="btn primary">Upload and read</button>
 </form>
-<form method="post" action="/upload" enctype="multipart/form-data" class="card drop">
+<form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="statement">
   <h2>Bank statements</h2>
   <p class="muted">PDF, CSV or Excel from the bank. The balances are checked line by line.</p>
   <input type="hidden" name="kind" value="statement">
+  <label class="dropzone"><input type="file" name="files" multiple accept=".pdf,.csv,.xlsx,.xlsm,.txt,.png,.jpg,.jpeg" required>
+    <span>Drop files here or click to choose</span></label>
+  <button class="btn primary">Upload and read</button>
+</form>
+<form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="ledger">
+  <h2>Manual ledgers</h2>
+  <p class="muted">Customer or supplier ledgers from the Japan team (Excel, CSV or PDF). Each one is compared with Odoo by balance and line by line.</p>
+  <input type="hidden" name="kind" value="ledger">
   <label class="dropzone"><input type="file" name="files" multiple accept=".pdf,.csv,.xlsx,.xlsm,.txt,.png,.jpg,.jpeg" required>
     <span>Drop files here or click to choose</span></label>
   <button class="btn primary">Upload and read</button>
@@ -29,6 +37,7 @@
     <li><b>You check.</b> Anything red or yellow waits for you. Green items go to Odoo as <i>drafts</i>.</li>
     <li><b>Post.</b> You press Post (one by one, or several at once). Nothing is posted without your click unless you turn on auto-post in Settings.</li>
     <li><b>Bank.</b> Upload the statement, send it to Odoo, then match each bank line to its invoices and bills.</li>
+    <li><b>Ledgers.</b> Upload a manual ledger to see whether it agrees with Odoo, and exactly which lines are missing on either side.</li>
   </ol>
 </div>
 
@@ -37,12 +46,12 @@
 <tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th></th></tr>
 {% for f in files %}
 <tr><td><a href="/files/{{ f.id }}/raw" target="_blank">{{ f.filename }}</a></td>
-<td>{{ 'Bank statement' if f.kind == 'statement' else 'Bills' }}</td><td>{{ f.created_at }}</td>
+<td>{{ {'statement': 'Bank statement', 'ledger': 'Manual ledger'}.get(f.kind, 'Bills') }}</td><td>{{ f.created_at }}</td>
 <td>{% if f.status == 'error' %}<span class="tag red">Problem</span> <small>{{ f.error }}</small>
 {% elif f.status in ('queued','reading') %}<span class="tag blue">Reading…</span>
 {% else %}<span class="tag green">Read</span>{% endif %}</td>
 <td class="nowrap">
-{% if f.status == 'done' %}<a class="btn small" href="{{ '/statements' if f.kind == 'statement' else '/documents?status=' }}">Open</a>{% endif %}
+{% if f.status == 'done' %}<a class="btn small" href="{{ {'statement': '/statements', 'ledger': '/ledgers'}.get(f.kind, '/documents?status=') }}">Open</a>{% endif %}
 {% if f.status == 'error' %}<form method="post" action="/files/{{ f.id }}" class="inline"><button name="action" value="retry" class="btn small">Try again</button></form>{% endif %}
 <form method="post" action="/files/{{ f.id }}" class="inline" onsubmit="return confirm('Delete this upload? Nothing in Odoo is changed.')"><button name="action" value="delete" class="btn small ghost">Delete</button></form>
 </td></tr>
