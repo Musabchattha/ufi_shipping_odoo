@@ -93,6 +93,8 @@ class UfiBooking(models.Model):
         for vals in vals_list:
             if vals.get("name", "New") == "New":
                 vals["name"] = self.env["ir.sequence"].next_by_code("ufi.booking") or "New"
+            if vals.get("booking_type") == "roro":
+                vals["container_count"] = 0
         return super().create(vals_list)
 
     def write(self, vals):
@@ -289,7 +291,8 @@ class UfiBooking(models.Model):
     def action_scan(self):
         self.ensure_one()
         return {
-            "type": "ir.actions.act_window", "res_model": "ufi.vanning.scan", "view_mode": "form",
+            "type": "ir.actions.act_window", "name": f"Scan cars into {self.name}", "res_model": "ufi.vanning.scan",
+            "view_mode": "form",
             "target": "new", "context": {"default_booking_id": self.id},
         }
 
@@ -326,7 +329,9 @@ class UfiBooking(models.Model):
             for trip in rec.drayage_leg_ids.trip_id.filtered(
                     lambda t: t.state == "done" and t.drayage_pattern == "combined" and t.empty_booking_id == rec):
                 trip._charge_drayage(rec, trip.empty_customer_charge, "1_empty")
-            rec._notify_customers(f"Your cars were loaded on booking {rec.name} (container {rec.container_number or '-'}).")
+            where = f" (container {rec.container_number})" if rec.container_number else ""
+            what = "handed in at the RoRo terminal for" if rec.booking_type == "roro" else "loaded on"
+            rec._notify_customers(f"Your cars were {what} booking {rec.name}{where}.")
 
     bl_issued = fields.Boolean("Master B/L received", copy=False, tracking=True)
 
@@ -558,7 +563,7 @@ class UfiBooking(models.Model):
             move.action_post()
             rec.wip_move_ids = [(4, move.id)]
             rec.invalidate_recordset(["wip_balance", "revenue", "cost", "profit"])
-            rec.message_post(body=f"{reason}: {balance} moved from WIP to {c.ufi_unrecovered_account_id.display_name}.")
+            rec.message_post(body=f"{reason}: {balance:,.0f} moved from WIP to {c.ufi_unrecovered_account_id.display_name}.")
 
     # ------------------------------------------------------------------
     def _notify_customers(self, text):
@@ -613,7 +618,7 @@ class UfiBookingCustomer(models.Model):
     def _check_line(self):
         for rec in self:
             if rec.freight_price <= 0:
-                raise ValidationError("A customer cannot be assigned to a booking at a freight price of 0 (P1.2).")
+                raise ValidationError("A customer cannot be assigned to a booking at a freight price of 0.")
             lines = rec.booking_id.customer_line_ids
             if rec.booking_id.booking_type == "container" and len(lines) > 1 and "whole" in lines.mapped("mode"):
                 raise ValidationError("A whole-container booking has only one customer. "

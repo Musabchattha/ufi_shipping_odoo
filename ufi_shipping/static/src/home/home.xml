@@ -5,12 +5,12 @@
             <div class="container-fluid py-4 px-4" t-if="state.data">
                 <div class="o_ufi_home_head d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
                     <div>
-                        <div class="small text-primary">UFI Shipping / Main menu</div>
+                        <div class="small text-primary">UFI Shipping</div>
                         <h2 class="mb-0">Hello, <t t-esc="state.data.user"/></h2>
-                        <div class="text-muted small"><t t-esc="state.data.company"/> · pick an area to start</div>
+                        <div class="text-muted small"><t t-esc="state.data.company"/></div>
                     </div>
                     <form t-if="state.data.can_search_cars" class="o_ufi_home_search d-flex" t-on-submit="findCar">
-                        <input class="form-control" placeholder="Find a car by chassis number" t-model="state.chassis"/>
+                        <input class="form-control" placeholder="Find a car: chassis, lot or customer" t-model="state.chassis"/>
                         <button class="btn btn-primary ms-2" type="submit"><i class="fa fa-search" title="Search"/></button>
                     </form>
                 </div>
@@ -20,9 +20,9 @@
                     <div t-if="!state.data.todo.length" class="o_ufi_home_todo_empty text-muted"><i class="fa fa-check-circle text-success me-1"/>Nothing is waiting. Start something new below.</div>
                     <div t-else="" class="o_ufi_home_todo">
                         <button t-foreach="state.data.todo" t-as="item" t-key="item.key" class="o_ufi_home_todo_item"
-                                t-on-click="() => this.actionService.doAction(item.action)">
+                                t-on-click="() => this.start(item.action)">
                             <span class="o_ufi_home_todo_count" t-esc="item.count"/>
-                            <i t-att-class="'fa ' + item.icon + ' text-primary'" title="Task"/>
+                            <i t-att-class="'fa fa-fw ' + item.icon + ' text-primary'" title="Task"/>
                             <span class="flex-grow-1 text-start">
                                 <span class="fw-bold d-block" t-esc="item.text"/>
                                 <span class="small text-muted" t-esc="item.hint"/>
@@ -37,8 +37,8 @@
                     <h5 class="o_ufi_home_section"><i class="fa fa-play-circle me-2 text-primary"/>Start here</h5>
                     <div class="o_ufi_home_starts">
                         <button t-foreach="state.data.starts" t-as="start" t-key="start.label"
-                                class="o_ufi_home_start" t-on-click="() => this.actionService.doAction(start.action)">
-                            <i t-att-class="'fa ' + start.icon" title="Start"/>
+                                class="o_ufi_home_start" t-on-click="() => this.start(start.action)">
+                            <i t-att-class="'fa fa-fw ' + start.icon" title="Start"/>
                             <span>
                                 <span class="o_ufi_home_start_label" t-esc="start.label"/>
                                 <span class="o_ufi_home_start_text" t-esc="start.text"/>
@@ -53,7 +53,7 @@
                         <small class="text-muted fw-normal ms-2">click a step to see its cars</small></h5>
                     <ol class="o_ufi_home_steps list-unstyled">
                         <li t-foreach="state.data.steps" t-as="step" t-key="step.n">
-                            <button class="o_ufi_home_step" t-on-click="() => this.actionService.doAction(step.action)">
+                            <button class="o_ufi_home_step" t-on-click="() => this.start(step.action)">
                                 <span class="o_ufi_home_step_n" t-esc="step.n"/>
                                 <span class="o_ufi_home_step_label" t-esc="step.label"/>
                                 <span class="o_ufi_home_step_who" t-esc="step.who"/>
@@ -80,6 +80,7 @@
                         </button>
                         <ul class="list-unstyled mb-0">
                             <li t-foreach="area.items" t-as="item" t-key="item.id">
+                                <div t-if="item.group and (item_first or area.items[item_index - 1].group !== item.group)" class="o_ufi_home_group" t-esc="item.group"/>
                                 <button class="o_ufi_home_link" t-on-click="() => this.open(item)">
                                     <span t-esc="item.name"/>
                                     <span t-if="item.count !== null and item.count !== false"

@@ -5,6 +5,7 @@
         <field name="model">ufi.charge</field>
         <field name="arch" type="xml">
             <list decoration-muted="state != 'to_invoice'" decoration-danger="state == 'to_invoice' and age_days &gt; 30" sample="1">
+                <field name="currency_id" column_invisible="1"/>
                 <header>
                     <button name="action_create_invoices" type="object" string="Create invoices" class="btn-primary"/>
                 </header>
@@ -29,6 +30,7 @@
         <field name="model">ufi.charge</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_create_invoices" type="object" string="Create invoice" class="btn-primary" invisible="state != 'to_invoice'"/>
                     <button name="action_cancel" type="object" string="Cancel line" invisible="state != 'to_invoice'"/>

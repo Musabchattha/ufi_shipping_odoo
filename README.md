@@ -27,6 +27,17 @@ See "Six menus (version 1.9)" below for what is in each menu.
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, Configuration) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### Car lists, port receipts and an easier booking (version 1.11)
+
+* **Paste a list of cars** (Cars & Parking): paste the list as it is written in the chat group. The app reads chassis, model, arrival date and customer, shows what it understood, and makes the cars in one press.
+* **Port receipt** on each container move: container and seal number, weight, gate time, terminal and a photo. The check digit of the container number is tested, so a typing mistake is seen at once.
+* **Loading list** of a container as text with a Copy button, ready to paste back into the chat group.
+* **Hybrid and electric cars** are recognised by chassis code. The booking warns until **Declaration sent** is pressed.
+* **Booking screen:** only the step to do now is open, the others are one line. The carrier bill is marked "When their invoice arrives" and never blocks loading.
+* **Drayage trips finish by themselves** when all their container moves are recorded, also when that was done on the booking. A drayage price typed later is still billed.
+* New trips get a planned end four hours after the start, a new inspection starts with the company used last, and an expected car that never comes can be taken off the list with **Not coming**.
+* On a phone, container moves show as cards with **Port receipt** and **Done** buttons.
+
 ### Master B/L and customer B/Ls (version 1.10)
 
 * **Master B/L** (Containers > Master B/Ls): the one the shipping line gives UFI. Type its number in step 5 of the booking and press **Master B/L received**. It can cover several containers.
@@ -161,7 +172,7 @@ If the carrier bill is confirmed after the container was closed or sailed, its c
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passed 33 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passes 46 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, and a booking with several containers.
 
 The same tests run on GitHub after every change (Actions tab).

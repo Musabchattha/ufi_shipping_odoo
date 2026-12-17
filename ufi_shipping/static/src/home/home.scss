@@ -63,7 +63,17 @@
         line-height: 1.3;
     }
 
+    .o_ufi_home_group {
+        padding: 8px 8px 2px;
+        font-size: .72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: .04em;
+        color: var(--bs-secondary-color, #6c757d);
+    }
+
     .o_ufi_home_link {
+        .badge { flex: 0 0 auto; max-width: none; }
         display: flex;
         align-items: center;
         gap: 8px;
@@ -96,7 +106,7 @@
 
     .o_ufi_home_starts {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
         gap: 10px;
     }
 

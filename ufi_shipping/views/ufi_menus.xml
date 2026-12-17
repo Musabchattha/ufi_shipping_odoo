@@ -91,6 +91,8 @@
     <menuitem id="menu_ufi_parking" name="Cars &amp; Parking" parent="menu_ufi_root" sequence="5"/>
     <menuitem id="menu_ufi_yard_checkin" name="Gate check-in" parent="menu_ufi_parking" sequence="1" action="action_ufi_yard_checkin"
               groups="group_ufi_yard,group_ufi_management"/>
+    <menuitem id="menu_ufi_yard_paste" name="Paste a list of cars" parent="menu_ufi_parking" sequence="1" action="action_ufi_car_paste"
+              groups="group_ufi_sales,group_ufi_operations,group_ufi_yard"/>
     <menuitem id="menu_ufi_yard_expected" name="Expected arrivals" parent="menu_ufi_parking" sequence="2" action="action_ufi_yard_expected"
               groups="group_ufi_yard,group_ufi_management"/>
     <menuitem id="menu_ufi_yard_parked" name="Cars in the yard" parent="menu_ufi_parking" sequence="3" action="action_ufi_yard_parked"

@@ -11,6 +11,8 @@
                 <field name="model_id"/>
                 <field name="year" optional="hide" options="{'enable_formatting': false}"/>
                 <field name="color" optional="hide"/>
+                <field name="fuel_type" optional="hide"/>
+                <field name="consignee_id" optional="hide"/>
                 <field name="state" widget="badge"
                        decoration-info="state in ('new', 'pickup')"
                        decoration-primary="state in ('in_yard',)"
@@ -42,6 +44,7 @@
         <field name="arch" type="xml">
             <kanban default_group_by="state" sample="1" quick_create="false" class="o_ufi_kanban"
                     highlight_color="color_index">
+                <field name="year"/>
                 <field name="inspection_failed"/>
                 <field name="inspection_result"/>
                 <field name="repair_open"/>
@@ -63,7 +66,7 @@
                                 <field name="chassis_number" class="fw-bold fs-6 font-monospace"/>
                                 <div class="text-muted small">
                                     <field name="model_id"/>
-                                    <t t-if="record.year.raw_value"> · <field name="year" options="{'enable_formatting': false}"/></t>
+                                    <t t-if="record.year.raw_value"> · <t t-esc="record.year.raw_value"/></t>
                                     <t t-if="record.color.raw_value"> · <field name="color"/></t>
                                 </div>
                             </div>
@@ -85,7 +88,7 @@
                         <div t-if="record.yard_slot.raw_value" class="small">
                             <i class="fa fa-th text-muted me-1" title="Yard slot"/><field name="yard_id"/> <field name="yard_slot"/>
                             <span t-att-class="'ms-1 badge ' + (record.waiting_days.raw_value &gt; 7 ? 'text-bg-danger' : (record.waiting_days.raw_value &gt; 4 ? 'text-bg-warning' : 'text-bg-light border'))">
-                                <t t-esc="record.waiting_days.raw_value"/> d
+                                <t t-esc="record.waiting_days.raw_value"/> days
                             </span>
                         </div>
                         <footer class="pt-2">
@@ -103,9 +106,10 @@
         <field name="model">ufi.vehicle</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_papers_ready" type="object" string="Export papers ready" class="btn-primary" icon="fa-file-text-o"
-                            invisible="state not in ('new', 'pickup', 'in_yard') or export_papers_ready or shipping_method != 'container'"
+                            invisible="not id or state not in ('new', 'pickup', 'in_yard') or export_papers_ready or shipping_method != 'container'"
                             help="Marks the papers ready. A car in the yard becomes Ready for vanning at the same time."/>
                     <button name="action_mark_ready" type="object" string="Ready for vanning" class="btn-primary"
                             invisible="state != 'in_yard' or shipping_method == 'container'"/>
@@ -143,7 +147,7 @@
                     <i class="fa fa-file-text-o" title="Note"/><span>Export papers are not ready yet. When they are, press <b>Export papers ready</b>.</span>
                 </div>
                 <sheet>
-                    <div class="oe_button_box" name="button_box">
+                    <div class="oe_button_box" name="button_box" invisible="not id">
                         <button name="action_ui_trips" type="object" class="oe_stat_button" icon="fa-truck">
                             <field name="trip_count" widget="statinfo" string="Trips"/>
                         </button>
@@ -200,10 +204,11 @@
                     <group>
                         <group string="Car and customer">
                             <field name="partner_id" widget="many2one_avatar"/>
+                            <field name="model_id" placeholder="e.g. Corolla"/>
                             <field name="make_id" options="{'no_create': True}"/>
-                            <field name="model_id"/>
                             <field name="year" options="{'enable_formatting': false}"/>
                             <field name="color"/>
+                            <field name="fuel_type"/>
                             <field name="purchase_status" widget="badge"/>
                             <field name="auction_house_id"/>
                             <field name="lot_number"/>
@@ -211,24 +216,26 @@
                         <group string="Shipping">
                             <field name="shipping_method" widget="radio" options="{'horizontal': true}"/>
                             <field name="destination_port_id"/>
-                            <field name="booking_id"/>
+                            <field name="booking_id" invisible="not id"/>
                             <field name="container_number" invisible="not container_number"/>
+                            <field name="consignee_id" placeholder="Same as customer"/>
                             <field name="house_bl_id" readonly="1" invisible="not house_bl_id"/>
                             <field name="master_bl_id" invisible="not master_bl_id"/>
                             <field name="bl_number" invisible="house_bl_id or not bl_number"/>
-                            <field name="weight_kg"/>
-                            <field name="volume_m3"/>
+                            <field name="weight_kg" invisible="not id"/>
+                            <field name="volume_m3" invisible="not id"/>
                             <field name="export_papers_ready" widget="boolean_toggle"/>
-                            <field name="export_cancel_done" widget="boolean_toggle"/>
+                            <field name="export_cancel_done" widget="boolean_toggle" invisible="not id"/>
                         </group>
-                        <group string="Yard">
+                        <group string="Yard" invisible="not id">
                             <field name="yard_id"/>
                             <field name="yard_slot"/>
                             <field name="checkin_date"/>
                             <label for="waiting_days" string="Days in yard"/>
                             <div><field name="waiting_days" class="oe_inline"/> days</div>
                         </group>
-                        <group string="Inspection and loading">
+                        <group string="Inspection and loading" invisible="not id">
+                            <field name="inspection_needed"/>
                             <field name="inspection_result" widget="badge"
                                    decoration-success="inspection_result == 'passed'"
                                    decoration-danger="inspection_result == 'failed'"/>
@@ -237,10 +244,11 @@
                             <field name="terminal_receipt" invisible="shipping_method != 'roro'"/>
                         </group>
                     </group>
-                    <notebook>
+                    <notebook invisible="not id">
                         <page string="Trips" name="trips">
                             <field name="trip_line_ids" readonly="1">
                                 <list>
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="trip_id"/>
                                     <field name="trip_type" widget="badge"/>
                                     <field name="from_location"/>
@@ -268,6 +276,7 @@
                         <page string="Inspection and repair" name="inspection">
                             <field name="inspection_ids" context="{'default_vehicle_id': id}">
                                 <list editable="bottom" decoration-danger="result == 'failed'" decoration-success="result == 'passed'">
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="attempt" string="Attempt" readonly="1"/>
                                     <field name="inspection_company_id"/>
                                     <field name="date"/>
@@ -280,6 +289,7 @@
                             <separator string="Repair jobs"/>
                             <field name="repair_ids" context="{'default_vehicle_id': id}">
                                 <list>
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="name"/>
                                     <field name="inspection_id" optional="show"/>
                                     <field name="workshop_id"/>
@@ -293,6 +303,7 @@
                               groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_operations">
                             <field name="charge_ids" readonly="1">
                                 <list decoration-muted="state != 'to_invoice'">
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="date"/>
                                     <field name="name"/>
                                     <field name="product_id"/>
@@ -400,12 +411,32 @@
         <field name="help" type="html"><p class="o_view_nocontent_smiling_face">Add the first customer car</p>
             <p>One board for the car's whole journey, from auction pickup to closed. The stage moves by itself.</p></field>
     </record>
+    <record id="ufi_vehicle_view_list_ready" model="ir.ui.view">
+        <field name="name">ufi.vehicle.list.ready</field>
+        <field name="model">ufi.vehicle</field>
+        <field name="priority">50</field>
+        <field name="arch" type="xml">
+            <list create="0" expand="1" decoration-danger="inspection_failed">
+                <field name="chassis_number" class="fw-bold"/>
+                <field name="model_id"/>
+                <field name="partner_id" optional="show"/>
+                <field name="destination_port_id" optional="show"/>
+                <field name="yard_slot"/>
+                <field name="waiting_days" string="Days in yard" decoration-danger="waiting_days &gt; 7" decoration-warning="waiting_days &gt; 4"/>
+                <field name="inspection_result" widget="badge"
+                       decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
+                <field name="inspection_failed" column_invisible="1"/>
+                <field name="export_papers_ready" widget="boolean_toggle" string="Papers"/>
+            </list>
+        </field>
+    </record>
     <record id="action_ufi_vehicle_ready" model="ir.actions.act_window">
         <field name="name">Ready for vanning</field>
         <field name="res_model">ufi.vehicle</field>
         <field name="view_mode">list,kanban,form</field>
+        <field name="view_id" ref="ufi_vehicle_view_list_ready"/>
         <field name="domain">[('state', 'in', ('in_yard', 'ready')), ('booking_id', '=', False)]</field>
-        <field name="context">{'search_default_group_port': 1, 'search_default_group_partner': 1}</field>
+        <field name="context">{'search_default_group_port': 1}</field>
         <field name="help" type="html"><p class="o_view_nocontent_smiling_face">No car is waiting for a container</p>
             <p>Cars in the yard that are not on a booking show here, by destination port and customer.</p></field>
     </record>

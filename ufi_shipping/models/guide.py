@@ -13,7 +13,7 @@ from odoo.exceptions import UserError
 
 STEPS = [
     (1, "Book the container", "fa-cube",
-     "Type the shipping line's booking number. One booking number can cover several containers. "
+     "Choose the shipping line and port, and type their booking number. One number can cover several containers. "
      "No customer or car is needed yet."),
     (2, "Carrier bill", "fa-file-text-o",
      "Record the shipping line's bill. Its cost waits in WIP (shipment costs in progress), not in cost yet."),
@@ -21,7 +21,7 @@ STEPS = [
      "Drayage: the truck brings each empty container from the depot to the yard."),
     (4, "Load the cars", "fa-car",
      "Add cars until the cut-off, scan each car into its container, type the container and seal numbers, "
-     "then close. Need more space? Add a container line below."),
+     "then close. Need more space? Press Add a container."),
     (5, "B/L and sail", "fa-ship",
      "When customs has cleared the export papers, type the shipping line's master B/L number and press "
      "Master B/L received. Each customer then gets a B/L for their own cars. "
@@ -41,7 +41,7 @@ RORO_TEXT = {
 }
 RORO_STEP3 = ("RoRo has no container. Drive the cars to the RoRo terminal and get a receipt for each.")
 STATUS_LABEL = {"done": "Done", "now": "Do this now", "todo": "Later", "skip": "Not needed",
-                "late": "Still to do"}
+                "late": "Still to do", "wait": "When their invoice arrives"}
 
 
 def _a(move, label=None):
@@ -72,18 +72,15 @@ class UfiBookingGuide(models.Model):
         self.ensure_one()
         bill = self._guide_bill()
         container = self.booking_type == "container"
-        invoices = self.sudo()._ui_moves().filtered(lambda m: m.move_type == "out_invoice") if self.id else []
-        drafts = invoices.filtered(lambda m: m.state == "draft") if invoices else []
         done = {
             1: self.state not in ("draft", "cancel"),
             2: bool(bill and bill.state == "posted"),
             3: self.all_empty_arrived,
             4: self.state in ("closed", "shipped", "done"),
-            5: self.state in ("shipped", "done"),
-            6: self.state == "done" or (self.state == "shipped" and self.bl_released
-                                        and not self.to_invoice_amount and not drafts),
+            5: self.state == "done" or (self.state == "shipped" and self.bl_issued),
+            6: self.state == "done",
         }
-        if not container or (done[4] and not done[3]):
+        if not container or (not done[3] and (done[4] or (self.container_count < 2 and self.loaded_count))):
             done[3] = None  # not needed (RoRo, or loaded without recording the empty container)
         last_done = max([n for n in done if done[n]] or [0])
         status = {}
@@ -93,6 +90,8 @@ class UfiBookingGuide(models.Model):
                 status[n] = "skip"
             elif done[n]:
                 status[n] = "done"
+            elif n == 2 and self.state in ("open", "vanning"):
+                status[n] = "wait"  # the shipping line's invoice comes in its own time; it does not stop the work
             elif n < last_done:
                 status[n] = "late"  # left behind: still to do, while later steps went ahead
             elif not current:
@@ -155,11 +154,11 @@ class UfiBookingGuide(models.Model):
     def _guide_head(self, n, title, icon, text, detail, money, st):
         num = Markup('<i class="fa fa-check"/>') if st == "done" else str(n)
         return Markup(
-            '<div class="o_ufi_ghead o_ufi_g_%(st)s">'
+            '<div class="o_ufi_ghead o_ufi_g_%(st)s" role="button" tabindex="0" title="Show or hide this step">'
             '<span class="o_ufi_gnum">%(num)s</span>'
             '<div class="o_ufi_gbody">'
             '<div class="o_ufi_gtitle"><i class="fa %(icon)s me-1"/>%(title)s '
-            '<span class="o_ufi_gpill">%(label)s</span></div>'
+            '<span class="o_ufi_gpill">%(label)s</span><i class="fa fa-angle-down o_ufi_gmore"/></div>'
             '<div class="o_ufi_gtext">%(text)s</div>'
             '%(detail)s'
             '<div class="o_ufi_gmoney"><i class="fa fa-money me-1" title="Money"/><b>Money:</b> %(money)s</div>'
@@ -206,7 +205,7 @@ class UfiBookingGuide(models.Model):
                 return escape(f"All {rec.container_count} empty containers are in the yard.")
             if rec.container_out_date:
                 free = (f" Free days left: {rec.free_days_left}." if rec.customer_free_days else "")
-                return escape(f"Empty container arrived on {rec.container_out_date}.{free}")
+                return escape(f"Empty container arrived on {rec.container_out_date:%-d %b %Y}.{free}")
             return "When the empty container is at the yard, press Empty container received in yard. (Optional: it starts the demurrage clock.)"
         if n == 4:
             if rec.booking_type == "container":
@@ -235,8 +234,8 @@ class UfiBookingGuide(models.Model):
                 else:
                     parts.append("Type the master B/L number and press Master B/L received")
                 if rec.booking_type == "container" and rec.container_return_date:
-                    parts.append(f"Container back at port on {rec.container_return_date}" if rec.container_count < 2
-                                 else f"All containers at the port on {rec.container_return_date}")
+                    parts.append(f"Container back at port on {rec.container_return_date:%-d %b %Y}" if rec.container_count < 2
+                                 else f"All containers at the port on {rec.container_return_date:%-d %b %Y}")
                 elif rec.container_count > 1:
                     boxes = rec.container_ids.filtered("loaded_count")
                     parts.append(f"{len(boxes.filtered('returned_date'))} of {len(boxes)} loaded containers at the port")
@@ -254,7 +253,8 @@ class UfiBookingGuide(models.Model):
             houses = rec.house_bl_ids
             free = houses.filtered(lambda h: h.state == "released")
             if rec.bl_released:
-                parts.append("Every customer's B/L is released")
+                parts.append("Every customer's B/L is released" + (
+                    ": press Close booking when the cars have arrived" if rec.state == "shipped" else ""))
             elif free:
                 held = (houses - free).partner_id.mapped("name")
                 parts.append(f"{len(free)} of {len(houses)} customer B/Ls released, still held: {', '.join(held)}")
@@ -303,6 +303,10 @@ class UfiBookingGuide(models.Model):
             if rec.state in ("closed", "shipped", "done"):
                 return Markup("nothing moved yet, because the carrier bill is not confirmed. When you confirm it, "
                               "its cost goes straight from %s to cost of sales %s for the loaded cars.%s") % (
+                    rec._acc(wip, "WIP"), rec._acc(cogs, "freight cost"), setup)
+            if rec.booking_type != "container":
+                return Markup("when you press Cars at terminal, the shipping line cost moves from %s into cost of sales %s, "
+                              "shared over the cars handed in, and the lines to invoice are created.%s") % (
                     rec._acc(wip, "WIP"), rec._acc(cogs, "freight cost"), setup)
             return Markup("when you close the container, each loaded car takes its share%s from %s into "
                           "cost of sales %s, and the lines to invoice are created.%s") % (
@@ -391,9 +395,9 @@ class UfiBookingGuide(models.Model):
             waiting = rec._ui_waiting_charges() if rec.id else []
             if waiting:
                 problems.append("some lines are not invoiced yet: " + ", ".join(
-                    sorted(set(waiting.mapped(lambda c: c.name or c.service_type)))) + " (press Invoice booking)")
+                    sorted(set(waiting.mapped(lambda c: c.name or c.service_type)))) + " (press Invoice customers)")
             if rec.id and rec.sudo()._ui_moves().filtered(lambda m: m.move_type == "out_invoice" and m.state == "draft"):
-                problems.append("some customer invoices are still drafts (Confirm invoices)")
+                problems.append("some customer invoices are still drafts (press Invoice customers)")
             if problems:
                 raise UserError(f"{rec.name} cannot be closed yet: " + "; ".join(problems) + ".")
         return super().action_done()

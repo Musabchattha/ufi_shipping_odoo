@@ -22,3 +22,4 @@ from . import bl
 from . import house_bl
 from . import container
 from . import destination
+from . import papers

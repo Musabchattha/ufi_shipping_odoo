@@ -130,7 +130,7 @@ class UfiDashboard(models.AbstractModel):
             open_c = [("stage", "in", ("new", "in_progress"))]
             overdue_c = env["ufi.complaint"].search_count(open_c + [("overdue", "=", True)])
             tile("complaints", "Open complaints", env["ufi.complaint"].search_count(open_c),
-                 f"{overdue_c} past SLA", "fa-comments-o", "orange" if overdue_c else "teal",
+                 f"{overdue_c} past answer time", "fa-comments-o", "orange" if overdue_c else "teal",
                  _action("Open complaints", "ufi.complaint", open_c,
                          views=[[False, "kanban"], [False, "list"], [False, "form"]]))
 
@@ -211,7 +211,7 @@ class UfiDashboard(models.AbstractModel):
             late = env["ufi.complaint"].search([("overdue", "=", True), ("stage", "in", ("new", "in_progress"))])
             if late:
                 add("Complaint", "red", f"{len(late)} complaint(s) past the answer deadline",
-                    _action("Complaints past SLA", "ufi.complaint", [("id", "in", late.ids)]))
+                    _action("Complaints past answer time", "ufi.complaint", [("id", "in", late.ids)]))
         if self._can("ufi.driver"):
             drivers = env["ufi.driver"].search([("licence_expiry", "!=", False),
                                                 ("company_id", "in", env.companies.ids + [False])]).filtered(

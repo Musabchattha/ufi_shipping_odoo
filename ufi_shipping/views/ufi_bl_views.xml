@@ -5,6 +5,7 @@
         <field name="model">ufi.bl</field>
         <field name="arch" type="xml">
             <list decoration-muted="state == 'cancel'">
+                <field name="currency_id" column_invisible="1"/>
                 <field name="name"/>
                 <field name="carrier_id"/>
                 <field name="vessel_id" optional="show"/>
@@ -49,6 +50,7 @@
         <field name="model">ufi.bl</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_issue" type="object" string="Master B/L received" class="btn-primary" icon="fa-file-o" invisible="state != 'draft'"/>
                     <button name="action_make_house" type="object" string="Make customer B/Ls" icon="fa-files-o"

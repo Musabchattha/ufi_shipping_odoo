@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from markupsafe import Markup
 
 from odoo import api, fields, models
@@ -6,6 +8,7 @@ from odoo.exceptions import UserError, ValidationError
 TRIP_TYPES = [("truck", "Truck trip"), ("pickup", "Auction pickup"), ("drayage", "Drayage")]
 SEQ_CODES = {"truck": "ufi.trip.truck", "pickup": "ufi.trip.pickup", "drayage": "ufi.trip.drayage"}
 SERVICE_BY_TYPE = {"truck": "transport", "pickup": "pickup", "drayage": "drayage"}
+TRIP_HOURS = 4  # planned length of a new trip until someone types the real end
 ACTIVE_STATES = ("planned", "picked_up", "on_way", "delivered")
 
 
@@ -24,7 +27,8 @@ class UfiTrip(models.Model):
          ("delivered", "Delivered"), ("done", "Done"), ("cancel", "Cancelled")],
         default="draft", required=True, tracking=True, index=True)
     date_start = fields.Datetime("Start", required=True, default=fields.Datetime.now, tracking=True)
-    date_end = fields.Datetime("Planned end", required=True, default=fields.Datetime.now, tracking=True)
+    date_end = fields.Datetime("Planned end", required=True, tracking=True,
+                               default=lambda self: fields.Datetime.now() + timedelta(hours=TRIP_HOURS))
     operator = fields.Selection([("own", "Own truck and driver"), ("vendor", "Vendor")], default="own", required=True)
     vendor_id = fields.Many2one("res.partner", "Vendor", domain=[("ufi_is_transport_vendor", "=", True)])
     driver_id = fields.Many2one("ufi.driver", "Driver", tracking=True)
@@ -65,6 +69,8 @@ class UfiTrip(models.Model):
             if vals.get("name", "New") == "New":
                 code = SEQ_CODES[vals.get("trip_type") or "truck"]
                 vals["name"] = self.env["ir.sequence"].next_by_code(code) or "New"
+            if vals.get("date_start") and not vals.get("date_end"):
+                vals["date_end"] = fields.Datetime.to_datetime(vals["date_start"]) + timedelta(hours=TRIP_HOURS)
         trips = super().create(vals_list)
         for trip in trips.filtered(lambda t: t.trip_type == "drayage" and not t.leg_ids):
             trip.leg_ids = [(0, 0, vals) for vals in trip._drayage_default_legs()]
@@ -161,6 +167,9 @@ class UfiTrip(models.Model):
             self.leg_ids.filtered(lambda l: l.container_id and l.container_id.booking_id != l.booking_id).write(
                 {"container_id": False, "container_number": False})
             self.leg_ids._fill_container()
+        if vals.get("customer_charge"):  # the price was typed after the trip finished by itself
+            for rec in self.filtered(lambda t: t.trip_type == "drayage" and t.state == "done"):
+                rec._charge_drayage(rec.booking_id, rec.customer_charge, "2_loaded")
         return res
 
     @api.depends("line_ids.charge", "cost_ids.amount", "leg_ids.vendor_charge", "leg_ids.extra_fees", "customer_charge",
@@ -176,6 +185,12 @@ class UfiTrip(models.Model):
     # ------------------------------------------------------------------
     # Checks: availability board, expired shaken/insurance, coupling
     # ------------------------------------------------------------------
+    @api.onchange("date_start")
+    def _onchange_date_start(self):
+        """Move the planned end along when the start is moved past it."""
+        if self.date_start and (not self.date_end or self.date_end <= self.date_start):
+            self.date_end = self.date_start + timedelta(hours=TRIP_HOURS)
+
     @api.constrains("truck_id", "head_id", "trailer_id", "driver_id", "date_start", "date_end", "state")
     def _check_availability(self):
         for rec in self:
@@ -295,7 +310,17 @@ class UfiTrip(models.Model):
                     f"{box.name or booking.name}: the container is not loaded and closed yet, so it cannot be at the port. "
                     "If only the empty container has arrived, press Done on that line and keep the trip open. "
                     "If another truck takes the loaded container, remove that line first.")
-        todo.action_done()
+        todo.with_context(ufi_trip_finishing=True).action_done()
+
+    def _finish_when_moved(self):
+        """Every container move is recorded (on the booking or on this trip): close the trip and bill it,
+        so no finished trip stays open."""
+        for rec in self.filtered(lambda t: t.trip_type == "drayage" and t.state not in ("done", "cancel")):
+            loaded = rec.leg_ids.filtered(lambda l: l.leg_type == "2_loaded")
+            if loaded and all(l.state == "done" for l in rec.leg_ids) and all(
+                    l.sudo().container_id._ready_for_port() if l.container_id
+                    else l.sudo().booking_id.state in ("closed", "shipped", "done") for l in loaded):
+                rec.action_done()
 
     def action_cancel(self):
         if any(c.state == "invoiced" for c in self.charge_ids):
@@ -377,7 +402,7 @@ class UfiTripLine(models.Model):
     to_yard_id = fields.Many2one("ufi.yard", "To yard", help="Creates an expected arrival at this yard.")
     charge = fields.Monetary("Price to customer", currency_field="currency_id")
     charge_id = fields.Many2one("ufi.charge", readonly=True, copy=False)
-    condition_ok = fields.Boolean("Condition checked at pickup")
+    condition_ok = fields.Boolean("Condition checked")
     damage_notes = fields.Char("Damage seen")
     cost_share = fields.Monetary("Cost share", compute="_compute_cost_share", currency_field="currency_id")
     currency_id = fields.Many2one(related="trip_id.currency_id")
@@ -530,3 +555,5 @@ class UfiTripLeg(models.Model):
             what = ("Empty container received in the yard" if leg.leg_type == "1_empty"
                     else "Loaded container taken to the port")
             booking.message_post(body=f"{what}: {box.name or leg.container_number or '-'}.")
+        if not self.env.context.get("ufi_trip_finishing"):
+            self.trip_id._finish_when_moved()

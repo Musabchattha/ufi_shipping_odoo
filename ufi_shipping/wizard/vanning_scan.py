@@ -49,5 +49,6 @@ class UfiVanningScan(models.TransientModel):
             self.booking_id.state = "vanning"
         return {
             "type": "ir.actions.act_window", "res_model": self._name, "view_mode": "form", "target": "new",
+            "name": f"Scan cars into {self.booking_id.name}",
             "context": {"default_booking_id": self.booking_id.id, "ufi_last_container": box.id},
         }

@@ -14,10 +14,11 @@ class UfiInspection(models.Model):
     chassis_number = fields.Char(related="vehicle_id.chassis_number", store=True)
     partner_id = fields.Many2one(related="vehicle_id.partner_id", store=True, string="Customer")
     inspection_company_id = fields.Many2one("res.partner", "Inspection company", required=True,
-                                            domain=[("ufi_is_inspection_company", "=", True)])
+                                            domain=[("ufi_is_inspection_company", "=", True)],
+                                            default=lambda self: self._default_inspection_company())
     date = fields.Date(default=fields.Date.context_today)
     result = fields.Selection([("pending", "Pending"), ("passed", "Passed"), ("failed", "Failed")],
-                              default="pending", required=True, tracking=True)
+                              default="pending", required=True, tracking=True, group_expand="_expand_results")
     notes = fields.Text()
     vendor_fee = fields.Monetary("Fee charged by inspection company", currency_field="currency_id")
     customer_price = fields.Monetary("Price to customer", currency_field="currency_id")
@@ -42,6 +43,11 @@ class UfiInspection(models.Model):
                                  compute="_compute_follow_up", string="After a failure")
     history_ids = fields.One2many(related="vehicle_id.inspection_ids", string="All inspections of this car")
 
+    @api.model
+    def _expand_results(self, values, domain):
+        """Columns in working order, also when empty."""
+        return ["pending", "failed", "passed"]
+
     @api.depends("previous_id", "previous_id.attempt")
     def _compute_attempt(self):
         for rec in self:
@@ -62,6 +68,15 @@ class UfiInspection(models.Model):
                 rec.follow_up = "repair"
             else:
                 rec.follow_up = "reinspect"
+
+    @api.model
+    def _default_inspection_company(self):
+        """The company used last, or the only one there is."""
+        last = self.search([], order="id desc", limit=1).inspection_company_id
+        if last:
+            return last
+        found = self.env["res.partner"].search([("ufi_is_inspection_company", "=", True)], limit=2)
+        return found if len(found) == 1 else False
 
     @api.depends("attempt", "chassis_number")
     def _compute_display_name(self):
@@ -168,12 +183,18 @@ class UfiRepair(models.Model):
                                          "book the re-inspection from here.")
     reinspection_due = fields.Boolean(compute="_compute_reinspection_due")
     state = fields.Selection([("draft", "To do"), ("in_progress", "In progress"), ("done", "Done"),
-                              ("cancel", "Cancelled")], default="draft", tracking=True, required=True)
+                              ("cancel", "Cancelled")], default="draft", tracking=True, required=True,
+                             group_expand="_expand_states")
     price = fields.Monetary("Price to customer", currency_field="currency_id",
-                            help="The repair price is typed on the job (P1.2).")
+                            help="The repair price is typed on the job.")
     expected_cost = fields.Monetary("Expected cost (500003)", currency_field="currency_id")
     charge_id = fields.Many2one("ufi.charge", "Line to invoice", readonly=True, copy=False)
     currency_id = fields.Many2one(related="vehicle_id.currency_id")
+
+    @api.model
+    def _expand_states(self, values, domain):
+        """Columns in working order, also when empty."""
+        return ["draft", "in_progress", "done"]
 
     @api.depends("state", "inspection_id.follow_up")
     def _compute_reinspection_due(self):

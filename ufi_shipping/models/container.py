@@ -172,6 +172,7 @@ class UfiBookingContainers(models.Model):
     container_ids = fields.One2many("ufi.booking.container", "booking_id", "Containers")
     container_count = fields.Integer("Number of containers", compute="_compute_container_info", store=True,
                                      readonly=False, inverse="_inverse_container_count",
+                                     default=lambda self: 0 if self.env.context.get("default_booking_type") == "roro" else 1,
                                      help="One carrier booking number can cover several containers.")
     empty_arrived_count = fields.Integer("Empty containers received", compute="_compute_arrived")
     all_empty_arrived = fields.Boolean(compute="_compute_arrived")

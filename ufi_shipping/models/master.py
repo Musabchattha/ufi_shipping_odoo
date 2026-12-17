@@ -132,7 +132,7 @@ class UfiComplaintCategory(models.Model):
     _order = "name"
 
     name = fields.Char(required=True)
-    sla_hours = fields.Integer("SLA (hours)", default=48)
+    sla_hours = fields.Integer("Answer within (hours)", default=48)
     manager_id = fields.Many2one("res.users", "Manager to alert")
     active = fields.Boolean(default=True)
 

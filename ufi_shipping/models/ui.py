@@ -58,7 +58,7 @@ class UfiVehicleUi(models.Model):
                   "booked": "Re-inspection booked: enter its result when done. "}
         for rec in self:
             prefix = follow.get(rec.inspection_follow_up, "") if rec.state in ("in_yard", "ready") else ""
-            if rec.state == "in_yard" and rec.inspection_result == "none":
+            if rec.state == "in_yard" and rec.inspection_needed and rec.inspection_result == "none":
                 prefix = "Record the inspection (Inspections button). "
             if rec.state == "in_yard":
                 rec.next_step = ("When the export papers are ready, press Export papers ready (the car is then ready for vanning)."
@@ -78,7 +78,7 @@ class UfiVehicleUi(models.Model):
         stays = count_by(self.env, "ufi.yard.stay", "vehicle_id", ids)
         insp = count_by(self.env, "ufi.inspection", "vehicle_id", ids)
         reps = count_by(self.env, "ufi.repair", "vehicle_id", ids)
-        charges = count_by(self.env, "ufi.charge", "vehicle_id", ids)
+        charges = count_by(self.env, "ufi.charge", "vehicle_id", ids, [("state", "=", "to_invoice")])
         compl = count_by(self.env, "ufi.complaint", "vehicle_id", ids)
         can_moves = self.env["account.move"].has_access("read") and self.env["ufi.charge"].has_access("read")
         for rec in self:
@@ -126,7 +126,8 @@ class UfiVehicleUi(models.Model):
     def action_ui_charges(self):
         self.ensure_one()
         return window("Lines to invoice", "ufi.charge", [("vehicle_id", "=", self.id)],
-                      {"default_vehicle_id": self.id, "default_partner_id": self.partner_id.id})
+                      {"default_vehicle_id": self.id, "default_partner_id": self.partner_id.id,
+                       "search_default_to_invoice": 1})
 
     def action_ui_invoices(self):
         self.ensure_one()
@@ -258,7 +259,8 @@ class UfiBookingUi(models.Model):
         self.ensure_one()
         return {
             "type": "ir.actions.act_window", "name": f"Add cars to {self.name}", "res_model": "ufi.booking.add.cars",
-            "view_mode": "form", "target": "new", "context": {"default_booking_id": self.id},
+            "view_mode": "form", "target": "new",
+            "context": {"default_booking_id": self.id, "dialog_size": "extra-large"},
         }
 
     def action_ui_invoice(self):
@@ -302,7 +304,7 @@ class UfiBookingUi(models.Model):
                 rec.cutoff_status = "ok"
 
     def _compute_ui_counts(self):
-        charges = count_by(self.env, "ufi.charge", "booking_id", self.ids)
+        charges = count_by(self.env, "ufi.charge", "booking_id", self.ids, [("state", "=", "to_invoice")])
         can_moves = self.env["account.move"].has_access("read") and self.env["ufi.charge"].has_access("read")
         customers = count_by(self.env, "ufi.booking.customer", "booking_id", self.ids)
         for rec in self:
@@ -331,7 +333,7 @@ class UfiBookingUi(models.Model):
     def action_ui_charges(self):
         self.ensure_one()
         return window("Lines to invoice", "ufi.charge", [("booking_id", "=", self.id)],
-                      {"default_booking_id": self.id})
+                      {"default_booking_id": self.id, "search_default_to_invoice": 1})
 
     def action_ui_invoices(self):
         self.ensure_one()
@@ -359,7 +361,11 @@ class UfiTripUi(models.Model):
 
     def _compute_next_step(self):
         for rec in self:
-            if rec.state == "draft":
+            if rec.state == "draft" and rec.trip_type == "drayage" and rec.drayage_pattern != "combined" \
+                    and rec.leg_ids.filtered(lambda l: l.leg_type == "1_empty" and l.state == "done"):
+                step = ("The empty container is in the yard. Load the cars and close the container, then choose who "
+                        "takes it to the port. The trip finishes when the loaded container is at the port.")
+            elif rec.state == "draft":
                 if not rec.line_ids and rec.trip_type != "drayage":
                     step = "Add the cars to move in the Cars tab, then choose the driver (or a vendor)."
                 elif not rec.driver_id and not rec.vendor_id:

@@ -42,11 +42,10 @@
                         <div class="d-flex flex-wrap gap-1 mt-2">
                             <span t-if="record.state.raw_value == 'expected'" class="badge text-bg-info"><i class="fa fa-truck me-1"/>Expected <field name="expected_date"/></span>
                             <span t-if="record.unexpected.raw_value" class="badge text-bg-warning">Arrived unexpected</span>
-                            <span t-if="record.over_free_days.raw_value" class="badge text-bg-danger"><i class="fa fa-jpy me-1"/><t t-esc="record.chargeable_days.raw_value"/> paid day(s)</span>
-                        </div>
+                                                    </div>
                         <footer class="pt-2" t-if="record.state.raw_value == 'in'">
                             <span t-att-class="'badge ' + (record.over_free_days.raw_value ? 'text-bg-danger' : 'text-bg-light border')">
-                                <i class="fa fa-clock-o me-1"/><t t-esc="record.days_parked.raw_value"/> of <t t-esc="record.free_days.raw_value"/> free days
+                                <i class="fa fa-clock-o me-1" title="Parking"/><t t-if="record.over_free_days.raw_value"><t t-esc="record.days_parked.raw_value"/> days here, <t t-esc="record.chargeable_days.raw_value"/> to charge</t><t t-else="">Day <t t-esc="record.days_parked.raw_value"/> of <t t-esc="record.free_days.raw_value"/> free days</t>
                             </span>
                         </footer>
                     </t>
@@ -61,6 +60,7 @@
         <field name="model">ufi.inspection</field>
         <field name="arch" type="xml">
             <kanban default_group_by="result" quick_create="false" class="o_ufi_kanban" sample="1">
+                <field name="currency_id"/>
                 <field name="result"/>
                 <field name="attempt"/>
                 <field name="follow_up"/>
@@ -82,8 +82,8 @@
                         <div t-if="record.follow_up.raw_value == 'reinspect'" class="small mt-1 fw-bold text-warning"><i class="fa fa-repeat me-1" title="Next step"/>Repair done: book re-inspection</div>
                         <div t-if="record.follow_up.raw_value == 'booked'" class="small mt-1 text-muted"><i class="fa fa-calendar-check-o me-1" title="Booked"/>Re-inspection booked</div>
                         <footer class="pt-2">
-                            <span t-att-class="'badge ' + (record.invoiced.raw_value ? 'text-bg-success' : 'text-bg-light border')">Invoiced</span>
-                            <span t-att-class="'badge ms-1 ' + (record.vendor_billed.raw_value ? 'text-bg-success' : 'text-bg-light border')">Vendor bill</span>
+                            <span t-att-class="'small ' + (record.invoiced.raw_value ? 'text-success' : 'text-muted')"><i t-att-class="'fa me-1 ' + (record.invoiced.raw_value ? 'fa-check' : 'fa-circle-o')" title="Customer"/><t t-esc="record.invoiced.raw_value ? 'Invoiced' : 'Not invoiced'"/></span>
+                            <span t-att-class="'small ms-2 ' + (record.vendor_billed.raw_value ? 'text-success' : 'text-muted')"><i t-att-class="'fa me-1 ' + (record.vendor_billed.raw_value ? 'fa-check' : 'fa-circle-o')" title="Vendor"/><t t-esc="record.vendor_billed.raw_value ? 'Vendor billed' : 'No vendor bill'"/></span>
                             <field name="customer_price" widget="monetary" class="ms-auto small"/>
                         </footer>
                     </t>
@@ -98,6 +98,7 @@
         <field name="model">ufi.repair</field>
         <field name="arch" type="xml">
             <kanban default_group_by="state" quick_create="false" class="o_ufi_kanban" sample="1">
+                <field name="currency_id"/>
                 <templates>
                     <t t-name="card">
                         <field name="name" class="fw-bold"/>

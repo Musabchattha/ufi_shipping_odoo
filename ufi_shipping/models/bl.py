@@ -180,7 +180,7 @@ class UfiBl(models.Model):
             booking._sync_vehicle_states()
 
     def action_make_house(self):
-        """One B/L per customer for the cars that have none yet. Cars taken off the master leave their B/L."""
+        """One B/L per customer (and consignee) for the cars that have none yet. Cars taken off the master leave their B/L."""
         House = self.env["ufi.house.bl"]
         made = House
         for rec in self:
@@ -190,10 +190,12 @@ class UfiBl(models.Model):
             gone = rec.house_ids.filtered(lambda h: h.state == "draft").vehicle_ids - cars
             gone.sudo().write({"house_bl_id": False})
             waiting = cars.filtered(lambda c: not c.house_bl_id)
-            for partner in waiting.partner_id:
-                own = waiting.filtered(lambda c: c.partner_id == partner)
-                house = rec.house_ids.filtered(lambda h: h.state == "draft" and h.partner_id == partner)[:1] \
-                    or House.create({"master_id": rec.id, "partner_id": partner.id})
+            # cars of one customer that go to different consignees get separate B/Ls
+            for (partner, consignee), own in waiting.grouped(
+                    lambda c: (c.partner_id, c.consignee_id or c.partner_id)).items():
+                house = rec.house_ids.filtered(lambda h: h.state == "draft" and h.partner_id == partner
+                                               and h.consignee_id == consignee)[:1] \
+                    or House.create({"master_id": rec.id, "partner_id": partner.id, "consignee_id": consignee.id})
                 own.sudo().write({"house_bl_id": house.id})
                 made |= house
             rec.house_ids.filtered(lambda h: h.state == "draft" and not h.vehicle_ids).action_cancel()

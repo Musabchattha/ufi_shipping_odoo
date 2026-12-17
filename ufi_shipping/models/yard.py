@@ -17,11 +17,11 @@ class UfiYardStay(models.Model):
     slot = fields.Char("Slot")
     state = fields.Selection(
         [("expected", "Expected"), ("in", "In yard"), ("out", "Checked out"), ("cancel", "Cancelled")],
-        default="expected", required=True, tracking=True, index=True)
+        default="expected", required=True, tracking=True, index=True, copy=False)
     expected_date = fields.Date("Expected on")
     source_trip_id = fields.Many2one("ufi.trip", "Arriving by trip")
-    checkin_date = fields.Datetime("Checked in", tracking=True)
-    checkout_date = fields.Datetime("Checked out", tracking=True)
+    checkin_date = fields.Datetime("Checked in", tracking=True, copy=False)
+    checkout_date = fields.Datetime("Checked out", tracking=True, copy=False)
     unexpected = fields.Boolean("Arrived unexpected", tracking=True)
     condition_notes = fields.Text("Condition at check-in")
     free_days = fields.Integer("Free days")
@@ -65,6 +65,10 @@ class UfiYardStay(models.Model):
             rec.vehicle_id._advance_to("in_yard")
             if rec.source_trip_id:
                 rec.source_trip_id._check_arrived()
+
+    def action_cancel(self):
+        """The car is not coming (or the line was made twice)."""
+        self.filtered(lambda s: s.state == "expected").write({"state": "cancel"})
 
     def action_check_out(self):
         for rec in self.filtered(lambda s: s.state == "in"):

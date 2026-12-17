@@ -249,7 +249,7 @@
         <field name="res_model">res.partner</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="domain">[('customer_rank', '>', 0)]</field>
-        <field name="context">{'res_partner_search_mode': 'customer', 'default_customer_rank': 1}</field>
+        <field name="context">{'res_partner_search_mode': 'customer', 'default_customer_rank': 1, 'default_is_company': True}</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No customers yet</p>
             <p>Press New to add a customer, or create one while registering a car.</p>

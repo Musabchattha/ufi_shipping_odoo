@@ -58,6 +58,9 @@ STARTS = [
     (("sales", "operations"), "ufi.vehicle", "Register a new car",
      "A customer bought a car at auction. Start every car here.", "fa-plus-circle",
      _new("ufi.vehicle", "New car")),
+    (("sales", "operations", "yard"), "ufi.car.paste", "Paste a list of cars",
+     "A customer's Excel list or a WhatsApp message: all cars at once.", "fa-clipboard",
+     "ufi_shipping.action_ufi_car_paste"),
     (("operations",), "ufi.trip", "Plan an auction pickup",
      "Send a driver to collect bought cars and bring them to the yard.", "fa-road",
      _new("ufi.trip", "New pickup", {"default_trip_type": "pickup"})),
@@ -127,7 +130,7 @@ class UfiHome(models.AbstractModel):
             "Plan an auction pickup or truck trip", "fa-road")
         add("ufi.yard.stay", [("state", "=", "expected")], "Cars expected at the gate",
             "Check them in when they arrive", "fa-sign-in")
-        add("ufi.vehicle", [("state", "=", "in_yard"), ("inspection_result", "=", "none")], "Cars to inspect",
+        add("ufi.vehicle", [("state", "=", "in_yard"), ("inspection_result", "=", "none"), ("inspection_needed", "=", True)], "Cars to inspect",
             "Record the inspection result", "fa-search")
         add("ufi.inspection", [("result", "=", "failed"), ("reinspection_ids", "=", False)],
             "Failed inspections to follow up", "Send to repair, then book the re-inspection", "fa-wrench")
@@ -137,6 +140,9 @@ class UfiHome(models.AbstractModel):
         add("ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
                             ("cutoff", "<=", now + timedelta(days=warn))], "Containers closing soon",
             "Scan the cars and close the container before the cut-off", "fa-clock-o")
+        add("ufi.booking", [("state", "in", ("open", "vanning", "closed")), ("hybrid_papers_sent", "=", False),
+                            ("vehicle_ids.fuel_type", "in", ("hybrid", "electric"))], "Hybrid cars: declaration to send",
+            "The shipping line needs an extra paper for hybrid and electric cars", "fa-bolt")
         add("ufi.booking.container", [("stage", "=", "ready")], "Containers ready for drayage to port",
             "Plan the truck that takes them to the port", "fa-truck",
             _list(
@@ -177,17 +183,16 @@ class UfiHome(models.AbstractModel):
         all_menus = Menu.search([("id", "child_of", root.id)])
         xmlid = {mid: ext.split(".", 1)[1] if ext else "" for mid, ext in all_menus.get_external_id().items()}
 
-        def leaves(menu, prefix=""):
+        def leaves(menu, group=""):
             out = []
             for child in menu.child_id.sorted(lambda m: (m.sequence, m.id)):
                 if child.id not in visible:
                     continue
-                label = f"{prefix}{child.name}"
                 if child.action:
                     count = self._count(xmlid.get(child.id))
-                    out.append({"id": child.id, "name": label, "action_id": child.action.id,
+                    out.append({"id": child.id, "name": child.name, "group": group, "action_id": child.action.id,
                                 "count": count, "hint": COUNT_HINT.get(COUNTS.get(xmlid.get(child.id), ("",))[0], "")})
-                out += leaves(child, f"{label} · " if not child.action else prefix)
+                out += leaves(child, group if child.action else child.name)
             return out
 
         areas = []
@@ -197,7 +202,7 @@ class UfiHome(models.AbstractModel):
                 continue
             items = leaves(area)
             if area.action:  # a menu that opens its screen directly
-                items.insert(0, {"id": area.id, "name": area.name, "action_id": area.action.id,
+                items.insert(0, {"id": area.id, "name": area.name, "group": "", "action_id": area.action.id,
                                  "count": self._count(key), "hint": COUNT_HINT.get(COUNTS.get(key, ("",))[0], "")})
             if not items:
                 continue

@@ -231,7 +231,7 @@ class UfiSampleData(models.AbstractModel):
                             "pod_id": ports["port_mba"].id, "etd": today + timedelta(days=9),
                             "eta": today + timedelta(days=35), "cutoff": now + timedelta(days=6),
                             "container_size": "40hc", "carrier_cost": 420000, "suggested_price": 560000,
-                            "state": "vanning", "container_number": "TGHU 884512 0",
+                            "state": "vanning", "container_number": "UFIU 884512 8",
                             "release_number": "RL-55002"},
                 [("cust_mombasa", "per_car", 90000), ("cust_kampala", "per_car", 92000)],
                 [4, 8, 13, 14, 15, 16])
@@ -243,7 +243,7 @@ class UfiSampleData(models.AbstractModel):
             "carrier_reference": "BHL-76501", "vessel_id": vessel.id, "voyage": "104W",
             "pod_id": ports["port_khi"].id, "etd": today - timedelta(days=6), "eta": today + timedelta(days=18),
             "cutoff": now - timedelta(days=9), "container_size": "40", "max_cars": 4, "carrier_cost": 380000,
-            "container_number": "BHCU 220871 4", "seal_number": "SL-993120", "state": "shipped",
+            "container_number": "UFIU 220871 3", "seal_number": "SL-993120", "state": "shipped",
             "bl_number": "BHLKHI2611042", "bl_issued": True, "export_papers_done": True,
             "container_out_date": today - timedelta(days=14), "container_return_date": today - timedelta(days=9),
             "customer_free_days": 7}, [("cust_karachi", "whole", 520000)], [18, 19])

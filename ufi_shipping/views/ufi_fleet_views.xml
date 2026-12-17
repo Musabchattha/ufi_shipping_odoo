@@ -112,6 +112,7 @@
                         <page string="Trip history">
                             <field name="trip_ids" readonly="1">
                                 <list>
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="name"/>
                                     <field name="trip_type"/>
                                     <field name="date_start"/>

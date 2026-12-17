@@ -6,12 +6,12 @@
         <field name="arch" type="xml">
             <list create="0" edit="0" delete="0" action="action_open_containers" type="object">
                 <field name="destination_country_id" class="fw-bold"/>
-                <field name="total" sum="Total" class="fw-bold"/>
-                <field name="to_collect" sum="Total" decoration-muted="not to_collect"/>
-                <field name="in_yard" sum="Total" decoration-muted="not in_yard"/>
-                <field name="ready" sum="Total" decoration-muted="not ready" decoration-warning="ready &gt; 0"/>
-                <field name="at_port" sum="Total" decoration-muted="not at_port"/>
-                <field name="sailed" sum="Total" decoration-muted="not sailed"/>
+                <field name="total" string="Containers" sum="Total" class="fw-bold" width="120px"/>
+                <field name="to_collect" string="Empty at port" width="130px" sum="Total" decoration-muted="not to_collect"/>
+                <field name="in_yard" string="In yard, vanning" width="140px" sum="Total" decoration-muted="not in_yard"/>
+                <field name="ready" string="Ready for port" width="130px" sum="Total" decoration-muted="not ready" decoration-warning="ready &gt; 0"/>
+                <field name="at_port" string="Loaded at port" width="130px" sum="Total" decoration-muted="not at_port"/>
+                <field name="sailed" width="100px" sum="Total" decoration-muted="not sailed"/>
                 <field name="company_id" groups="base.group_multi_company" optional="hide"/>
             </list>
         </field>

@@ -14,13 +14,20 @@ export class UfiHome extends Component {
         this.orm = useService("orm");
         this.actionService = useService("action");
         this.state = useState({ data: null, chassis: "" });
-        onWillStart(async () => {
-            this.state.data = await this.orm.call("ufi.home", "get_menu", []);
-        });
+        onWillStart(() => this.load());
+    }
+
+    async load() {
+        this.state.data = await this.orm.call("ufi.home", "get_menu", []);
+    }
+
+    /** Open a screen; after a popup is closed the numbers are read again. */
+    start(action) {
+        this.actionService.doAction(action, { onClose: () => this.load() });
     }
 
     open(item) {
-        this.actionService.doAction(item.action_id);
+        this.start(item.action_id);
     }
 
     openArea(area) {
@@ -39,7 +46,8 @@ export class UfiHome extends Component {
             type: "ir.actions.act_window",
             name: `Cars: ${text}`,
             res_model: "ufi.vehicle",
-            domain: ["|", ["chassis_number", "ilike", text], ["name", "ilike", text]],
+            domain: ["|", "|", ["chassis_number", "ilike", text], ["lot_number", "ilike", text], ["partner_id", "ilike", text]],
+            context: { active_test: false },
             views: [[false, "list"], [false, "kanban"], [false, "form"]],
         });
     }

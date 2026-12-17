@@ -27,7 +27,7 @@ class UfiVehicle(models.Model):
     chassis_number = fields.Char("Chassis number", required=True, tracking=True, index="trigram")
     partner_id = fields.Many2one("res.partner", "Customer", required=True, tracking=True, index=True)
     make_id = fields.Many2one("ufi.car.make", "Make", tracking=True)
-    model_id = fields.Many2one("ufi.car.model", "Model", domain="[('make_id', '=', make_id)]", tracking=True)
+    model_id = fields.Many2one("ufi.car.model", "Model", domain="[('make_id', '=?', make_id)]", tracking=True)
     year = fields.Integer("Year")
     color = fields.Char("Colour")
     lot_number = fields.Char("Auction lot number")
@@ -166,8 +166,35 @@ class UfiVehicle(models.Model):
 
     def _check_make_model(self):
         for rec in self:
+            if rec.model_id.make_id and not rec.make_id:
+                rec.make_id = rec.model_id.make_id  # the model says the make
             if rec.state != "new" and (not rec.make_id or not rec.model_id):
-                raise UserError(f"Car {rec.chassis_number}: pick the make and model before it leaves New request (P3.3).")
+                raise UserError(f"Car {rec.chassis_number}: pick the make and model first, then the car can move on.")
+
+    @api.model
+    def _guess_model(self, chassis):
+        """The model of the last car with the same chassis code (NZE161-... is always a Corolla Fielder)."""
+        code = (chassis or "").strip().upper().rpartition("-")[0]
+        if len(code) < 2:
+            return self.env["ufi.car.model"]
+        return self.search([("chassis_number", "=ilike", f"{code}-%"), ("model_id", "!=", False)],
+                           order="id desc", limit=1).model_id
+
+    @api.onchange("chassis_number")
+    def _onchange_chassis_model(self):
+        if self.chassis_number and not self.model_id and not self.make_id:
+            self.model_id = self._guess_model(self.chassis_number)
+            self.make_id = self.model_id.make_id
+
+    @api.onchange("model_id")
+    def _onchange_model_make(self):
+        if self.model_id:
+            self.make_id = self.model_id.make_id
+
+    @api.onchange("make_id")
+    def _onchange_make_model(self):
+        if self.make_id and self.model_id.make_id != self.make_id:
+            self.model_id = False
 
     def action_papers_ready(self):
         """Export papers ready: a car already in the yard is ready for vanning at once (one press)."""

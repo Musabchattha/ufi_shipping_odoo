@@ -39,10 +39,11 @@
                     <field name="slot" placeholder="e.g. A-12"/>
                     <field name="condition_notes" placeholder="Scratches, dents, missing parts seen at the gate"/>
                 </group>
-                <group string="New car (not in the system)" invisible="found_status != 'new'">
-                    <field name="partner_id" string="Customer"/>
-                    <field name="make_id" string="Make"/>
-                    <field name="model_id" string="Model"/>
+                <field name="need_model" invisible="1"/>
+                <field name="make_id" invisible="1"/>
+                <group invisible="not need_model or found_status == 'in'">
+                    <field name="partner_id" string="Customer" invisible="found_status != 'new'"/>
+                    <field name="model_id" string="Model" placeholder="e.g. Corolla"/>
                 </group>
                 <footer>
                     <button name="action_check_in" type="object" string="Check in" class="btn-primary"/>
@@ -77,6 +78,7 @@
         <field name="model">ufi.booking.add.cars</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <div class="alert alert-info d-flex gap-2" role="alert">
                     <i class="fa fa-info-circle" title="Info"/>
                     <span>Cars waiting for <b><field name="pod_id" readonly="1" class="oe_inline"/></b> that are not on a booking yet.
@@ -85,21 +87,24 @@
                 <field name="booking_id" invisible="1"/>
                 <field name="booking_type" invisible="1"/>
                 <field name="vehicle_ids" invisible="1"/>
-                <div class="text-muted small mb-2">Tick <b>Add</b> for each car to load in this container. Cars that are ready come first.</div>
-                <field name="line_ids" nolabel="1">
+                <div class="alert alert-warning" role="status" invisible="line_ids">
+                    <b>No car is waiting for this port.</b> Cars show here when their destination port and shipping method (container or RoRo)
+                    match this booking. Open the car to check them, or check in a new car at the gate first.</div>
+                <div class="text-muted small mb-2" invisible="not line_ids">Tick <b>Add</b> for each car to put on this booking. Cars that are ready come first.</div>
+                <field name="line_ids" nolabel="1" invisible="not line_ids">
                     <list editable="bottom" create="0" delete="0" decoration-muted="not pick" decoration-bf="pick">
-                        <field name="pick" widget="boolean_toggle"/>
-                        <field name="vehicle_id" class="fw-bold" readonly="1" force_save="1"/>
+                        <field name="pick" widget="boolean_toggle" width="60px"/>
+                        <field name="vehicle_id" class="fw-bold" readonly="1" force_save="1" width="150px"/>
                         <field name="partner_id" widget="many2one_avatar"/>
                         <field name="model_id"/>
                         <field name="state" widget="badge" decoration-success="state == 'ready'" decoration-info="state == 'in_yard'"/>
-                        <field name="yard_slot"/>
-                        <field name="waiting_days" string="Days in yard"/>
+                        <field name="yard_slot" width="70px"/>
+                        <field name="waiting_days" string="Days"/>
                         <field name="export_papers_ready" widget="boolean_toggle" readonly="1" string="Papers"/>
                         <field name="inspection_result" widget="badge" decoration-success="inspection_result == 'passed'" decoration-danger="inspection_result == 'failed'"/>
                     </list>
                 </field>
-                <div class="mt-2"><b><field name="picked_count" class="oe_inline"/></b> car(s) picked.</div>
+                <div class="mt-2" invisible="not line_ids"><b><field name="picked_count" class="oe_inline"/></b> car(s) picked.</div>
                 <group invisible="not new_customer_names">
                     <div colspan="2" class="text-muted">New on this booking: <b><field name="new_customer_names" class="oe_inline"/></b></div>
                     <field name="can_whole" invisible="1"/>
@@ -112,7 +117,7 @@
                     <field name="vanning_price" nolabel="1"/>
                 </group>
                 <footer>
-                    <button name="action_add" type="object" string="Add to booking" class="btn-primary"/>
+                    <button name="action_add" type="object" string="Add to booking" class="btn-primary" invisible="not line_ids"/>
                     <button special="cancel" string="Cancel"/>
                 </footer>
             </form>

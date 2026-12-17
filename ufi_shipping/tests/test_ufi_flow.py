@@ -364,7 +364,9 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         draft.carrier_reference = "LATER-1"
         self.assertEqual(draft.state, "open")
         booking.invalidate_recordset()
-        self.assertEqual(booking.guide_current, 2)
+        # the shipping line's invoice comes later: it never blocks the next step
+        self.assertEqual(booking.guide_current, 3)
+        self.assertIn("o_ufi_g_wait", booking.guide_h2)
         self.assertEqual(booking.guide_bill_state, "none")
         # step 3: one button records the empty container at the yard (drayage leg 1)
         booking.action_guide_empty_arrived()
@@ -628,6 +630,29 @@ class TestUfiFlow(AccountTestInvoicingCommon):
         return sum(self.env["account.move.line"].search([
             ("ufi_vehicle_id", "=", car.id), ("account_id", "=", account.id),
             ("parent_state", "=", "posted")]).mapped("balance"))
+
+    def test_drayage_finishes_with_its_moves(self):
+        """The moves are pressed on the booking only: the trip closes by itself, and a late price is still billed."""
+        self._drayage_setup()
+        booking, _car = self._loaded_booking(self.cust_a, "DR9", "DRAY0000009")
+        box = booking.container_ids
+        box.action_empty_arrived()
+        trip = booking.drayage_trip_ids
+        self.assertEqual(trip.state, "draft")
+        self.assertIn("in the yard", trip.next_step)
+        booking.action_close_vanning()
+        booking.action_guide_container_returned()
+        self.assertEqual(trip.state, "done")
+        self.assertFalse(trip.charge_ids)
+        trip.customer_charge = 38000
+        self.assertEqual(trip.charge_ids.mapped("price_unit"), [38000])
+
+    def test_trip_planned_end(self):
+        """A new trip is not late at once, and a start in the future moves its end along."""
+        start = fields.Datetime.now() + timedelta(days=3)
+        trip = self.env["ufi.trip"].create({"trip_type": "truck", "date_start": start})
+        self.assertGreater(trip.date_end, start)
+        self.assertGreater(self.env["ufi.trip"].create({"trip_type": "truck"}).date_end, fields.Datetime.now())
 
     def test_drayage_one_container(self):
         """Empty in, cars loaded, the same trip takes the loaded container to port."""
