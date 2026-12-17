@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% block title %}Bills & invoices{% endblock %}
+{% block body %}
+<h1>Bills &amp; invoices</h1>
+<div class="tabs">
+{% for key, label in [('needs_review','Needs your check'),('ready','Ready for Odoo'),('draft','Draft in Odoo'),('posted','Posted'),('skipped','Skipped'),('','All')] %}
+<a href="/documents?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}{% if key and counts.get(key) %} <b>{{ counts.get(key) }}</b>{% endif %}</a>
+{% endfor %}</div>
+<form method="post" action="/documents-bulk">
+<input type="hidden" name="back" value="/documents?status={{ status }}">
+<table class="list">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=this.checked)"></th>
+<th>#</th><th>Type</th><th>Contact</th><th>Number</th><th>Date</th><th class="num">Total</th><th>Checks</th><th>Status</th><th>Odoo</th></tr>
+{% for r in rows %}
+<tr class="{{ 'rowred' if r.errors }}">
+<td><input type="checkbox" class="pick" name="ids" value="{{ r.id }}"></td>
+<td><a href="/documents/{{ r.id }}">{{ r.id }}</a></td>
+<td>{{ DOC_TYPES.get(r.d.doc_type, r.d.doc_type) }}</td>
+<td><a href="/documents/{{ r.id }}">{{ r.partner or '—' }}</a></td>
+<td>{{ r.d.ref or '' }}</td><td class="nowrap">{{ r.d.invoice_date or '' }}</td>
+<td class="num">{{ r.d.printed_total|yen }}</td>
+<td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}
+{% if r.warnings %}<span class="tag yellow">{{ r.warnings }} warning{{ 's' if r.warnings > 1 }}</span>{% endif %}
+{% if not r.errors and not r.warnings %}<span class="tag green">all good</span>{% endif %}</td>
+<td>{{ STATUS.get(r.status, r.status) }}</td>
+<td>{{ r.odoo_name or '' }}</td></tr>
+{% else %}<tr><td colspan="10" class="muted">Nothing here.</td></tr>{% endfor %}
+</table>
+{% if rows %}<div class="bar">
+<span class="muted">With the ticked ones:</span>
+<button name="action" value="recheck" class="btn">Check again</button>
+<button name="action" value="draft" class="btn">Create drafts in Odoo</button>
+<button name="action" value="post" class="btn primary" onclick="return confirm('Post the ticked documents in Odoo? Only those with no red items and checked warnings will be posted.')">Post in Odoo</button>
+</div>{% endif %}
+</form>
+{% endblock %}

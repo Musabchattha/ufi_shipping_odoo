@@ -1,0 +1,414 @@
+"""Bills, receipts and invoices: read with AI, check, create as draft in Odoo, post."""
+from __future__ import annotations
+
+import base64
+import os
+import re
+from collections import Counter
+from datetime import date, datetime
+
+from . import ai, store
+from .core import odoo, ref_data, rnd, yen
+
+DOC_TYPES = {
+    "in_invoice": "Vendor bill",
+    "in_refund": "Vendor refund",
+    "in_receipt": "Purchase receipt",
+    "out_invoice": "Customer invoice",
+    "out_refund": "Customer credit note",
+    "not_accounting": "Not an accounting document",
+}
+PURCHASE_TYPES = {"in_invoice", "in_refund", "in_receipt"}
+
+STATUS_LABELS = {
+    "reading": "Reading…",
+    "needs_review": "Needs your check",
+    "ready": "Ready for Odoo",
+    "draft": "Draft in Odoo",
+    "posted": "Posted",
+    "error": "Problem",
+    "skipped": "Skipped",
+}
+
+
+# -- reading -------------------------------------------------------------
+def process_file(file_id: int) -> None:
+    f = store.q1("SELECT * FROM files WHERE id=?", (file_id,))
+    try:
+        rd = ref_data()
+        with open(f["path"], "rb") as fh:
+            data = fh.read()
+        out = ai.read_bills(store.get_setting("openai_api_key"), store.get_setting("openai_model", ai.DEFAULT_MODEL),
+                            store.get_setting("rules"), rd["accounts"], rd["taxes"], rd["partners"],
+                            data, f["filename"], f["mime"])
+        docs = out.get("documents") or []
+        if not docs:
+            raise ai.AIError("No invoice, bill or receipt was found in this file.")
+        for i, raw in enumerate(docs, 1):
+            d = normalise(raw, rd)
+            st = "skipped" if d["doc_type"] == "not_accounting" else "needs_review"
+            doc_id = store.ex("INSERT INTO documents(file_id,part,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                              (file_id, i, st, store.jdump(d), store.now(), store.now()))
+            recheck(doc_id)
+        store.ex("UPDATE files SET status='done', error=NULL WHERE id=?", (file_id,))
+        if len(docs) == 1:
+            file_neatly(file_id, docs and store.jload(store.q1("SELECT data FROM documents WHERE file_id=?", (file_id,))["data"]))
+        store.log("read", {"file": f["filename"], "documents": len(docs)})
+        if store.get_setting("auto_draft", "1") == "1":
+            for d in store.q("SELECT id,status FROM documents WHERE file_id=?", (file_id,)):
+                if d["status"] == "ready":
+                    try:
+                        create_draft(d["id"])
+                    except Exception as e:  # keep going, the error is shown on the document
+                        store.ex("UPDATE documents SET error=? WHERE id=?", (str(e), d["id"]))
+    except Exception as e:
+        store.ex("UPDATE files SET status='error', error=? WHERE id=?", (str(e), file_id))
+        store.log("read failed", {"file": f["filename"], "error": str(e)})
+
+
+def normalise(raw: dict, rd: dict) -> dict:
+    """Turn the AI answer into the form the review screen edits, with Odoo ids."""
+    partner = rd["partner_by_name"].get(raw.get("partner_match") or "")
+    lines = []
+    for l in raw.get("lines") or []:
+        acc = rd["acc_by_code"].get((l.get("account_code") or "").strip())
+        tax = rd["tax_by_name"].get(l.get("tax_name") or "")
+        qty = l.get("quantity") or 1
+        price = l.get("unit_price") or 0
+        converted = False
+        if l.get("price_includes_tax") and tax and not tax["price_include"] and tax["amount_type"] == "percent":
+            price = round(price / (1 + tax["amount"] / 100), 2)
+            converted = True
+        lines.append({
+            "description": l.get("description") or "",
+            "quantity": qty,
+            "unit_price": price,
+            "printed_price": l.get("unit_price"),
+            "converted_from_inclusive": converted,
+            "account_id": acc["id"] if acc else None,
+            "tax_id": tax["id"] if tax else None,
+            "why": l.get("why") or "",
+        })
+    inv_date = _clean_date(raw.get("invoice_date"))
+    return {
+        "doc_type": raw.get("doc_type") or "in_invoice",
+        "partner_id": partner["id"] if partner else None,
+        "partner_printed_name": raw.get("partner_printed_name") or "",
+        "ref": raw.get("ref") or "",
+        "invoice_date": inv_date,
+        "date": inv_date,
+        "due_date": _clean_date(raw.get("due_date")),
+        "currency": (raw.get("currency") or "JPY").upper(),
+        "lines": lines,
+        "printed_subtotal": raw.get("printed_subtotal"),
+        "printed_tax": raw.get("printed_tax"),
+        "printed_total": raw.get("printed_total"),
+        "pages": raw.get("pages") or "",
+        "confidence": raw.get("confidence") or "low",
+        "ai_warnings": raw.get("warnings") or [],
+        "checked_warnings": False,
+    }
+
+
+def _clean_date(s):
+    if not s:
+        return ""
+    try:
+        return datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return ""
+
+
+# -- maths and checks ----------------------------------------------------
+def totals(d: dict, rd: dict) -> dict:
+    """Same rounding as Odoo for JPY: each line and its tax rounded half up to whole yen."""
+    sub = tax = 0.0
+    for l in d["lines"]:
+        s = rnd((l.get("quantity") or 0) * (l.get("unit_price") or 0))
+        t = rd["tax_by_id"].get(l.get("tax_id"))
+        tx = rnd(s * t["amount"] / 100) if t and t["amount_type"] == "percent" else 0
+        sub += s
+        tax += tx
+    return {"subtotal": sub, "tax": tax, "total": sub + tax}
+
+
+def run_checks(doc: dict, rd: dict) -> list[dict]:
+    d = store.jload(doc["data"], {})
+    out: list[dict] = []
+
+    def err(t):
+        out.append({"level": "error", "text": t})
+
+    def warn(t):
+        out.append({"level": "warning", "text": t})
+
+    def ok(t):
+        out.append({"level": "ok", "text": t})
+
+    t = d.get("doc_type")
+    if t == "not_accounting":
+        err("The AI thinks this is not a bill, receipt or invoice. Change the type if it is.")
+        return out
+    if t not in DOC_TYPES:
+        err("Pick a document type.")
+    # partner
+    if d.get("partner_id"):
+        ok("Contact found in Odoo: " + rd["partner_by_id"].get(d["partner_id"], {}).get("name", "?"))
+    elif t == "in_receipt":
+        ok("Purchase receipt without a contact (as agreed).")
+    else:
+        err(f"Contact not found in Odoo for “{d.get('partner_printed_name') or '?'}”. Pick it, or create it in Odoo first.")
+    # dates
+    if not d.get("invoice_date"):
+        err("The bill date is missing.")
+    else:
+        dt = datetime.strptime(d["invoice_date"], "%Y-%m-%d").date()
+        if dt > date.today():
+            err(f"The bill date {d['invoice_date']} is in the future.")
+        elif (date.today() - dt).days > 400:
+            warn(f"The bill date {d['invoice_date']} is more than a year ago.")
+        else:
+            ok(f"Bill date {d['invoice_date']}.")
+    if d.get("currency") and d["currency"] != rd["me"]["currency"]:
+        err(f"The document is in {d['currency']} but the company currency is {rd['me']['currency']}. Enter it in Odoo by hand.")
+    if not d.get("ref") and t != "in_receipt":
+        warn("No bill number was read. Duplicates are harder to catch without it.")
+    # lines
+    if not d.get("lines"):
+        err("There are no lines.")
+    for i, l in enumerate(d.get("lines", []), 1):
+        acc = rd["acc_by_id"].get(l.get("account_id"))
+        if not acc:
+            err(f"Line {i}: pick an account.")
+        tax = rd["tax_by_id"].get(l.get("tax_id"))
+        if tax:
+            want = "purchase" if t in PURCHASE_TYPES else "sale"
+            if tax["type_tax_use"] != want:
+                err(f"Line {i}: tax “{tax['name']}” is a {tax['type_tax_use']} tax, not a {want} tax.")
+        if not (l.get("quantity") or 0) or (l.get("unit_price") is None):
+            err(f"Line {i}: quantity or price is missing.")
+        if l.get("converted_from_inclusive"):
+            ok(f"Line {i}: tax-inclusive price {yen(l.get('printed_price'))} turned into {yen(l['unit_price'])} before tax.")
+    # totals
+    tt = totals(d, rd)
+    pt = d.get("printed_total")
+    if pt is None:
+        err("The document total could not be read, so the amounts cannot be checked.")
+    elif abs(tt["total"] - pt) < 0.5:
+        ok(f"Lines add up to the printed total {yen(pt)}.")
+    else:
+        diff = tt["total"] - pt
+        err(f"Lines add up to {yen(tt['total'])} but the document says {yen(pt)} (difference {yen(diff)}).")
+    if d.get("printed_tax") is not None and pt is not None and abs(tt["tax"] - d["printed_tax"]) >= 0.5:
+        warn(f"Tax works out to {yen(tt['tax'])} but the document shows {yen(d['printed_tax'])}.")
+    if doc.get("odoo_id") and doc.get("odoo_total") is not None and pt is not None:
+        if abs(doc["odoo_total"] - pt) < 0.5:
+            ok(f"Odoo's own total for the draft is {yen(doc['odoo_total'])}, same as the document.")
+        else:
+            err(f"Odoo's total for the draft is {yen(doc['odoo_total'])}, not {yen(pt)}. Fix the draft before posting.")
+    # AI
+    if d.get("confidence") == "low":
+        warn("The AI was not confident reading this document.")
+    for w in d.get("ai_warnings") or []:
+        warn("AI note: " + w)
+    # Odoo duplicates and history
+    if d.get("partner_id") or d.get("ref"):
+        try:
+            out.extend(odoo_checks(doc, d, rd, tt))
+        except Exception as e:
+            warn(f"Could not check Odoo for duplicates: {e}")
+    # duplicates inside the dashboard
+    if d.get("ref"):
+        others = [o for o in store.q("SELECT id,data,status FROM documents WHERE id!=? AND status!='skipped'", (doc["id"],))
+                  if (store.jload(o["data"], {}).get("ref") or "").strip().lower() == d["ref"].strip().lower()
+                  and store.jload(o["data"], {}).get("partner_id") == d.get("partner_id")]
+        if others:
+            err(f"Another uploaded document has the same contact and number {d['ref']} (document #{others[0]['id']}).")
+    return out
+
+
+def odoo_checks(doc, d, rd, tt) -> list[dict]:
+    o = odoo()
+    out = []
+    t = d["doc_type"]
+    base = [["move_type", "=", t], ["state", "!=", "cancel"]]
+    if doc.get("odoo_id"):
+        base.append(["id", "!=", doc["odoo_id"]])
+    if d.get("partner_id"):
+        base.append(["partner_id", "=", d["partner_id"]])
+    found = []
+    if d.get("ref"):
+        found = o.search_read("account.move", base + [["ref", "=ilike", d["ref"].strip()]], ["name", "ref", "state"], limit=3)
+    if not found and d.get("partner_id") and d.get("invoice_date") and d.get("printed_total"):
+        found = o.search_read("account.move", base + [["invoice_date", "=", d["invoice_date"]],
+                                                    ["amount_total", "=", d["printed_total"]]], ["name", "ref", "state"], limit=3)
+    if found:
+        f = found[0]
+        out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate."})
+    else:
+        out.append({"level": "ok", "text": "Not in Odoo yet (no bill with the same contact and number or date and total)."})
+    if d.get("partner_id"):
+        hist = o.search_read("account.move.line", [["partner_id", "=", d["partner_id"]], ["move_id.move_type", "=", t],
+                                                    ["parent_state", "=", "posted"], ["display_type", "=", "product"]],
+                             ["account_id"], limit=40, order="date desc")
+        used = Counter(h["account_id"][0] for h in hist if h["account_id"])
+        if used:
+            for i, l in enumerate(d["lines"], 1):
+                if l.get("account_id") and l["account_id"] not in used:
+                    top = rd["acc_by_id"].get(used.most_common(1)[0][0], {})
+                    out.append({"level": "warning", "text": f"Line {i}: earlier documents from this contact never used this account; they mostly used {top.get('code')} {top.get('name')}."})
+    return out
+
+
+def recheck(doc_id: int) -> dict:
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    rd = ref_data()
+    checks = run_checks(doc, rd)
+    errors = any(c["level"] == "error" for c in checks)
+    warnings = any(c["level"] == "warning" for c in checks)
+    d = store.jload(doc["data"], {})
+    status = doc["status"]
+    if status in ("needs_review", "ready"):
+        status = "ready" if not errors and (not warnings or d.get("checked_warnings")) else "needs_review"
+    store.ex("UPDATE documents SET checks=?, status=?, updated_at=? WHERE id=?", (store.jdump(checks), status, store.now(), doc_id))
+    return {"checks": checks, "status": status}
+
+
+def can_post(doc: dict) -> tuple[bool, str]:
+    checks = store.jload(doc["checks"], [])
+    d = store.jload(doc["data"], {})
+    if any(c["level"] == "error" for c in checks):
+        return False, "Fix the red items first."
+    if any(c["level"] == "warning" for c in checks) and not d.get("checked_warnings"):
+        return False, "Tick “I have checked the warnings” first."
+    return True, ""
+
+
+# -- Odoo ------------------------------------------------------------------
+def move_vals(d: dict) -> dict:
+    vals = {
+        "move_type": d["doc_type"],
+        "invoice_date": d["invoice_date"],
+        "date": d.get("date") or d["invoice_date"],
+        "ref": d.get("ref") or False,
+        "partner_id": d.get("partner_id") or False,
+        "invoice_line_ids": [[0, 0, {
+            "name": l["description"] or "/",
+            "quantity": l["quantity"],
+            "price_unit": l["unit_price"],
+            "account_id": l["account_id"],
+            "tax_ids": [[6, 0, [l["tax_id"]] if l.get("tax_id") else []]],
+        }] for l in d["lines"]],
+    }
+    if d.get("due_date"):
+        vals["invoice_date_due"] = d["due_date"]
+    return vals
+
+
+def create_draft(doc_id: int) -> None:
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if doc["odoo_id"]:
+        raise ValueError("This document is already in Odoo.")
+    recheck(doc_id)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    okay, why = can_post(doc)
+    if not okay:
+        raise ValueError(why)
+    d = store.jload(doc["data"])
+    o = odoo()
+    move_id = o.create("account.move", [move_vals(d)])[0]
+    mv = o.read("account.move", [move_id], ["amount_total", "name", "state"])[0]
+    store.ex("UPDATE documents SET odoo_id=?, odoo_name=?, odoo_total=?, status='draft', error=NULL, updated_at=? WHERE id=?",
+             (move_id, mv["name"] or None, mv["amount_total"], store.now(), doc_id))
+    store.log("draft created", {"document": doc_id, "odoo_id": move_id, "total": mv["amount_total"]})
+    _attach(o, doc, move_id)
+    recheck(doc_id)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if store.get_setting("auto_post", "0") == "1":
+        checks = store.jload(doc["checks"], [])
+        if not any(c["level"] in ("error", "warning") for c in checks):
+            post(doc_id)
+
+
+def _attach(o, doc, move_id):
+    f = store.q1("SELECT * FROM files WHERE id=?", (doc["file_id"],))
+    if not f or not os.path.exists(f["path"]):
+        return
+    with open(f["path"], "rb") as fh:
+        b64 = base64.b64encode(fh.read()).decode()
+    try:
+        o.create("ir.attachment", [{"name": os.path.basename(f["path"]), "datas": b64, "res_model": "account.move",
+                                    "res_id": move_id, "mimetype": f["mime"] or "application/pdf"}])
+    except Exception as e:
+        store.log("attach failed", {"document": doc["id"], "error": str(e)})
+
+
+def update_draft(doc_id: int) -> None:
+    """Send the edited lines to the draft already in Odoo."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    o = odoo()
+    mv = o.read("account.move", [doc["odoo_id"]], ["state", "invoice_line_ids"])[0]
+    if mv["state"] != "draft":
+        raise ValueError("The entry in Odoo is no longer a draft, so it was not changed.")
+    d = store.jload(doc["data"])
+    vals = move_vals(d)
+    vals["invoice_line_ids"] = [[2, i, 0] for i in mv["invoice_line_ids"]] + vals["invoice_line_ids"]
+    o.write("account.move", [doc["odoo_id"]], vals)
+    total = o.read("account.move", [doc["odoo_id"]], ["amount_total"])[0]["amount_total"]
+    store.ex("UPDATE documents SET odoo_total=?, updated_at=? WHERE id=?", (total, store.now(), doc_id))
+    store.log("draft updated", {"document": doc_id, "odoo_id": doc["odoo_id"], "total": total})
+    recheck(doc_id)
+
+
+def post(doc_id: int) -> None:
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if not doc["odoo_id"]:
+        raise ValueError("Create the draft in Odoo first.")
+    recheck(doc_id)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    okay, why = can_post(doc)
+    if not okay:
+        raise ValueError(why)
+    d = store.jload(doc["data"])
+    o = odoo()
+    mv = o.read("account.move", [doc["odoo_id"]], ["state", "amount_total"])[0]
+    if mv["state"] == "posted":
+        pass
+    elif mv["state"] != "draft":
+        raise ValueError(f"The entry in Odoo is {mv['state']}, so it was not posted.")
+    elif abs(mv["amount_total"] - (d.get("printed_total") or 0)) >= 0.5:
+        raise ValueError(f"Odoo's total {yen(mv['amount_total'])} differs from the document {yen(d.get('printed_total'))}. Not posted.")
+    else:
+        o.call("account.move", "action_post", ids=[doc["odoo_id"]])
+    mv = o.read("account.move", [doc["odoo_id"]], ["name", "state", "amount_total"])[0]
+    store.ex("UPDATE documents SET status='posted', odoo_name=?, odoo_total=?, updated_at=? WHERE id=?",
+             (mv["name"], mv["amount_total"], store.now(), doc_id))
+    store.log("posted", {"document": doc_id, "odoo": mv["name"], "total": mv["amount_total"]})
+
+
+# -- tidy file names -----------------------------------------------------
+def _safe(s: str) -> str:
+    s = re.sub(r"[\\/:*?\"<>|\s]+", "_", s or "").strip("_.")
+    return s[:60] or "unknown"
+
+
+def file_neatly(file_id: int, d: dict | None) -> None:
+    """Move the upload to files/<year-month>/<type>/<date>_<contact>_<number>.<ext>."""
+    if not d:
+        return
+    f = store.q1("SELECT * FROM files WHERE id=?", (file_id,))
+    rd = ref_data()
+    who = rd["partner_by_id"].get(d.get("partner_id"), {}).get("name") or d.get("partner_printed_name") or "no-contact"
+    month = (d.get("invoice_date") or "undated")[:7]
+    folder = os.path.join(store.FILES_DIR, month, DOC_TYPES.get(d.get("doc_type"), "other").replace(" ", "_"))
+    os.makedirs(folder, exist_ok=True)
+    ext = os.path.splitext(f["filename"])[1].lower() or ".pdf"
+    name = f"{d.get('invoice_date') or 'undated'}_{_safe(who)}_{_safe(d.get('ref') or str(file_id))}{ext}"
+    target = os.path.join(folder, name)
+    n = 2
+    while os.path.exists(target) and target != f["path"]:
+        target = os.path.join(folder, name.replace(ext, f"_{n}{ext}"))
+        n += 1
+    if target != f["path"]:
+        os.replace(f["path"], target)
+        store.ex("UPDATE files SET path=? WHERE id=?", (target, file_id))

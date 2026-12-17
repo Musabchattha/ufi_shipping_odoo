@@ -1,0 +1,201 @@
+"""Reads documents with the OpenAI Responses API and returns strict JSON."""
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import os
+
+import httpx
+
+OPENAI_URL = os.environ.get("OPENAI_URL", "https://api.openai.com/v1/responses")
+DEFAULT_MODEL = "gpt-6.3-astra"
+
+
+class AIError(Exception):
+    pass
+
+
+def _s(nullable=False):
+    return {"type": ["string", "null"]} if nullable else {"type": "string"}
+
+
+def _n(nullable=False):
+    return {"type": ["number", "null"]} if nullable else {"type": "number"}
+
+
+def _obj(props: dict) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+BILL_SCHEMA = _obj({
+    "documents": {"type": "array", "items": _obj({
+        "doc_type": {"type": "string", "enum": ["in_invoice", "in_refund", "in_receipt", "out_invoice", "out_refund", "not_accounting"]},
+        "partner_printed_name": _s(True),
+        "partner_match": _s(True),
+        "ref": _s(True),
+        "invoice_date": _s(True),
+        "due_date": _s(True),
+        "currency": _s(True),
+        "lines": {"type": "array", "items": _obj({
+            "description": _s(),
+            "quantity": _n(),
+            "unit_price": _n(),
+            "price_includes_tax": {"type": "boolean"},
+            "account_code": _s(True),
+            "tax_name": _s(True),
+            "why": _s(),
+        })},
+        "printed_subtotal": _n(True),
+        "printed_tax": _n(True),
+        "printed_total": _n(True),
+        "pages": _s(True),
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "warnings": {"type": "array", "items": _s()},
+    })},
+})
+
+STATEMENT_SCHEMA = _obj({
+    "bank_name": _s(True),
+    "account_number": _s(True),
+    "currency": _s(True),
+    "period_start": _s(True),
+    "period_end": _s(True),
+    "opening_balance": _n(True),
+    "closing_balance": _n(True),
+    "lines": {"type": "array", "items": _obj({
+        "date": _s(),
+        "description": _s(),
+        "amount_in": _n(True),
+        "amount_out": _n(True),
+        "balance": _n(True),
+    })},
+    "warnings": {"type": "array", "items": _s()},
+})
+
+ALIAS_SCHEMA = _obj({
+    "matches": {"type": "array", "items": _obj({
+        "text": _s(),
+        "partner": _s(True),
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+    })},
+})
+
+
+def file_to_content(data: bytes, filename: str, mime: str) -> list[dict]:
+    name = filename.lower()
+    if name.endswith(".pdf") or mime == "application/pdf":
+        b64 = base64.b64encode(data).decode()
+        return [{"type": "input_file", "filename": filename, "file_data": f"data:application/pdf;base64,{b64}"}]
+    if mime.startswith("image/") or name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        mt = mime if mime.startswith("image/") else "image/jpeg"
+        b64 = base64.b64encode(data).decode()
+        return [{"type": "input_image", "image_url": f"data:{mt};base64,{b64}", "detail": "high"}]
+    return [{"type": "input_text", "text": "FILE CONTENT (" + filename + "):\n" + table_text(data, filename)}]
+
+
+def table_text(data: bytes, filename: str) -> str:
+    """Turn CSV / Excel into plain text rows (Japanese bank CSVs are often Shift-JIS)."""
+    if filename.lower().endswith((".xlsx", ".xlsm")):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
+        out = []
+        for ws in wb.worksheets:
+            out.append(f"# sheet {ws.title}")
+            for row in ws.iter_rows(values_only=True):
+                if any(c is not None for c in row):
+                    out.append("\t".join("" if c is None else str(c) for c in row))
+        return "\n".join(out)
+    for enc in ("utf-8-sig", "cp932", "euc-jp", "latin-1"):
+        try:
+            text = data.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    rows = csv.reader(io.StringIO(text))
+    return "\n".join("\t".join(r) for r in rows)
+
+
+def _call(api_key: str, model: str, system: str, content: list[dict], schema: dict, name: str) -> dict:
+    if not api_key:
+        raise AIError("The OpenAI API key is not set. Open Settings and add it.")
+    body = {
+        "model": model or DEFAULT_MODEL,
+        "input": [
+            {"role": "system", "content": [{"type": "input_text", "text": system}]},
+            {"role": "user", "content": content},
+        ],
+        "text": {"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
+    }
+    try:
+        r = httpx.post(OPENAI_URL, json=body, timeout=300,
+                       headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    except httpx.HTTPError as e:
+        raise AIError(f"Cannot reach OpenAI: {e}") from e
+    if r.status_code != 200:
+        try:
+            msg = r.json().get("error", {}).get("message") or r.text
+        except ValueError:
+            msg = r.text
+        raise AIError(f"OpenAI said ({r.status_code}): {msg[:500]}")
+    data = r.json()
+    texts = []
+    for item in data.get("output", []):
+        if item.get("type") == "message":
+            for c in item.get("content", []):
+                if c.get("type") == "output_text":
+                    texts.append(c.get("text", ""))
+                elif c.get("type") == "refusal":
+                    raise AIError("OpenAI refused to read this file: " + c.get("refusal", ""))
+    if not texts:
+        raise AIError("OpenAI returned no answer (status: %s)." % data.get("status"))
+    try:
+        return json.loads("".join(texts))
+    except ValueError as e:
+        raise AIError("OpenAI's answer was cut off or not valid. Try again, or split the file into smaller parts.") from e
+
+
+def read_bills(api_key, model, rules, accounts, taxes, partners, data, filename, mime) -> dict:
+    acc_txt = "\n".join(f"{a['code']} {a['name']}" for a in accounts)
+    tax_txt = "\n".join(f"{t['name']} ({t['type_tax_use']}, {t['amount']}%{', price includes tax' if t['price_include'] else ''})" for t in taxes)
+    partner_txt = "\n".join(p["name"] for p in partners)
+    system = (
+        "You are a careful Japanese bookkeeper entering documents into Odoo for UFI Shipping. "
+        "Read every page. One file may hold several separate invoices or receipts: return each as its own entry in "
+        "'documents' and say which pages it is on. Copy every amount exactly as printed; never invent numbers. "
+        "Dates must be YYYY-MM-DD (convert Japanese era dates, e.g. 令和8年 = 2026). "
+        "partner_match must be copied exactly from the CONTACTS list, or null if no contact clearly matches. "
+        "account_code must come from the ACCOUNTS list. tax_name must be copied exactly from the TAXES list, or null "
+        "for no tax. Set price_includes_tax true when the line amount printed already includes consumption tax. "
+        "quantity * unit_price must equal the printed line amount. Put anything unclear in warnings, and lower "
+        "the confidence.\n\nACCOUNTING RULES:\n" + rules +
+        "\n\nACCOUNTS:\n" + acc_txt + "\n\nTAXES:\n" + tax_txt + "\n\nCONTACTS:\n" + partner_txt
+    )
+    content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Read this document and return the entries."}]
+    return _call(api_key, model, system, content, BILL_SCHEMA, "bills")
+
+
+def read_statement(api_key, model, data, filename, mime) -> dict:
+    system = (
+        "You read Japanese bank statements (e.g. Musashino Bank 武蔵野銀行) for bookkeeping. Return EVERY transaction "
+        "line in order, from every page, with nothing skipped or merged. Dates YYYY-MM-DD (convert Japanese era dates; "
+        "令和8年 = 2026). amount_in = money received (お預り/入金), amount_out = money paid (お支払/出金); fill one and "
+        "set the other to null. Copy description text exactly as printed (keep katakana). balance = the running balance "
+        "printed on that line (残高), or null. opening_balance = balance before the first line; closing_balance = "
+        "balance after the last line. Never invent numbers; list anything unreadable in warnings."
+    )
+    content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the statement."}]
+    return _call(api_key, model, system, content, STATEMENT_SCHEMA, "statement")
+
+
+def guess_partners(api_key, model, texts: list[str], partners: list[str]) -> dict:
+    system = (
+        "Japanese bank statement descriptions show the payer or payee name, often in half-width katakana "
+        "(e.g. ﾕﾆ ﾄｳｷﾖｳ ｲﾝﾀ-ﾅｼﾖﾅﾙ = UNI TOKYO INTERNATIONAL, ｶ) = 株式会社). For each description, pick the contact "
+        "from CONTACTS it refers to, copied exactly, or null if none fits or it is not a person/company (ATM, fees, "
+        "tax, interest). Only say high when the name clearly matches.\n\nCONTACTS:\n" + "\n".join(partners)
+    )
+    content = [{"type": "input_text", "text": "DESCRIPTIONS:\n" + "\n".join(texts)}]
+    out = _call(api_key, model, system, content, ALIAS_SCHEMA, "aliases")
+    return {m["text"]: m for m in out.get("matches", [])}

@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}Settings{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+<form method="post" class="card">
+<h2>Main Odoo</h2>
+<p class="muted">Use an API key from a separate Odoo user (for example “Accounts Bot”) with Accountant rights, not your own password. Odoo API keys expire; when it stops working, make a new key and paste it here.</p>
+<div class="row">
+<label class="grow">Odoo address<input name="odoo_url" value="{{ s.odoo_url }}" placeholder="https://ufishipping.carbizerp.com"></label>
+<label>Database name<input name="odoo_db" value="{{ s.odoo_db }}" placeholder="leave empty if only one"></label>
+</div>
+<label>Odoo API key <small class="muted">({{ odoo_key }}; leave empty to keep it)</small><input name="odoo_api_key" type="password" autocomplete="off"></label>
+<h2>OpenAI</h2>
+<div class="row">
+<label class="grow">OpenAI API key <small class="muted">({{ ai_key }}; leave empty to keep it)</small><input name="openai_api_key" type="password" autocomplete="off"></label>
+<label>Model<input name="openai_model" value="{{ s.openai_model or default_model }}"></label>
+</div>
+<h2>Automatic steps</h2>
+<label class="tick"><input type="checkbox" name="auto_draft" value="1" {{ 'checked' if s.auto_draft != '0' }}> Create a <b>draft</b> in Odoo by itself when a document passes every check (recommended).</label>
+<label class="tick"><input type="checkbox" name="auto_post" value="1" {{ 'checked' if s.auto_post == '1' }}> Also <b>post</b> by itself when there are no red or yellow items at all (off is safer).</label>
+<h2>Bank matching</h2>
+<div class="row">
+<label>Largest difference to book as a fee (¥)<input name="fee_tolerance" class="num" value="{{ s.fee_tolerance or '1000' }}"></label>
+<label>Account for differences<input name="fee_account_code" value="{{ s.fee_account_code or '620000' }}"></label>
+</div>
+<h2>Accounting rules the AI follows</h2>
+<p class="muted">Plain English. Add a rule whenever the AI gets something wrong, for example “Bills from Oyama Remicon go to 151002”.</p>
+<textarea name="rules" rows="22">{{ s.rules }}</textarea>
+<div class="bar"><button name="action" value="save" class="btn primary">Save</button>
+<button name="action" value="test" class="btn">Test connections</button>
+<span class="spacer"></span>
+<button name="action" value="reset_rules" class="btn ghost" onclick="return confirm('Put the rules back to the defaults?')">Reset rules</button></div>
+</form>
+{% endblock %}

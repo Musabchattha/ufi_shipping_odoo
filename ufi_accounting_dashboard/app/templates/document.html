@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% block title %}Document {{ doc.id }}{% endblock %}
+{% block body %}
+{% set locked = doc.status == 'posted' %}
+<div class="head">
+  <h1>{{ DOC_TYPES.get(d.doc_type, 'Document') }} #{{ doc.id }} <span class="tag {{ 'green' if doc.status=='posted' else 'blue' if doc.status in ('ready','draft') else 'red' if doc.status=='needs_review' else '' }}">{{ STATUS.get(doc.status, doc.status) }}</span></h1>
+  <div>{% if doc.odoo_id %}<a class="btn" target="_blank" href="{{ odoo_url }}/odoo/account.move/{{ doc.odoo_id }}">Open {{ doc.odoo_name or 'draft' }} in Odoo ↗</a>{% endif %}
+  {% if next_id %}<a class="btn" href="/documents/{{ next_id }}">Next to check →</a>{% endif %}</div>
+</div>
+<div class="split">
+  <div class="preview card">
+    {% if f.mime and f.mime.startswith('image/') %}<img src="/files/{{ f.id }}/raw" alt="">
+    {% else %}<iframe src="/files/{{ f.id }}/raw#view=FitH"></iframe>{% endif %}
+    <div class="muted small">{{ f.filename }}{% if d.pages %} · pages {{ d.pages }}{% endif %}</div>
+  </div>
+  <form method="post" class="card editor" id="docform">
+    <ul class="checks">
+    {% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
+    </ul>
+    {% if doc.error %}<div class="flash error small">Last problem: {{ doc.error }}</div>{% endif %}
+    <fieldset {{ 'disabled' if locked }}>
+    <div class="row">
+      <label>Type<select name="doc_type">{% for k, v in DOC_TYPES.items() %}<option value="{{ k }}" {{ 'selected' if d.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label class="grow">Contact in Odoo {% if d.partner_printed_name %}<small class="muted">(printed: {{ d.partner_printed_name }})</small>{% endif %}
+        <select name="partner_id" class="searchable"><option value="">— none —</option>
+        {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="row">
+      <label>Number on document<input name="ref" value="{{ d.ref or '' }}"></label>
+      <label>Bill date<input type="date" name="invoice_date" value="{{ d.invoice_date or '' }}"></label>
+      <label>Accounting date<input type="date" name="date" value="{{ d.date or d.invoice_date or '' }}"></label>
+      <label>Due date<input type="date" name="due_date" value="{{ d.due_date or '' }}"></label>
+    </div>
+    <table class="lines">
+      <tr><th>Description</th><th class="num">Qty</th><th class="num">Price (before tax)</th><th>Account</th><th>Tax</th><th class="num">Amount</th><th></th></tr>
+      {% for l in d.lines %}{% include "line_row.html" %}{% endfor %}
+      {% set l = {'quantity': 1, 'unit_price': none, 'description': '', 'account_id': none, 'tax_id': none} %}<template id="rowtpl">{% include "line_row.html" %}</template>
+    </table>
+    {% if not locked %}<button type="button" class="btn small" id="addline">+ Add line</button>{% endif %}
+    <div class="totals">
+      <div><span>Before tax</span><b id="t_sub">{{ totals.subtotal|yen }}</b></div>
+      <div><span>Tax</span><b id="t_tax">{{ totals.tax|yen }}</b></div>
+      <div><span>Total from lines</span><b id="t_total">{{ totals.total|yen }}</b></div>
+      <div><span>Total printed on document</span><input name="printed_total" id="printed_total" class="num" value="{{ '%.0f'|format(d.printed_total) if d.printed_total is not none else '' }}"></div>
+      <div id="t_diff" class="diff"></div>
+    </div>
+    {% if checks|selectattr('level','equalto','warning')|list %}
+    <label class="tick"><input type="checkbox" name="checked_warnings" value="1" {{ 'checked' if d.checked_warnings }}> I have checked the yellow warnings and the entry is right.</label>
+    {% endif %}
+    </fieldset>
+    <div class="bar sticky">
+    {% if not locked %}
+      <button name="action" value="save" class="btn">Save &amp; check</button>
+      {% if not doc.odoo_id %}<button name="action" value="draft" class="btn">Create draft in Odoo</button>
+      {% else %}<button name="action" value="update_draft" class="btn">Update the Odoo draft</button>{% endif %}
+      <input type="hidden" name="go_next" value="1">
+      <button name="action" value="post" class="btn primary" {{ 'disabled' if checks|selectattr('level','equalto','error')|list else '' }} onclick="return confirm('Post this in Odoo? Posted entries are final.')">Post in Odoo</button>
+      {% if not can_post %}<span class="muted small">{{ why }}</span>{% endif %}
+      <span class="spacer"></span>
+      {% if doc.status != 'skipped' %}<button name="action" value="skip" class="btn ghost">Skip</button>{% else %}<button name="action" value="unskip" class="btn ghost">Un-skip</button>{% endif %}
+      {% if not doc.odoo_id %}<button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the whole file again with the AI? Your edits on this file will be lost.')">Read again</button>{% endif %}
+    {% else %}
+      <span class="muted">Posted in Odoo as {{ doc.odoo_name }}. To change it, reset it to draft in Odoo.</span>
+    {% endif %}
+    </div>
+    <script>window.TAXES = {{ rd.taxes|tojson }};</script>
+  </form>
+</div>
+{% endblock %}

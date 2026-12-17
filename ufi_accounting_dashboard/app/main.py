@@ -1,0 +1,567 @@
+"""UFI accounting dashboard: upload bills and bank statements, check them, send them to Odoo."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import mimetypes
+import os
+import queue
+import secrets
+import threading
+import time
+import traceback
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import ai, bank, bills, store
+from .core import clear_cache, ref_data, yen
+from .rules import DEFAULT_RULES
+
+HERE = os.path.dirname(__file__)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, max_body_size=400 * 1024 * 1024)
+app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
+tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
+tpl.env.filters["yen"] = yen
+tpl.env.globals.update(DOC_TYPES=bills.DOC_TYPES, STATUS=bills.STATUS_LABELS)
+
+ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+MAX_UPLOAD = 40 * 1024 * 1024
+ALLOWED = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".csv", ".xlsx", ".xlsm", ".txt")
+
+# -- background reader ---------------------------------------------------------
+jobs: queue.Queue = queue.Queue()
+
+
+def worker():
+    while True:
+        fid = jobs.get()
+        try:
+            f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
+            if f:
+                store.ex("UPDATE files SET status='reading' WHERE id=?", (fid,))
+                (bank.process_file if f["kind"] == "statement" else bills.process_file)(fid)
+        except Exception:
+            store.ex("UPDATE files SET status='error', error=? WHERE id=?", (traceback.format_exc()[-800:], fid))
+        finally:
+            jobs.task_done()
+
+
+@app.on_event("startup")
+def startup():
+    store.conn()
+    if not store.get_setting("rules"):
+        store.set_setting("rules", DEFAULT_RULES)
+    for f in store.q("SELECT id FROM files WHERE status IN ('queued','reading') ORDER BY id"):
+        jobs.put(f["id"])
+    for _ in range(int(os.environ.get("WORKERS", "2"))):
+        threading.Thread(target=worker, daemon=True).start()
+
+
+# -- auth and CSRF -------------------------------------------------------------
+_fails: dict[str, list[float]] = {}
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/static") or path in ("/login", "/health"):
+        return await call_next(request)
+    if not request.session.get("user"):
+        return RedirectResponse("/login", 303)
+    if request.method == "POST":
+        # The session cookie is SameSite=strict; also refuse posts that come from another site.
+        origin = request.headers.get("origin") or request.headers.get("referer") or ""
+        if origin and urlparse(origin).netloc != request.headers.get("host"):
+            return HTMLResponse("Refused: this form was sent from another website.", 403)
+    return await call_next(request)
+
+
+# added after guard so that it runs first (outermost)
+app.add_middleware(SessionMiddleware, secret_key=hashlib.sha256(("session:" + os.environ.get("APP_SECRET", "")).encode()).hexdigest(),
+                   session_cookie="ufi_dash", max_age=12 * 3600, same_site="strict",
+                   https_only=os.environ.get("COOKIE_SECURE", "0") == "1")
+
+
+def render(request: Request, name: str, **ctx):
+    ctx.setdefault("flash", request.session.pop("flash", None))
+    ctx["csrf"] = request.session.get("csrf", "")
+    ctx["request"] = request
+    ctx["counts"] = counts()
+    return tpl.TemplateResponse(request, name, ctx)
+
+
+def flash(request: Request, text: str, kind: str = "ok"):
+    request.session["flash"] = {"text": text, "kind": kind}
+
+
+def counts():
+    c = {r["status"]: r["n"] for r in store.q("SELECT status, COUNT(*) n FROM documents GROUP BY status")}
+    c["reading"] = store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"]
+    c["file_errors"] = store.q1("SELECT COUNT(*) n FROM files WHERE status='error'")["n"]
+    c["statements_open"] = store.q1("SELECT COUNT(*) n FROM statements WHERE status IN ('needs_review','ready')")["n"]
+    return c
+
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    return tpl.TemplateResponse(request, "login.html", {"request": request, "error": None,
+                                                        "no_password": not ADMIN_PASSWORD})
+
+
+@app.post("/login")
+async def login(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    ip = request.client.host if request.client else "?"
+    recent = [t for t in _fails.get(ip, []) if t > time.time() - 900]
+    if len(recent) >= 8:
+        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Too many tries. Wait 15 minutes.", "no_password": False})
+    good = ADMIN_PASSWORD and hmac.compare_digest(str(form.get("username", "")), ADMIN_USER) \
+        and hmac.compare_digest(str(form.get("password", "")), ADMIN_PASSWORD)
+    if not good:
+        _fails[ip] = recent + [time.time()]
+        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Wrong name or password.", "no_password": not ADMIN_PASSWORD})
+    request.session.clear()
+    request.session.update(user=ADMIN_USER, csrf=secrets.token_urlsafe(24))
+    store.log("login", {"ip": ip})
+    return RedirectResponse("/", 303)
+
+
+@app.get("/logout")
+def logout(request: Request):
+    request.session.clear()
+    return RedirectResponse("/login", 303)
+
+
+# -- home and upload -----------------------------------------------------------
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    configured = bool(store.get_setting("odoo_url") and store.get_setting("odoo_api_key") and store.get_setting("openai_api_key"))
+    files = store.q("SELECT * FROM files ORDER BY id DESC LIMIT 15")
+    return render(request, "home.html", configured=configured, files=files)
+
+
+@app.post("/upload")
+async def upload(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    kind = form.get("kind") or "bill"
+    files: list[UploadFile] = [f for f in form.getlist("files") if hasattr(f, "filename") and f.filename]
+    added, skipped = 0, []
+    inbox = os.path.join(store.FILES_DIR, "inbox")
+    os.makedirs(inbox, exist_ok=True)
+    for up in files:
+        name = os.path.basename(up.filename)
+        if not name.lower().endswith(ALLOWED):
+            skipped.append(f"{name} (type not supported)")
+            continue
+        data = await up.read()
+        if len(data) > MAX_UPLOAD:
+            skipped.append(f"{name} (over 40 MB)")
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if store.q1("SELECT id FROM files WHERE sha256=?", (digest,)):
+            skipped.append(f"{name} (already uploaded)")
+            continue
+        fid = store.ex("INSERT INTO files(filename,sha256,mime,kind,status,created_at) VALUES(?,?,?,?,?,?)",
+                       (name, digest, up.content_type or mimetypes.guess_type(name)[0] or "", kind, "queued", store.now()))
+        path = os.path.join(inbox, f"{fid}_{bills._safe(os.path.splitext(name)[0])}{os.path.splitext(name)[1].lower()}")
+        with open(path, "wb") as fh:
+            fh.write(data)
+        store.ex("UPDATE files SET path=? WHERE id=?", (path, fid))
+        jobs.put(fid)
+        added += 1
+    msg = f"{added} file(s) uploaded. The AI is reading them now; this page updates by itself."
+    if skipped:
+        msg += " Skipped: " + "; ".join(skipped)
+    flash(request, msg, "ok" if added else "warn")
+    return RedirectResponse("/", 303)
+
+
+@app.get("/files/{fid}/raw")
+def raw_file(fid: int):
+    f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
+    if not f or not f["path"] or not os.path.exists(f["path"]):
+        return HTMLResponse("File not found", 404)
+    return FileResponse(f["path"], media_type=f["mime"] or None, filename=os.path.basename(f["path"]),
+                        content_disposition_type="inline")
+
+
+@app.post("/files/{fid}")
+async def file_action(request: Request, fid: int):
+    form = await request.form(max_fields=50000, max_files=300)
+    act = form.get("action")
+    f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
+    if not f:
+        return RedirectResponse("/", 303)
+    if act == "retry":
+        store.ex("UPDATE files SET status='queued', error=NULL WHERE id=?", (fid,))
+        jobs.put(fid)
+        flash(request, f"Reading {f['filename']} again.")
+    elif act == "delete":
+        in_odoo = store.q1("SELECT COUNT(*) n FROM documents WHERE file_id=? AND odoo_id IS NOT NULL", (fid,))["n"]
+        if in_odoo:
+            flash(request, "This file already has entries in Odoo, so it was kept.", "warn")
+        else:
+            store.ex("DELETE FROM documents WHERE file_id=?", (fid,))
+            store.ex("DELETE FROM statements WHERE file_id=?", (fid,))
+            store.ex("DELETE FROM files WHERE id=?", (fid,))
+            if f["path"] and os.path.exists(f["path"]):
+                os.remove(f["path"])
+            store.log("file deleted", f["filename"])
+            flash(request, f"Deleted {f['filename']}.")
+    return RedirectResponse(form.get("back") or "/", 303)
+
+
+@app.get("/status.json")
+def status_json():
+    return {"reading": counts()["reading"]}
+
+
+# -- documents -------------------------------------------------------------------
+@app.get("/documents", response_class=HTMLResponse)
+def documents(request: Request, status: str = ""):
+    sql = "SELECT d.*, f.filename FROM documents d JOIN files f ON f.id=d.file_id"
+    args = ()
+    if status:
+        sql += " WHERE d.status=?"
+        args = (status,)
+    rows = store.q(sql + " ORDER BY d.id DESC LIMIT 500", args)
+    try:
+        rd = ref_data()
+    except Exception:
+        rd = None
+    for r in rows:
+        r["d"] = store.jload(r["data"], {})
+        r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
+        r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
+        r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_printed_name")
+    return render(request, "documents.html", rows=rows, status=status)
+
+
+@app.get("/documents/{doc_id}", response_class=HTMLResponse)
+def document(request: Request, doc_id: int):
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if not doc:
+        return RedirectResponse("/documents", 303)
+    f = store.q1("SELECT * FROM files WHERE id=?", (doc["file_id"],))
+    try:
+        rd = ref_data()
+    except Exception as e:
+        flash(request, f"Cannot load accounts from Odoo: {e}", "error")
+        return RedirectResponse("/settings", 303)
+    d = store.jload(doc["data"], {})
+    t = bills.totals(d, rd)
+    can, why = bills.can_post(doc)
+    nxt = store.q1("SELECT id FROM documents WHERE status='needs_review' AND id!=? ORDER BY id LIMIT 1", (doc_id,))
+    odoo_url = store.get_setting("odoo_url").rstrip("/")
+    return render(request, "document.html", doc=doc, d=d, f=f, rd=rd, totals=t, checks=store.jload(doc["checks"], []),
+                  can_post=can, why=why, next_id=nxt["id"] if nxt else None, odoo_url=odoo_url)
+
+
+def _num(v, default=0.0):
+    try:
+        return float(str(v).replace(",", "").replace("¥", "").strip())
+    except (TypeError, ValueError):
+        return default
+
+
+@app.post("/documents/{doc_id}")
+async def document_action(request: Request, doc_id: int):
+    form = await request.form(max_fields=50000, max_files=300)
+    act = form.get("action", "save")
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if not doc:
+        return RedirectResponse("/documents", 303)
+    d = store.jload(doc["data"], {})
+    if doc["status"] != "posted" and act in ("save", "draft", "update_draft", "post"):
+        d["doc_type"] = form.get("doc_type") or d.get("doc_type")
+        d["partner_id"] = int(form.get("partner_id")) if (form.get("partner_id") or "").isdigit() else None
+        for k in ("ref", "invoice_date", "date", "due_date"):
+            d[k] = (form.get(k) or "").strip()
+        d["printed_total"] = _num(form.get("printed_total"), None) if form.get("printed_total") not in (None, "") else None
+        d["checked_warnings"] = form.get("checked_warnings") == "1"
+        desc, qty, price, acc, tax = (form.getlist(k) for k in ("l_description", "l_quantity", "l_unit_price", "l_account_id", "l_tax_id"))
+        old = d.get("lines", [])
+        lines = []
+        for i in range(len(desc)):
+            if not desc[i].strip() and not price[i].strip():
+                continue
+            prev = old[i] if i < len(old) else {}
+            new_price = _num(price[i])
+            lines.append({
+                "description": desc[i].strip(), "quantity": _num(qty[i], 1), "unit_price": new_price,
+                "account_id": int(acc[i]) if acc[i].isdigit() else None,
+                "tax_id": int(tax[i]) if tax[i].isdigit() else None,
+                "why": prev.get("why", ""),
+                "printed_price": prev.get("printed_price"),
+                "converted_from_inclusive": prev.get("converted_from_inclusive") and prev.get("unit_price") == new_price,
+            })
+        d["lines"] = lines
+        if d["partner_id"] and d.get("partner_printed_name"):
+            pass
+        store.ex("UPDATE documents SET data=?, updated_at=? WHERE id=?", (store.jdump(d), store.now(), doc_id))
+    try:
+        if act == "save":
+            bills.recheck(doc_id)
+            flash(request, "Saved and checked again.")
+        elif act == "draft":
+            bills.create_draft(doc_id)
+            flash(request, "Created as a draft in Odoo. Check it, then press Post.")
+        elif act == "update_draft":
+            bills.update_draft(doc_id)
+            flash(request, "The draft in Odoo was updated.")
+        elif act == "post":
+            if doc["odoo_id"]:
+                if doc["status"] == "draft":
+                    bills.update_draft(doc_id)
+            else:
+                bills.create_draft(doc_id)
+            bills.post(doc_id)
+            flash(request, "Posted in Odoo.")
+            nxt = store.q1("SELECT id FROM documents WHERE status IN ('needs_review','ready','draft') AND id!=? ORDER BY id LIMIT 1", (doc_id,))
+            if nxt and form.get("go_next") == "1":
+                return RedirectResponse(f"/documents/{nxt['id']}", 303)
+        elif act == "skip":
+            store.ex("UPDATE documents SET status='skipped' WHERE id=?", (doc_id,))
+            flash(request, "Marked as skipped. Nothing was sent to Odoo.")
+        elif act == "unskip":
+            store.ex("UPDATE documents SET status='needs_review' WHERE id=?", (doc_id,))
+            bills.recheck(doc_id)
+        elif act == "reread":
+            if doc["odoo_id"]:
+                raise ValueError("This document is already in Odoo; change it there.")
+            store.ex("DELETE FROM documents WHERE file_id=?", (doc["file_id"],))
+            store.ex("UPDATE files SET status='queued' WHERE id=?", (doc["file_id"],))
+            jobs.put(doc["file_id"])
+            flash(request, "Reading the file again. It will show up in the list shortly.")
+            return RedirectResponse("/documents", 303)
+    except Exception as e:
+        store.ex("UPDATE documents SET error=? WHERE id=?", (str(e), doc_id))
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/documents/{doc_id}", 303)
+
+
+@app.post("/documents-bulk")
+async def documents_bulk(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    ids = [int(i) for i in form.getlist("ids") if i.isdigit()]
+    act = form.get("action")
+    done, failed = 0, []
+    for i in ids:
+        try:
+            doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
+            if act == "draft" and not doc["odoo_id"]:
+                bills.create_draft(i)
+            elif act == "post":
+                if not doc["odoo_id"]:
+                    bills.create_draft(i)
+                bills.post(i)
+            elif act == "recheck":
+                bills.recheck(i)
+            done += 1
+        except Exception as e:
+            failed.append(f"#{i}: {e}")
+    flash(request, f"{done} done." + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
+    return RedirectResponse(form.get("back") or "/documents", 303)
+
+
+# -- bank statements -----------------------------------------------------------
+@app.get("/statements", response_class=HTMLResponse)
+def statements(request: Request):
+    rows = store.q("SELECT s.*, f.filename FROM statements s JOIN files f ON f.id=s.file_id ORDER BY s.id DESC")
+    for r in rows:
+        r["d"] = store.jload(r["data"], {})
+        r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
+    return render(request, "statements.html", rows=rows)
+
+
+@app.get("/statements/{sid}", response_class=HTMLResponse)
+def statement(request: Request, sid: int):
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    if not st:
+        return RedirectResponse("/statements", 303)
+    f = store.q1("SELECT * FROM files WHERE id=?", (st["file_id"],))
+    try:
+        rd = ref_data()
+    except Exception as e:
+        flash(request, f"Cannot load journals from Odoo: {e}", "error")
+        return RedirectResponse("/settings", 303)
+    d = store.jload(st["data"], {})
+    run = d.get("opening_balance")
+    for l in d.get("lines", []):
+        if run is not None and l.get("include", True):
+            run = round(run + l["amount"], 2)
+        l["running"] = run
+        l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
+    return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []))
+
+
+@app.post("/statements/{sid}")
+async def statement_action(request: Request, sid: int):
+    form = await request.form(max_fields=50000, max_files=300)
+    act = form.get("action", "save")
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    if not st:
+        return RedirectResponse("/statements", 303)
+    try:
+        if st["status"] != "imported" and act in ("save", "import"):
+            d = store.jload(st["data"], {})
+            d["opening_balance"] = _num(form.get("opening_balance"), None) if form.get("opening_balance") else None
+            d["closing_balance"] = _num(form.get("closing_balance"), None) if form.get("closing_balance") else None
+            dates, descs, amts, bals = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance"))
+            inc = set(form.getlist("l_include"))
+            d["lines"] = [{"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
+                           "balance": _num(bals[i], None) if bals[i].strip() else None, "include": str(i) in inc}
+                          for i in range(len(dates))]
+            d["checked_warnings"] = form.get("checked_warnings") == "1"
+            jid = form.get("journal_id")
+            store.ex("UPDATE statements SET data=?, journal_id=? WHERE id=?",
+                     (store.jdump(d), int(jid) if jid and jid.isdigit() else None, sid))
+            bank.recheck(sid)
+        if act == "import":
+            r = bank.import_to_odoo(sid)
+            flash(request, f"{r['imported']} bank line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
+            return RedirectResponse(f"/match?journal_id={store.q1('SELECT journal_id FROM statements WHERE id=?', (sid,))['journal_id']}", 303)
+        if act == "save":
+            flash(request, "Saved and checked again.")
+        if act == "reread":
+            store.ex("DELETE FROM statements WHERE id=?", (sid,))
+            store.ex("UPDATE files SET status='queued' WHERE id=?", (st["file_id"],))
+            jobs.put(st["file_id"])
+            flash(request, "Reading the statement again.")
+            return RedirectResponse("/statements", 303)
+    except Exception as e:
+        flash(request, str(e), "error")
+    return RedirectResponse(f"/statements/{sid}", 303)
+
+
+# -- matching --------------------------------------------------------------------
+@app.get("/match", response_class=HTMLResponse)
+def match(request: Request, journal_id: int = 0):
+    try:
+        rd = ref_data()
+    except Exception as e:
+        flash(request, f"Cannot reach Odoo: {e}", "error")
+        return RedirectResponse("/settings", 303)
+    journals = rd["bank_journals"]
+    if not journal_id and journals:
+        journal_id = journals[0]["id"]
+    results, error = [], None
+    if journal_id:
+        try:
+            results = bank.suggest(journal_id)
+        except Exception as e:
+            error = str(e)
+    for r in results:
+        if not r["suggestion"]:
+            r["acc_guess"] = bank.account_guess(r["line"]["payment_ref"] or "", rd)
+    fee_code = store.get_setting("fee_account_code", "620000")
+    fee_acc = rd["acc_by_code"].get(fee_code)
+    return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
+                  fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"), accounts=rd["accounts"],
+                  n_sug=sum(1 for r in results if r["suggestion"]), n_open=len(results))
+
+
+@app.post("/match")
+async def match_do(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    journal_id = form.get("journal_id")
+    rd = ref_data()
+    fee_acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+    done, failed = 0, []
+    for key in form.getlist("pick"):
+        line_id = int(key)
+        items = [int(x) for x in (form.get(f"items_{line_id}") or "").split(",") if x.isdigit()]
+        acc = form.get(f"acc_{line_id}") or ""
+        if not items:
+            if acc.isdigit():
+                try:
+                    bank.book_to_account(line_id, int(acc))
+                    done += 1
+                except Exception as e:
+                    failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
+            continue
+        try:
+            bank.reconcile(line_id, items, fee_acc["id"] if fee_acc else None)
+            text, pid, pname = form.get(f"text_{line_id}"), form.get(f"pid_{line_id}"), form.get(f"pname_{line_id}")
+            if text and pid and pid.isdigit():
+                bank.remember_alias(text, int(pid), pname or "")
+            done += 1
+        except Exception as e:
+            failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
+    flash(request, f"{done} bank line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
+          "warn" if failed else "ok")
+    return RedirectResponse(f"/match?journal_id={journal_id}", 303)
+
+
+# -- settings ---------------------------------------------------------------------
+@app.get("/settings", response_class=HTMLResponse)
+def settings(request: Request):
+    s = {k: store.get_setting(k) for k in ("odoo_url", "odoo_db", "openai_model", "rules", "auto_draft", "auto_post",
+                                           "fee_tolerance", "fee_account_code")}
+    s.setdefault("openai_model", ai.DEFAULT_MODEL)
+    return render(request, "settings.html", s=s, odoo_key=store.masked("odoo_api_key"), ai_key=store.masked("openai_api_key"),
+                  default_model=ai.DEFAULT_MODEL)
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    act = form.get("action", "save")
+    if act == "save":
+        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code"):
+            store.set_setting(k, (form.get(k) or "").strip())
+        store.set_setting("rules", (form.get("rules") or "").strip() or DEFAULT_RULES)
+        store.set_setting("auto_draft", "1" if form.get("auto_draft") else "0")
+        store.set_setting("auto_post", "1" if form.get("auto_post") else "0")
+        for k in ("odoo_api_key", "openai_api_key"):
+            v = (form.get(k) or "").strip()
+            if v:
+                store.set_setting(k, v)
+        clear_cache()
+        store.log("settings saved", "keys changed" if form.get("odoo_api_key") or form.get("openai_api_key") else "no key change")
+        flash(request, "Settings saved.")
+    elif act == "reset_rules":
+        store.set_setting("rules", DEFAULT_RULES)
+        flash(request, "Accounting rules reset to the defaults.")
+    elif act == "test":
+        msgs = []
+        try:
+            clear_cache()
+            me = ref_data(force=True)["me"]
+            rd = ref_data()
+            msgs.append(f"Odoo OK: signed in as {me['user']} ({me['login']}) at {me['company']}, currency {me['currency']}; "
+                        f"{len(rd['accounts'])} accounts, {len(rd['partners'])} contacts, "
+                        f"{len(rd['bank_journals'])} bank/cash journals.")
+            missing = [t for t in ("10% Purchase", "10% Sales") if t not in rd["tax_by_name"]]
+            if missing:
+                msgs.append("Note: taxes not found in Odoo: " + ", ".join(missing))
+        except Exception as e:
+            msgs.append(f"Odoo problem: {e}")
+        try:
+            import httpx
+            key = store.get_setting("openai_api_key")
+            if not key:
+                raise ValueError("no key saved")
+            r = httpx.get("https://api.openai.com/v1/models/" + (store.get_setting("openai_model") or ai.DEFAULT_MODEL),
+                          headers={"Authorization": f"Bearer {key}"}, timeout=30)
+            msgs.append("OpenAI OK: the model is available." if r.status_code == 200 else f"OpenAI problem ({r.status_code}): {r.text[:200]}")
+        except Exception as e:
+            msgs.append(f"OpenAI problem: {e}")
+        flash(request, " ".join(msgs), "error" if "problem" in " ".join(msgs) else "ok")
+    return RedirectResponse("/settings", 303)
+
+
+@app.get("/log", response_class=HTMLResponse)
+def log_page(request: Request):
+    return render(request, "log.html", rows=store.q("SELECT * FROM log ORDER BY id DESC LIMIT 500"))

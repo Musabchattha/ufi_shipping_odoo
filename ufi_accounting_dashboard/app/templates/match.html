@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block title %}Match bank lines{% endblock %}
+{% block body %}
+<h1>Match bank lines</h1>
+<form method="get" class="row">
+<label>Bank journal<select name="journal_id" onchange="this.form.submit()">
+{% for j in journals %}<option value="{{ j.id }}" {{ 'selected' if j.id == journal_id }}>{{ j.name }} ({{ j.code }})</option>{% endfor %}</select></label>
+<button class="btn">Refresh</button></form>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+<p class="muted">These are the bank lines in Odoo that are not matched yet ({{ results|length }}), with the invoice or bill each one most likely pays ({{ n_sug }} found).
+Green suggestions are ticked for you. Yellow ones need a look. A difference (for example the customer's bank fee) is booked to
+{% if fee_acc %}<b>{{ fee_acc.code }} {{ fee_acc.name }}</b>{% else %}<b class="bad">no account – set one in Settings</b>{% endif %}.
+Every match is checked again in Odoo just before it is saved.</p>
+<form method="post">
+<input type="hidden" name="journal_id" value="{{ journal_id }}">
+<table class="list match">
+<tr><th></th><th>Date</th><th>Bank text</th><th class="num">Amount</th><th>Pays</th><th class="num">Open amount</th><th class="num">Difference</th><th>Why</th></tr>
+{% for r in results %}{% set l = r.line %}{% set s = r.suggestion %}
+<tr class="{{ 'sug-' ~ s.confidence if s else 'nosug' }}">
+<td>{% if s %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if s.confidence == 'high' and not s.difference }}>{% endif %}
+<input type="hidden" name="text_{{ l.id }}" value="{{ l.payment_ref }}">
+{% if s %}<input type="hidden" name="items_{{ l.id }}" value="{{ s['items']|map(attribute='id')|join(',') }}">
+{% set p = s['items'][0].partner_id %}{% if p %}<input type="hidden" name="pid_{{ l.id }}" value="{{ p[0] }}"><input type="hidden" name="pname_{{ l.id }}" value="{{ p[1] }}">{% endif %}{% endif %}</td>
+<td class="nowrap">{{ l.date }}</td>
+<td>{{ l.payment_ref }}{% if r.partner_hint %}<br><small class="muted">= {{ r.partner_hint }}</small>{% endif %}</td>
+<td class="num {{ 'in' if l.amount > 0 else 'out' }}">{{ l.amount|yen }}</td>
+{% if s %}
+<td>{% for i in s['items'] %}<div>{{ i.move_name }}{% if i.ref %} <small class="muted">({{ i.ref }})</small>{% endif %} · {{ i.partner_id[1] if i.partner_id else '' }}</div>{% endfor %}</td>
+<td class="num">{% for i in s['items'] %}<div>{{ i.amount_residual|yen }}</div>{% endfor %}</td>
+<td class="num">{{ s.difference|yen if s.difference else '' }}</td>
+<td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence=='medium' else 'red' }}">{{ s.confidence }}</span> <small>{{ s.why }}</small></td>
+{% else %}
+<td colspan="4"><span class="muted">No invoice or bill found.</span>
+<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_guess }} title="Tick to book this line straight to the account">
+<select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
+{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>
+{% if r.candidates %}<details><summary>Open items of {{ r.partner_hint }}</summary>
+{% for i in r.candidates %}<div class="small">{{ i.move_name }} · {{ i.date }} · {{ i.amount_residual|yen }}</div>{% endfor %}</details>{% endif %}
+<small class="muted">For fees, interest or transfers pick an account. For a customer or vendor payment, put the invoice in Odoo first.</small></td>
+{% endif %}</tr>
+{% else %}<tr><td colspan="8" class="muted">No unmatched bank lines in this journal.</td></tr>{% endfor %}
+</table>
+{% if n_open %}<div class="bar sticky"><button class="btn primary" onclick="return confirm('Match the ticked bank lines in Odoo?')">Match ticked lines in Odoo</button>
+<button type="button" class="btn ghost" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=false)">Untick all</button></div>{% endif %}
+</form>
+{% endblock %}

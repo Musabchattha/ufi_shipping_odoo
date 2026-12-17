@@ -1,0 +1,11 @@
+# UFI accounting dashboard: its own container, separate from Odoo.
+services:
+  ufi-accounts:
+    build: .
+    container_name: ufi-accounts
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PORT:-8090}:8090"
+    volumes:
+      - ./data:/data

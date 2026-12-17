@@ -1,0 +1,103 @@
+# UFI Accounts dashboard
+
+A small web page that runs in its own Docker container on the office server. You upload bills,
+receipts and bank statements. The AI (OpenAI) reads them, the dashboard checks every number, and
+then it sends them to the main Odoo (ufishipping.carbizerp.com): bills as drafts, then posted when you
+press **Post**, and bank lines matched to their invoices and bills.
+
+It never touches Odoo's code or database directly. It only uses Odoo's official API with an API key,
+so it works the same on the test copy and on the live Odoo.
+
+## What it checks before anything goes to Odoo
+
+**Bills, receipts and invoices**
+- The lines add up to the total printed on the document (using Odoo's own yen rounding).
+- After the draft is created, Odoo's own total must equal the printed total, or posting is blocked.
+- The contact exists in Odoo. If not, you pick it (or create it in Odoo first).
+- The bill is not already in Odoo (same contact and number, or same contact, date and total) and was not uploaded twice.
+- Every line has an account, and the tax fits (purchase tax on bills, sales tax on invoices).
+- The account matches what earlier bills from the same vendor used. If not, a yellow warning asks you to look.
+- The date is not in the future.
+- Tax-inclusive prices (for example EAA) are turned into prices before tax.
+
+Red items block the entry. Yellow items need you to tick “I have checked the warnings”.
+
+**Bank statements**
+- Opening balance + all lines = closing balance, so no line is missing.
+- The running balance agrees on every line, so no line is misread.
+- Odoo's bank balance before the statement equals the statement's opening balance.
+- Lines already in Odoo are skipped, so uploading the same month twice does no harm.
+
+**Bank matching**
+- Each unmatched bank line in Odoo gets the invoice or bill it most likely pays: by invoice number in the bank
+  text, by contact name (katakana names are recognised), by exact amount, or by two to four invoices that add up.
+- If a customer paid a little less (the bank transfer fee), the difference goes to 620000 Bank Fees.
+  The largest difference allowed is set in Settings (default ¥1,000).
+- Bank fees, interest and transfers with no invoice can be booked straight to an account.
+- Everything is checked again in Odoo just before the match is saved.
+- The dashboard remembers which contact a bank name belongs to and which account you used for a bank text.
+
+Files are tidied into `data/files/<year-month>/<type>/<date>_<contact>_<number>.pdf`, and each PDF is attached to its
+bill in Odoo. Every action is written to the **Activity log**.
+
+## Setting it up on the server (one time)
+
+You need Docker on the server (it is already there for the test Odoo).
+
+1. Copy the `ufi_accounting_dashboard` folder to the server, for example to `~/ufi-accounts`.
+2. In that folder run:
+   ```
+   ./install.sh
+   ```
+   It creates a password, prints it once, and starts the dashboard. Write the password down.
+3. Open `http://10.90.20.35:8090` in the browser and sign in with name `musab` and that password.
+   (To change the name or password later: edit the `.env` file in the folder, then run `docker compose up -d`.)
+
+## Making the Odoo API key (in the main Odoo)
+
+Use a separate Odoo user, so you can see in Odoo what the dashboard did and switch it off at any time.
+
+1. In Odoo go to **Settings → Users & Companies → Users → New**. Name: `Accounts Bot`. Email/login: any address you control.
+2. Under **Access Rights**, set **Accounting** to **Accountant** (on the test copy without the Accounting app:
+   **Invoicing: Billing Administrator**, and tick **Show Full Accounting Features** in Technical settings).
+3. Save. Then click **Action → Change Password** or sign in as that user once.
+4. Signed in as **Accounts Bot**, open **My Profile (top-right) → Account Security → New API Key**. Name it `dashboard`,
+   pick the longest duration offered, and copy the key. Odoo shows it only once.
+5. In the dashboard, open **Settings**, fill in:
+   - Odoo address: `https://ufishipping.carbizerp.com`
+   - Database name: leave empty unless Odoo asks you to choose a database when you sign in.
+   - Odoo API key: paste it.
+   - OpenAI API key: paste yours.
+6. Press **Save**, then **Test connections**. You should see “Odoo OK … currency JPY” and “OpenAI OK”.
+
+Odoo API keys expire. When the test says the key is refused, make a new key (step 4) and paste it in Settings.
+The keys are stored encrypted on the server and are never shown again in the dashboard.
+
+## Daily use
+
+1. **Upload** page: drop bills (PDF or photos) in the left box, bank statements (PDF, CSV or Excel) in the right box.
+2. **Bills & invoices → Needs your check**: open each one. The PDF is on the left, the entry on the right.
+   Fix anything red, tick the warnings box if there are yellow items, then press **Post in Odoo**.
+   You can also tick several on the list and press **Post in Odoo** once.
+3. **Bank statements**: open the new statement. If all checks are green, press **Send to Odoo**.
+4. **Match bank lines**: green suggestions are already ticked. Look at the yellow and red ones, tick the right ones,
+   and press **Match ticked lines in Odoo**. Lines with no match are usually missing invoices: add them in Odoo and refresh.
+
+If the AI gets something wrong again and again (for example the account for one vendor), add one plain sentence to
+**Settings → Accounting rules**, such as “Bills from Oyama Remicon go to 151002 Construction In Progress”.
+
+## Safety
+
+- Sign-in with a password, locked for 15 minutes after 8 wrong tries.
+- Keep it on the office network. Do not open port 8090 to the internet. If it must be reached from outside,
+  put it behind https and set `COOKIE_SECURE=1` in `.env`.
+- **Auto-post is off** by default. Nothing is posted without your click. You can turn on “post by itself when there
+  are no red or yellow items” in Settings later, once you trust it.
+- Back up the `data` folder (it holds the uploaded files and the dashboard's records).
+
+## For a developer
+
+Python 3.13, FastAPI, SQLite, no other services. Odoo is reached with the JSON-2 API (`/json/2/<model>/<method>`,
+bearer API key). OpenAI is reached with the Responses API with strict JSON schemas (`app/ai.py`); the model is set in
+Settings. Bank matching replaces the statement line's suspense line with receivable/payable lines and reconciles
+them (`app/bank.py: reconcile`), which is what Odoo's own reconcile screen does.

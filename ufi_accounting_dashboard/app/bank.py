@@ -1,0 +1,440 @@
+"""Bank statements: read, check balances, import into Odoo, find matches, reconcile."""
+from __future__ import annotations
+
+import itertools
+import re
+import unicodedata
+from collections import Counter, defaultdict
+
+from . import ai, store
+from .core import odoo, ref_data, rnd, yen
+
+
+# -- reading -------------------------------------------------------------
+def process_file(file_id: int) -> None:
+    f = store.q1("SELECT * FROM files WHERE id=?", (file_id,))
+    try:
+        with open(f["path"], "rb") as fh:
+            data = fh.read()
+        out = ai.read_statement(store.get_setting("openai_api_key"), store.get_setting("openai_model", ai.DEFAULT_MODEL),
+                                data, f["filename"], f["mime"])
+        lines = []
+        for l in out.get("lines") or []:
+            amt = (l.get("amount_in") or 0) - (l.get("amount_out") or 0)
+            lines.append({"date": (l.get("date") or "")[:10], "description": l.get("description") or "",
+                          "amount": rnd(amt, 2), "balance": l.get("balance"), "include": True})
+        out["lines"] = lines
+        journal_id = _guess_journal(out)
+        sid = store.ex("INSERT INTO statements(file_id,status,journal_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                       (file_id, "needs_review", journal_id, store.jdump(out), store.now(), store.now()))
+        recheck(sid)
+        store.ex("UPDATE files SET status='done', error=NULL WHERE id=?", (file_id,))
+        store.log("statement read", {"file": f["filename"], "lines": len(lines)})
+    except Exception as e:
+        store.ex("UPDATE files SET status='error', error=? WHERE id=?", (str(e), file_id))
+        store.log("statement read failed", {"file": f["filename"], "error": str(e)})
+
+
+def _guess_journal(out) -> int | None:
+    try:
+        js = [j for j in ref_data()["bank_journals"] if j["type"] == "bank"]
+    except Exception:
+        return None
+    return js[0]["id"] if len(js) == 1 else None
+
+
+def norm(s: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "")).strip().upper()
+
+
+def run_checks(st: dict) -> list[dict]:
+    d = store.jload(st["data"], {})
+    out = []
+    lines = [l for l in d.get("lines", []) if l.get("include", True)]
+    all_lines = d.get("lines", [])
+    if not lines:
+        out.append({"level": "error", "text": "No transaction lines were read."})
+        return out
+    bad = [i for i, l in enumerate(all_lines, 1) if not re.match(r"^\d{4}-\d{2}-\d{2}$", l.get("date") or "")]
+    if bad:
+        out.append({"level": "error", "text": f"Lines {', '.join(map(str, bad[:10]))} have no valid date."})
+    zero = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not l.get("amount")]
+    if zero:
+        out.append({"level": "error", "text": f"Lines {', '.join(map(str, zero[:10]))} have no amount."})
+    ob, cb = d.get("opening_balance"), d.get("closing_balance")
+    total = rnd(sum(l["amount"] for l in lines), 2)
+    if ob is None or cb is None:
+        out.append({"level": "error", "text": "The opening or closing balance could not be read, so the statement cannot be proven complete."})
+    elif abs(ob + total - cb) < 0.5:
+        out.append({"level": "ok", "text": f"Opening {yen(ob)} + lines {yen(total)} = closing {yen(cb)}. Nothing is missing."})
+    else:
+        out.append({"level": "error", "text": f"Opening {yen(ob)} + lines {yen(total)} = {yen(ob + total)}, but the closing balance is {yen(cb)} (difference {yen(cb - ob - total)}). A line is missing or misread."})
+    # running balance line by line
+    if ob is not None:
+        run = ob
+        broken = []
+        for i, l in enumerate(all_lines, 1):
+            if not l.get("include", True):
+                continue
+            run = rnd(run + l["amount"], 2)
+            if l.get("balance") is not None and abs(run - l["balance"]) >= 0.5:
+                broken.append(i)
+                run = l["balance"]
+        if broken:
+            out.append({"level": "error", "text": f"The running balance does not agree at line(s) {', '.join(map(str, broken[:10]))}. Check those lines against the PDF."})
+        elif any(l.get("balance") is not None for l in lines):
+            out.append({"level": "ok", "text": "The running balance agrees on every line."})
+    if not st.get("journal_id"):
+        out.append({"level": "error", "text": "Pick the Odoo bank journal this statement belongs to."})
+    else:
+        try:
+            out.extend(_odoo_checks(st, d, lines))
+        except Exception as e:
+            out.append({"level": "warning", "text": f"Could not compare with Odoo: {e}"})
+    for w in d.get("warnings") or []:
+        out.append({"level": "warning", "text": "AI note: " + w})
+    return out
+
+
+def _odoo_checks(st, d, lines) -> list[dict]:
+    o = odoo()
+    out = []
+    first = min(l["date"] for l in lines)
+    last = max(l["date"] for l in lines)
+    prev = o.search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", "<", first]],
+                         ["amount"])
+    bal = rnd(sum(p["amount"] for p in prev), 2)
+    ob = d.get("opening_balance")
+    if ob is not None:
+        if abs(bal - ob) < 0.5:
+            out.append({"level": "ok", "text": f"Odoo's bank balance before {first} is {yen(bal)}, same as the statement's opening balance."})
+        else:
+            out.append({"level": "warning", "text": f"Odoo's bank balance before {first} is {yen(bal)}, but the statement opens at {yen(ob)}. Earlier lines may be missing in Odoo."})
+    dup = duplicates(st["journal_id"], lines, first, last)
+    n = sum(1 for x in dup if x)
+    if n:
+        out.append({"level": "ok", "text": f"{n} line(s) are already in Odoo (same date, amount and text). They will be skipped, not added twice."})
+    else:
+        out.append({"level": "ok", "text": "None of these lines are in Odoo yet."})
+    return out
+
+
+def duplicates(journal_id, lines, first, last) -> list[bool]:
+    """True for each line that already exists in Odoo. Counts repeats, so two identical real lines stay two."""
+    existing = odoo().search_read("account.bank.statement.line",
+                                  [["journal_id", "=", journal_id], ["date", ">=", first], ["date", "<=", last]],
+                                  ["date", "amount", "payment_ref"])
+    pool = Counter((e["date"], rnd(e["amount"], 2), norm(e["payment_ref"])) for e in existing)
+    out = []
+    for l in lines:
+        k = (l["date"], rnd(l["amount"], 2), norm(l["description"]))
+        if pool[k] > 0:
+            pool[k] -= 1
+            out.append(True)
+        else:
+            out.append(False)
+    return out
+
+
+def recheck(sid: int) -> list[dict]:
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    checks = run_checks(st)
+    status = st["status"]
+    if status in ("needs_review", "ready"):
+        status = "needs_review" if any(c["level"] == "error" for c in checks) else "ready"
+    store.ex("UPDATE statements SET checks=?, status=?, updated_at=? WHERE id=?", (store.jdump(checks), status, store.now(), sid))
+    return checks
+
+
+def import_to_odoo(sid: int) -> dict:
+    checks = recheck(sid)
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    if any(c["level"] == "error" for c in checks):
+        raise ValueError("Fix the red items before sending the statement to Odoo.")
+    d = store.jload(st["data"])
+    if any(c["level"] == "warning" for c in checks) and not d.get("checked_warnings"):
+        raise ValueError("Tick “I have checked the yellow warnings” first.")
+    lines = [l for l in d["lines"] if l.get("include", True)]
+    first, last = min(l["date"] for l in lines), max(l["date"] for l in lines)
+    dup = duplicates(st["journal_id"], lines, first, last)
+    new = [l for l, isdup in zip(lines, dup) if not isdup]
+    o = odoo()
+    ids = []
+    if new:
+        ids = o.create("account.bank.statement.line", [{
+            "journal_id": st["journal_id"], "date": l["date"], "payment_ref": l["description"] or "/", "amount": l["amount"],
+        } for l in new])
+        try:
+            o.create("account.bank.statement", [{
+                "name": f"{d.get('bank_name') or 'Statement'} {first} to {last}",
+                "journal_id": st["journal_id"], "line_ids": [[6, 0, ids]],
+                "balance_start": d.get("opening_balance") or 0, "balance_end_real": d.get("closing_balance") or 0,
+            }])
+        except Exception as e:
+            store.log("statement grouping skipped", str(e))
+    store.ex("UPDATE statements SET status='imported', imported=?, skipped=?, updated_at=? WHERE id=?",
+             (len(ids), len(lines) - len(new), store.now(), sid))
+    store.log("statement imported", {"statement": sid, "new_lines": len(ids), "skipped_duplicates": len(lines) - len(new)})
+    return {"imported": len(ids), "skipped": len(lines) - len(new)}
+
+
+# -- matching ----------------------------------------------------------------
+def open_bank_lines(journal_id: int) -> list[dict]:
+    return odoo().search_read("account.bank.statement.line",
+                              [["journal_id", "=", journal_id], ["is_reconciled", "=", False]],
+                              ["date", "payment_ref", "amount", "partner_id", "move_id", "amount_residual"], order="date,id")
+
+
+def open_items() -> list[dict]:
+    return odoo().search_read("account.move.line", [
+        ["parent_state", "=", "posted"], ["reconciled", "=", False], ["amount_residual", "!=", 0],
+        ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]],
+        ["account_id.reconcile", "=", True],
+    ], ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"],
+        order="date,id")
+
+
+def partner_hints(texts: list[str], partners: dict[int, str]) -> dict:
+    """Description -> (partner_id, confidence). Uses saved aliases first, then asks the AI once for the rest."""
+    hints = {}
+    ask = []
+    for t in set(texts):
+        row = store.q1("SELECT * FROM aliases WHERE text=?", (norm(t),))
+        if row:
+            hints[t] = (row["partner_id"], "high" if row["source"] == "you" else "medium")
+        else:
+            hit = _name_in_text(t, partners)
+            if hit:
+                hints[t] = (hit, "high")
+            else:
+                ask.append(t)
+    key = store.get_setting("openai_api_key")
+    if ask and key and partners:
+        by_name = {v: k for k, v in partners.items()}
+        try:
+            got = ai.guess_partners(key, store.get_setting("openai_model", ai.DEFAULT_MODEL), ask, sorted(partners.values()))
+        except Exception as e:
+            store.log("partner guess failed", str(e))
+            got = {}
+        for t in ask:
+            m = got.get(t)
+            if m and m.get("partner") in by_name and m["confidence"] != "low":
+                hints[t] = (by_name[m["partner"]], m["confidence"])
+                store.ex("INSERT OR REPLACE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)",
+                         (norm(t), by_name[m["partner"]], m["partner"], "ai"))
+    return hints
+
+
+def _name_in_text(text: str, partners: dict[int, str]):
+    t = norm(text)
+    for pid, name in partners.items():
+        n = norm(name)
+        core = re.sub(r"\b(CO|LTD|CORP|CORPORATION|INC|KK|CO\.,|LTD\.)\b\.?|[.,()]", " ", n)
+        core = re.sub(r"\s+", " ", core).strip()
+        if len(core) >= 5 and core in t:
+            return pid
+    return None
+
+
+def suggest(journal_id: int) -> list[dict]:
+    """For each open bank line, the best set of open invoices/bills that it pays."""
+    lines = open_bank_lines(journal_id)
+    items = open_items()
+    partners = {}
+    for it in items:
+        if it["partner_id"]:
+            partners[it["partner_id"][0]] = it["partner_id"][1]
+    hints = partner_hints([l["payment_ref"] or "" for l in lines], partners) if lines else {}
+    max_diff = float(store.get_setting("fee_tolerance", "1000") or 0)
+    by_partner = defaultdict(list)
+    for it in items:
+        if it["partner_id"]:
+            by_partner[it["partner_id"][0]].append(it)
+    used: set[int] = set()
+    results = []
+    # strongest first: lines with a partner hint, then the rest
+    order = sorted(lines, key=lambda l: (0 if hints.get(l["payment_ref"] or "") else 1, l["date"]))
+    for l in order:
+        amt = rnd(l["amount"], 2)
+        hint = hints.get(l["payment_ref"] or "")
+        pid = l["partner_id"][0] if l["partner_id"] else (hint[0] if hint else None)
+        conf_partner = "high" if l["partner_id"] else (hint[1] if hint else None)
+        sug = None
+        pool = [i for i in (by_partner.get(pid, []) if pid else []) if i["id"] not in used and _same_side(i, amt)]
+        refs = _refs_in(l["payment_ref"] or "", items)
+        # 1. invoice number written in the bank text
+        ref_hits = [i for i in refs if i["id"] not in used and _same_side(i, amt)]
+        if ref_hits and abs(rnd(sum(i["amount_residual"] for i in ref_hits), 2) - amt) < 0.5:
+            sug = _mk(ref_hits, amt, "high", "Invoice number is in the bank text and the amount is exact.")
+        # 2. exact single amount, hinted partner
+        if not sug and pool:
+            exact = [i for i in pool if abs(i["amount_residual"] - amt) < 0.5]
+            if exact:
+                sug = _mk([exact[0]], amt, "high" if conf_partner == "high" else "medium",
+                          "Same contact and exact amount" + (" (oldest of several)" if len(exact) > 1 else "") + ".")
+        # 3. two to four invoices of that partner add up exactly
+        if not sug and pool and len(pool) <= 25:
+            combo = _combo(pool, amt, 0.5)
+            if combo:
+                sug = _mk(combo, amt, "high" if conf_partner == "high" else "medium",
+                          f"{len(combo)} open items of this contact add up exactly.")
+        # 4. exact amount, any partner, only one candidate
+        if not sug:
+            exact_any = [i for i in items if i["id"] not in used and _same_side(i, amt) and abs(i["amount_residual"] - amt) < 0.5]
+            if len(exact_any) == 1:
+                sug = _mk(exact_any, amt, "medium", "Only one open item in Odoo has exactly this amount (contact not recognised).")
+        # 5. received less than invoiced (bank fee deducted by the customer)
+        if not sug and pool and max_diff > 0 and amt > 0:
+            near = [i for i in pool if 0 < i["amount_residual"] - amt <= max_diff]
+            combo = None if near else _combo(pool, amt, max_diff, short_only=True)
+            pick = [min(near, key=lambda i: i["amount_residual"] - amt)] if near else combo
+            if pick:
+                sug = _mk(pick, amt, "low", "Customer paid a little less (probably the bank transfer fee).")
+        res = {"line": l, "partner_hint": partners.get(pid) if pid else None, "partner_conf": conf_partner, "suggestion": sug}
+        if sug:
+            used.update(i["id"] for i in sug["items"])
+        res["candidates"] = sorted(pool, key=lambda i: abs(i["amount_residual"] - amt))[:8]
+        results.append(res)
+    results.sort(key=lambda r: (r["line"]["date"], r["line"]["id"]))
+    return results
+
+
+def _same_side(item, amt) -> bool:
+    return (item["amount_residual"] > 0) == (amt > 0)
+
+
+def _refs_in(text: str, items):
+    t = norm(text).replace(" ", "")
+    out = []
+    for i in items:
+        for r in (i.get("move_name"), i.get("ref")):
+            r = norm(r or "").replace(" ", "")
+            if len(r) >= 4 and r in t:
+                out.append(i)
+                break
+    return out
+
+
+def _combo(pool, amt, tol, short_only=False):
+    pool = sorted(pool, key=lambda i: i["date"])
+    for n in (2, 3, 4):
+        for c in itertools.combinations(pool, n):
+            s = rnd(sum(i["amount_residual"] for i in c), 2)
+            diff = s - amt
+            if (short_only and 0 < diff <= tol) or (not short_only and abs(diff) < tol):
+                return list(c)
+    return None
+
+
+def _mk(items, amt, conf, why):
+    total = rnd(sum(i["amount_residual"] for i in items), 2)
+    return {"items": items, "total": total, "difference": rnd(total - amt, 2), "confidence": conf, "why": why}
+
+
+def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None) -> dict:
+    """Match one bank line with open invoices/bills, the same way Odoo's reconcile screen does.
+
+    The bank line's suspense line is replaced by one line per invoice (on the receivable/payable account),
+    plus a line for any small difference on the bank fee account, then each pair is reconciled.
+    Everything is checked again just before writing.
+    """
+    o = odoo()
+    st = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled", "amount", "move_id", "journal_id", "payment_ref"])[0]
+    if st["is_reconciled"]:
+        raise ValueError("This bank line is already matched in Odoo.")
+    items = o.read("account.move.line", item_ids, ["amount_residual", "reconciled", "partner_id", "account_id", "move_name", "parent_state"])
+    if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
+        raise ValueError("One of the invoices was already paid or changed in Odoo. Refresh the suggestions.")
+    amt = rnd(st["amount"], 2)
+    total = rnd(sum(i["amount_residual"] for i in items), 2)
+    diff = rnd(total - amt, 2)
+    if any((i["amount_residual"] > 0) != (amt > 0) for i in items):
+        raise ValueError("Money received can only pay customer invoices, and money paid out only vendor bills.")
+    limit = float(store.get_setting("fee_tolerance", "1000") or 0)
+    if abs(diff) >= 0.5:
+        if not fee_account_id:
+            raise ValueError(f"The amounts differ by {yen(diff)} and no account for the difference was chosen.")
+        if abs(diff) > limit:
+            raise ValueError(f"The difference {yen(diff)} is more than the allowed {yen(limit)}.")
+    journal = o.read("account.journal", [st["journal_id"][0]], ["suspense_account_id"])[0]
+    susp_acc = journal["suspense_account_id"][0]
+    move_id = st["move_id"][0]
+    mlines = o.search_read("account.move.line", [["move_id", "=", move_id]], ["account_id", "balance"])
+    susp = [m for m in mlines if m["account_id"][0] == susp_acc]
+    if len(susp) != 1:
+        raise ValueError("This bank line has already been partly matched in Odoo. Finish it in Odoo.")
+    partner_ids = {i["partner_id"][0] for i in items if i["partner_id"]}
+    if len(partner_ids) == 1:
+        o.write("account.bank.statement.line", [st_line_id], {"partner_id": partner_ids.pop()})
+    # counterpart lines: each one clears one invoice; the last one absorbs a short payment if no fee line
+    cmds = [[2, susp[0]["id"], 0]]
+    for i in items:
+        cmds.append([0, 0, {"account_id": i["account_id"][0], "partner_id": i["partner_id"][0] if i["partner_id"] else False,
+                            "name": f"Payment {i['move_name']}", "balance": -i["amount_residual"]}])
+    if abs(diff) >= 0.5:
+        cmds.append([0, 0, {"account_id": fee_account_id, "name": f"Difference on {st['payment_ref'] or 'bank line'}",
+                            "balance": diff}])
+    o.call("account.move", "button_draft", ids=[move_id])
+    try:
+        o.write("account.move", [move_id], {"line_ids": cmds})
+        o.call("account.move", "action_post", ids=[move_id])
+    except Exception:
+        # put the bank line back as it was
+        try:
+            mv = o.read("account.move", [move_id], ["state"])[0]
+            if mv["state"] == "draft":
+                o.call("account.move", "action_post", ids=[move_id])
+        except Exception:
+            pass
+        raise
+    new_lines = o.search_read("account.move.line", [["move_id", "=", move_id], ["name", "=like", "Payment %"]],
+                              ["id", "account_id", "partner_id", "balance", "name"])
+    for i in items:
+        mine = [n for n in new_lines if n["name"] == f"Payment {i['move_name']}" and abs(n["balance"] + i["amount_residual"]) < 0.5]
+        if mine:
+            o.call("account.move.line", "reconcile", ids=[mine[0]["id"], i["id"]])
+            new_lines.remove(mine[0])
+    done = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled"])[0]["is_reconciled"]
+    store.log("matched", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": amt,
+                          "items": [i["move_name"] for i in items], "difference": diff, "fully_matched": done})
+    return {"reconciled": done, "difference": diff}
+
+
+def remember_alias(text: str, partner_id: int, name: str):
+    store.ex("INSERT OR REPLACE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)", (norm(text), partner_id, name, "you"))
+
+
+FEE_WORDS = ("ﾃｽｳﾘﾖｳ", "ﾃｽｳﾘｮｳ", "手数料", "FEE")
+
+
+def account_guess(text: str, rd: dict):
+    """Account to offer for a bank line with no invoice: what you chose last time for the same text, or bank fees."""
+    row = store.q1("SELECT account_id FROM account_memory WHERE text=?", (norm(text),))
+    if row and row["account_id"] in rd["acc_by_id"]:
+        return row["account_id"]
+    t = norm(text)
+    if any(norm(w) in t for w in FEE_WORDS):
+        acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+        return acc["id"] if acc else None
+    return None
+
+
+def book_to_account(st_line_id: int, account_id: int) -> None:
+    """For bank lines with no invoice or bill (bank fees, interest, transfers): book them straight to an account."""
+    o = odoo()
+    st = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled", "amount", "move_id", "journal_id", "payment_ref"])[0]
+    if st["is_reconciled"]:
+        raise ValueError("This bank line is already matched in Odoo.")
+    journal = o.read("account.journal", [st["journal_id"][0]], ["suspense_account_id"])[0]
+    move_id = st["move_id"][0]
+    mlines = o.search_read("account.move.line", [["move_id", "=", move_id]], ["account_id", "balance"])
+    susp = [m for m in mlines if m["account_id"][0] == journal["suspense_account_id"][0]]
+    if len(susp) != 1:
+        raise ValueError("This bank line has already been partly matched in Odoo. Finish it in Odoo.")
+    o.call("account.move", "button_draft", ids=[move_id])
+    try:
+        o.write("account.move.line", [susp[0]["id"]], {"account_id": account_id})
+    finally:
+        o.call("account.move", "action_post", ids=[move_id])
+    store.ex("INSERT OR REPLACE INTO account_memory(text, account_id) VALUES(?,?)", (norm(st["payment_ref"] or ""), account_id))
+    store.log("booked to account", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": st["amount"], "account_id": account_id})
