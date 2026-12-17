@@ -1,13 +1,13 @@
 {
     "name": "UFI Shipping",
-    "version": "19.0.1.12.0",
+    "version": "19.0.1.13.0",
     "summary": "Customer cars, auction pickups, truck trips, yard, inspections, "
                "container and RoRo bookings, vanning, drayage, lines to invoice "
                "and profit per booking and per car for UFI Shipping.",
     "category": "Services/Logistics",
     "author": "UFI Shipping",
     "license": "LGPL-3",
-    "depends": ["base", "mail", "account", "product", "hr"],
+    "depends": ["base", "mail", "account", "product", "hr", "portal", "auth_signup"],
     "data": [
         "security/ufi_security.xml",
         "security/ir.model.access.csv",
@@ -37,6 +37,8 @@
         "views/res_config_settings_views.xml",
         "views/ufi_ui_views.xml",
         "views/ufi_feature_views.xml",
+        "views/ufi_portal_views.xml",
+        "views/ufi_portal_templates.xml",
         "views/ufi_menus.xml",
     ],
     "demo": [
@@ -48,6 +50,9 @@
             "ufi_shipping/static/src/dashboard/*",
             "ufi_shipping/static/src/home/*",
             "ufi_shipping/static/src/guide/*",
+        ],
+        "web.assets_frontend": [
+            "ufi_shipping/static/src/portal/portal.scss",
         ],
     },
     "post_init_hook": "post_init_hook",

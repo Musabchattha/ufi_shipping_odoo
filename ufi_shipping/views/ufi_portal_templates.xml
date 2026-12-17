@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- shared pieces -->
+    <template id="portal_nav">
+        <ul class="nav nav-pills flex-wrap gap-1 mb-4">
+            <li class="nav-item" t-foreach="[('ufi_home', '/my', 'Overview'), ('ufi_cars', '/my/cars', 'My cars'), ('ufi_shipments', '/my/shipments', 'Shipments'), ('ufi_bls', '/my/bls', 'B/Ls'), ('invoice', '/my/invoices?filterby=invoices', 'Invoices')]" t-as="tab">
+                <a t-att-href="tab[1]" t-attf-class="nav-link #{'active' if ufi_page == tab[0] else ''}" t-out="tab[2]"/>
+            </li>
+        </ul>
+    </template>
+
+    <template id="portal_car_rows">
+        <div class="list-group">
+            <a t-foreach="cars" t-as="car" t-attf-href="/my/cars/#{car['id']}" class="list-group-item o_ufi_row">
+                <div class="o_ufi_main"><b t-out="car['title']"/><br/><span class="text-muted" t-out="car['chassis']"/></div>
+                <div class="o_ufi_main text-muted small">
+                    <t t-if="car['destination']">To <t t-out="car['destination']"/></t>
+                    <div t-if="car['stage'] in ('loaded', 'sailed') and car['eta']">Expected <t t-out="car['eta']"/></div>
+                    <div t-if="car['container']">Container <t t-out="car['container']"/></div>
+                </div>
+                <span t-attf-class="badge rounded-pill text-bg-#{car['stage_color']}" t-out="car['stage_label']"/>
+            </a>
+        </div>
+    </template>
+
+    <template id="portal_bl_rows">
+        <div class="list-group">
+            <div t-foreach="bls" t-as="bl" class="list-group-item o_ufi_row">
+                <div class="o_ufi_main">
+                    <b t-out="bl['name']"/> <span t-attf-class="badge rounded-pill text-bg-#{bl['color']}" t-out="bl['label']"/><br/>
+                    <small class="text-muted" t-out="bl['text']"/>
+                </div>
+                <div class="o_ufi_main small">
+                    <div t-foreach="bl['cars']" t-as="car"><a t-attf-href="/my/cars/#{car['id']}"><t t-out="car['model']"/> <t t-out="car['chassis']"/></a></div>
+                    <div class="text-muted"><t t-if="bl['to']">To <t t-out="bl['to']"/></t><t t-if="bl['consignee']">, for <t t-out="bl['consignee']"/></t></div>
+                </div>
+                <a t-attf-href="/my/bls/#{bl['id']}/pdf" target="_blank" class="btn btn-sm btn-light border"><i class="fa fa-file-pdf-o"/> View copy</a>
+            </div>
+        </div>
+    </template>
+
+    <template id="portal_to_pay">
+        <div t-if="ufi_to_pay" class="alert alert-warning d-flex flex-wrap justify-content-between align-items-center gap-2" role="status">
+            <span>To pay: <b t-foreach="ufi_to_pay" t-as="due"><t t-if="not due_first"> + </t><span t-out="due[0]" t-options="{'widget': 'monetary', 'display_currency': due[1]}"/></b></span>
+            <a href="/my/invoices?filterby=invoices" class="btn btn-sm btn-primary">See invoices</a>
+        </div>
+    </template>
+
+    <template id="portal_breadcrumbs_ufi" inherit_id="portal.portal_breadcrumbs">
+        <xpath expr="//ol[hasclass('o_portal_submenu')]" position="inside">
+            <t t-if="page_name == 'ufi_cars'">
+                <li class="breadcrumb-item"><a t-if="car" href="/my/cars">My cars</a><t t-else="">My cars</t></li>
+                <li t-if="car" class="breadcrumb-item active" t-out="car['chassis']"/>
+            </t>
+            <t t-if="page_name == 'ufi_shipments'">
+                <li class="breadcrumb-item"><a t-if="shipment" href="/my/shipments">Shipments</a><t t-else="">Shipments</t></li>
+                <li t-if="shipment" class="breadcrumb-item active" t-out="shipment['name']"/>
+            </t>
+            <li t-if="page_name == 'ufi_bls'" class="breadcrumb-item">B/Ls</li>
+        </xpath>
+    </template>
+
+    <!-- first page -->
+    <template id="portal_my_home_ufi" inherit_id="portal.portal_my_home">
+        <xpath expr="//div[hasclass('o_portal_docs')]" position="before">
+            <div t-if="ufi_home" class="o_ufi_portal mb-4">
+                <t t-call="ufi_shipping.portal_nav"/>
+                <t t-call="ufi_shipping.portal_to_pay"/>
+                <div t-if="not ufi_car_total" class="alert alert-info">You have no cars with us yet. They appear here as soon as we register them.</div>
+                <t t-else="">
+                    <div class="row g-2 mb-4">
+                        <div t-foreach="ufi_counts" t-as="ufi_count" class="col-6 col-md">
+                            <a t-attf-href="/my/cars?stage=#{ufi_count[0]}" class="o_ufi_tile"><b t-out="ufi_count[2]"/><span t-out="ufi_count[1]"/></a>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h5 class="mb-0">Your cars</h5><a href="/my/cars">See all <t t-out="ufi_car_total"/></a>
+                    </div>
+                    <t t-call="ufi_shipping.portal_car_rows"><t t-set="cars" t-value="ufi_cars"/></t>
+                </t>
+            </div>
+        </xpath>
+    </template>
+
+    <template id="portal_my_invoices_ufi" inherit_id="account.portal_my_invoices">
+        <xpath expr="//t[@t-call='portal.portal_searchbar']" position="before">
+            <div t-if="request.env.user._is_portal()" class="o_ufi_portal"><t t-call="ufi_shipping.portal_nav"><t t-set="ufi_page" t-value="'invoice'"/></t></div>
+        </xpath>
+    </template>
+
+    <!-- UFI's confirmed invoice is the real one, also before somebody pressed Send: never call it "Proforma" -->
+    <template id="report_invoice_no_proforma" inherit_id="account.report_invoice_document">
+        <xpath expr="//t[@t-if='not proforma']" position="before">
+            <t t-if="o.state == 'posted'" t-set="proforma" t-value="False"/>
+        </xpath>
+    </template>
+
+    <template id="portal_cars">
+        <t t-call="portal.portal_layout">
+            <div class="o_ufi_portal">
+                <t t-call="ufi_shipping.portal_nav"/>
+                <form action="/my/cars" method="get" class="input-group mb-3">
+                    <input type="search" name="search" class="form-control" placeholder="Chassis number, model or container" aria-label="Search" t-att-value="search"/>
+                    <button class="btn btn-primary" type="submit">Search</button>
+                </form>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <a t-attf-href="/my/cars?#{keep_query(search=search) if search else ''}" t-attf-class="btn btn-sm #{'btn-light border' if stage else 'btn-primary'}">All (<t t-out="total"/>)</a>
+                    <a t-foreach="stages" t-as="item" t-attf-href="/my/cars?#{keep_query('search', stage=item[0])}"
+                       t-attf-class="btn btn-sm #{'btn-primary' if stage == item[0] else 'btn-light border'}"><t t-out="item[1]"/> (<t t-out="item[2]"/>)</a>
+                </div>
+                <div t-if="not cars" class="alert alert-info">No cars found.</div>
+                <t t-else="" t-call="ufi_shipping.portal_car_rows"/>
+                <div class="mt-3 d-flex justify-content-center"><t t-call="portal.pager"/></div>
+            </div>
+        </t>
+    </template>
+
+    <template id="portal_car">
+        <t t-call="portal.portal_layout">
+            <div class="o_ufi_portal">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                    <div><h3 class="mb-0" t-out="car['title']"/><span class="text-muted" t-out="car['chassis']"/></div>
+                    <span t-attf-class="badge rounded-pill fs-6 text-bg-#{car['stage_color']}" t-out="car['stage_label']"/>
+                </div>
+                <div class="card mb-3"><div class="card-body">
+                    <ol class="o_ufi_steps">
+                        <li t-foreach="car['steps']" t-as="step" t-attf-class="#{'done' if step['done'] else ''} #{'now' if step['now'] else ''}">
+                            <b t-out="step['label']"/><small t-out="step['note']"/>
+                        </li>
+                    </ol>
+                </div></div>
+                <div t-if="car['late']" class="alert alert-info">The expected arrival date has passed. We update this page when the car has arrived.</div>
+                <div class="card mb-3"><div class="card-body">
+                    <dl class="o_ufi_facts">
+                        <div t-foreach="[('Destination', car['destination']), ('Vessel', car['shipment_label']), ('Expected arrival', car['eta']), ('Container', car['container']), ('Yard', car['yard']), ('Inspection', car['inspection']), ('Repair', 'Being repaired' if car['repair'] else ''), ('Colour', car['color']), ('Auction', car['auction']), ('Auction lot', car['lot'])]" t-as="fact" t-if="fact[1]">
+                            <dt t-out="fact[0]"/><dd t-out="fact[1]"/>
+                        </div>
+                    </dl>
+                    <a t-if="car['shipment_id']" t-attf-href="/my/shipments/#{car['shipment_id']}" class="btn btn-sm btn-light border mt-3">Open shipment <t t-out="car['shipment']"/></a>
+                </div></div>
+                <t t-if="car['bl']"><h5>B/L</h5><t t-call="ufi_shipping.portal_bl_rows"><t t-set="bls" t-value="car['bl']"/></t></t>
+                <t t-if="invoices">
+                    <h5 class="mt-3">Invoices</h5>
+                    <div class="list-group">
+                        <a t-foreach="invoices" t-as="move" t-attf-href="/my/invoices/#{move.id}" class="list-group-item o_ufi_row">
+                            <b class="o_ufi_main" t-out="move.name"/>
+                            <span t-if="move.currency_id.is_zero(move.amount_residual)" class="badge rounded-pill text-bg-success">Paid</span>
+                            <span t-else="">To pay <b t-out="move.amount_residual" t-options="{'widget': 'monetary', 'display_currency': move.currency_id}"/></span>
+                        </a>
+                    </div>
+                </t>
+            </div>
+        </t>
+    </template>
+
+    <template id="portal_shipments">
+        <t t-call="portal.portal_layout">
+            <div class="o_ufi_portal">
+                <t t-call="ufi_shipping.portal_nav"/>
+                <div t-if="not shipments" class="alert alert-info">No shipment yet. It appears here when your cars have a place on a ship.</div>
+                <div class="list-group">
+                    <a t-foreach="shipments" t-as="ship" t-attf-href="/my/shipments/#{ship['id']}" class="list-group-item o_ufi_row">
+                        <div class="o_ufi_main"><b><t t-if="ship['from']"><t t-out="ship['from']"/> to </t><t t-out="ship['to']"/></b><br/>
+                            <span class="text-muted"><t t-out="ship['name']"/>, <t t-out="ship['car_count']"/> car<t t-if="ship['car_count'] != 1">s</t></span></div>
+                        <div class="o_ufi_main text-muted small"><div t-if="ship['vessel']" t-out="ship['vessel']"/>
+                            <div t-if="ship['etd']">Sails <t t-out="ship['etd']"/></div><div t-if="ship['eta']">Arrives <t t-out="ship['eta']"/></div></div>
+                        <span t-attf-class="badge rounded-pill text-bg-#{ship['color']}" t-out="ship['label']"/>
+                    </a>
+                </div>
+            </div>
+        </t>
+    </template>
+
+    <template id="portal_shipment">
+        <t t-call="portal.portal_layout">
+            <div class="o_ufi_portal">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+                    <div><h3 class="mb-0"><t t-if="shipment['from']"><t t-out="shipment['from']"/> to </t><t t-out="shipment['to']"/></h3>
+                        <span class="text-muted" t-out="shipment['name']"/></div>
+                    <span t-attf-class="badge rounded-pill fs-6 text-bg-#{shipment['color']}" t-out="shipment['label']"/>
+                </div>
+                <div class="card mb-3"><div class="card-body">
+                    <dl class="o_ufi_facts">
+                        <div t-foreach="[('Vessel', shipment['vessel']), ('Shipping line', shipment['line']), ('Sailing date', shipment['etd']), ('Expected arrival', shipment['eta']), ('Shipped as', 'RoRo (driven on board)' if shipment['roro'] else 'Container')]" t-as="fact" t-if="fact[1]">
+                            <dt t-out="fact[0]"/><dd t-out="fact[1]"/>
+                        </div>
+                        <div t-foreach="shipment['containers']" t-as="box"><dt>Container</dt>
+                            <dd><t t-out="box['number']"/><small t-if="box['seal']" class="text-muted d-block">Seal <t t-out="box['seal']"/></small></dd></div>
+                    </dl>
+                </div></div>
+                <h5>Your cars on this shipment</h5>
+                <t t-call="ufi_shipping.portal_car_rows"/>
+                <t t-if="bls"><h5 class="mt-3">B/L</h5><t t-call="ufi_shipping.portal_bl_rows"/></t>
+            </div>
+        </t>
+    </template>
+
+    <template id="portal_bls">
+        <t t-call="portal.portal_layout">
+            <div class="o_ufi_portal">
+                <t t-call="ufi_shipping.portal_nav"/>
+                <t t-call="ufi_shipping.portal_to_pay"/>
+                <div t-if="not bls" class="alert alert-info">No B/L yet. It appears here after your cars are loaded.</div>
+                <t t-else="" t-call="ufi_shipping.portal_bl_rows"/>
+            </div>
+        </t>
+    </template>
+</odoo>
