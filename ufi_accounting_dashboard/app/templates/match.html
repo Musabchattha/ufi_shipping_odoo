@@ -30,7 +30,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 <td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence=='medium' else 'red' }}">{{ s.confidence }}</span> <small>{{ s.why }}</small></td>
 {% else %}
 <td colspan="4"><span class="muted">No invoice or bill found.</span>
-<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_guess }} title="Tick to book this line straight to the account">
+<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_tick }} title="Tick to book this line straight to the account">
 <select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
 {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>
 {% if r.learned and r.learned.account_id %}<small class="learned">↺ Booked like {{ r.learned.examples }} earlier line(s) in Odoo such as “{{ r.learned.sample }}” ({{ r.learned.date }}) → {{ r.learned.account }}</small>{% endif %}

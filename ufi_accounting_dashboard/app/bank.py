@@ -22,8 +22,11 @@ def process_file(file_id: int) -> None:
         lines = []
         for l in out.get("lines") or []:
             amt = (l.get("amount_in") or 0) - (l.get("amount_out") or 0)
-            lines.append({"date": (l.get("date") or "")[:10], "description": l.get("description") or "",
-                          "amount": rnd(amt, 2), "balance": l.get("balance"), "include": True})
+            d = (l.get("date") or "")[:10]
+            # rows with neither a date nor an amount are headings or balance brought/carried forward (繰越)
+            keep = bool(_DATE.match(d)) or bool(amt)
+            lines.append({"date": d, "description": l.get("description") or "",
+                          "amount": rnd(amt, 2), "balance": l.get("balance"), "include": keep})
         out["lines"] = lines
         journal_id = _guess_journal("cash" if cash else "bank")
         sid = store.ex("INSERT INTO statements(file_id,status,journal_id,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
@@ -44,6 +47,9 @@ def _guess_journal(jtype: str) -> int | None:
     return js[0]["id"] if len(js) == 1 else None
 
 
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def norm(s: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s or "")).strip().upper()
 
@@ -56,9 +62,12 @@ def run_checks(st: dict) -> list[dict]:
     if not lines:
         out.append({"level": "error", "text": "No transaction lines were read."})
         return out
-    bad = [i for i, l in enumerate(all_lines, 1) if not re.match(r"^\d{4}-\d{2}-\d{2}$", l.get("date") or "")]
+    bad = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not _DATE.match(l.get("date") or "")]
     if bad:
-        out.append({"level": "error", "text": f"Lines {', '.join(map(str, bad[:10]))} have no valid date."})
+        out.append({"level": "error", "text": f"Line(s) {', '.join(map(str, bad[:10]))} have no valid date. Type the date, or untick the line if it is not a transaction."})
+    skipped = [i for i, l in enumerate(all_lines, 1) if not l.get("include", True)]
+    if skipped:
+        out.append({"level": "ok", "text": f"Line(s) {', '.join(map(str, skipped[:10]))} are left out (no date and no amount, e.g. balance brought forward)."})
     zero = [i for i, l in enumerate(all_lines, 1) if l.get("include", True) and not l.get("amount")]
     if zero:
         out.append({"level": "error", "text": f"Lines {', '.join(map(str, zero[:10]))} have no amount."})
@@ -100,6 +109,9 @@ def run_checks(st: dict) -> list[dict]:
 def _odoo_checks(st, d, lines) -> list[dict]:
     o = odoo()
     out = []
+    lines = [l for l in lines if _DATE.match(l.get("date") or "")]
+    if not lines:
+        return out
     first = min(l["date"] for l in lines)
     last = max(l["date"] for l in lines)
     prev = o.search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", "<", first]],

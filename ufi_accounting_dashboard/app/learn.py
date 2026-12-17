@@ -153,11 +153,14 @@ def bank_guess(text: str, amount: float, history: list[dict]) -> dict | None:
     accs = Counter(h["account_id"] for h in top if h["account_id"])
     parts = Counter(h["partner"][0] for h in top if h["partner"])
     res = {"examples": len(top), "sample": top[0]["text"], "date": top[0]["date"]}
+    # "examples" below counts only the lines that agree on the account
     if accs:
         acc, n = accs.most_common(1)[0]
+        res["agree"] = n
         if n >= max(1, 0.6 * len(top)):
             res["account_id"] = acc
             res["account"] = next(h["account"] for h in top if h["account_id"] == acc)
+            res["examples"] = n
     if parts:
         pid, n = parts.most_common(1)[0]
         if n >= max(1, 0.6 * len(top)):

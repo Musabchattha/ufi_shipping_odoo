@@ -509,7 +509,10 @@ def match(request: Request, journal_id: int = 0):
     for r in results:
         if not r["suggestion"]:
             lr = r.get("learned") or {}
-            r["acc_guess"] = bank.account_guess(r["line"]["payment_ref"] or "", rd) or lr.get("account_id")
+            mine = bank.account_guess(r["line"]["payment_ref"] or "", rd)
+            r["acc_guess"] = mine or lr.get("account_id")
+            # tick it for you only for your own earlier choice or 3+ consistent earlier lines in Odoo
+            r["acc_tick"] = bool(mine) or (bool(lr.get("account_id")) and lr.get("examples", 0) >= 3)
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
     return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
