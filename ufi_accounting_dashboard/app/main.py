@@ -433,7 +433,7 @@ async def statement_action(request: Request, sid: int):
             bank.recheck(sid)
         if act == "import":
             r = bank.import_to_odoo(sid)
-            flash(request, f"{r["imported"]} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
+            flash(request, f"{r['imported']} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
             return RedirectResponse(f"/match?journal_id={store.q1('SELECT journal_id FROM statements WHERE id=?', (sid,))['journal_id']}", 303)
         if act == "save":
             flash(request, "Saved and checked again.")
@@ -502,7 +502,7 @@ async def match_do(request: Request):
             done += 1
         except Exception as e:
             failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
-    flash(request, f"{done} bank line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
+    flash(request, f"{done} line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
           "warn" if failed else "ok")
     return RedirectResponse(f"/match?journal_id={journal_id}", 303)
 
