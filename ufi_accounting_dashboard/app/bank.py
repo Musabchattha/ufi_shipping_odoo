@@ -491,7 +491,7 @@ def open_bank_lines(journal_id: int) -> list[dict]:
 def open_items() -> list[dict]:
     """Open invoices/bills, plus payments made already that still wait for their bank/cash line."""
     o = odoo()
-    fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"]
+    fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name", "move_type"]
     items = o.search_read("account.move.line", [
         ["parent_state", "=", "posted"], ["reconciled", "=", False], ["amount_residual", "!=", 0],
         ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]],
@@ -560,7 +560,7 @@ def _name_in_text(text: str, partners: dict[int, str]):
 
 
 # trip costs paid in cash (tolls, fuel): a driver's name in the text is no customer or vendor
-TRIP_WORDS = re.compile(r"\b(TOLL|TOLLS|HIGHWAY|EXPRESSWAY|DIESEL|FUEL|GASOLINE|PETROL)\b|高速|軽油|ガソリン|燃料|ETC")
+TRIP_WORDS = re.compile(r"\b(TOLL|TOLLS|HIGHWAY|EXPRESSWAY|DIESEL|FUEL|GASOLINE|PETROL|ETC|ADBLUE|AD ?BLU|UREA)\b|高速|軽油|ガソリン|燃料|アドブルー")
 
 
 def suggest(journal_id: int) -> list[dict]:
@@ -639,7 +639,7 @@ def suggest(journal_id: int) -> list[dict]:
                 sug = _mk(pick, amt, "low", "Customer paid a little less (probably the bank transfer fee).")
         # 6. part payment: the contact is known, the money covers the oldest open items in full and part of the next
         if not sug and pool and conf_partner == "high" and not trip:
-            recent = [i for i in pool if age(i) <= 180]
+            recent = [i for i in pool if age(i) <= 180 and i.get("move_type") != "entry"]   # no part payments of journal entries
             sug = _part_payment(recent, amt) if recent else None
             if sug:
                 sug["confidence"] = "check"
