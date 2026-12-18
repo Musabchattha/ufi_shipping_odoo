@@ -76,10 +76,10 @@
 <div class="bar sticky">
 {% if not locked %}
 <button name="action" value="save" class="btn">Save &amp; check</button>
-<button name="action" value="import" class="btn primary" {{ 'disabled' if errors or stats.send == 0 }} onclick="return confirm('Send {{ stats.send }} line(s) to Odoo? Lines Odoo already has are skipped.')">Send {{ stats.send }} new line{{ 's' if stats.send != 1 }} to Odoo</button>
+<button name="action" value="import" class="btn primary" {{ 'disabled' if errors or stats.send == 0 }} data-confirm="Send {{ stats.send }} line(s) to Odoo? Lines Odoo already has are skipped." data-title="Send to Odoo" data-ok="Send {{ stats.send }} line(s)" data-busy="Sending lines to Odoo…">Send {{ stats.send }} new line{{ 's' if stats.send != 1 }} to Odoo</button>
 <span class="spacer"></span>
 <button name="action" value="cutoff" class="btn ghost" title="Compare every line with Odoo again">Check against Odoo again</button>
-<button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the file again? Your edits will be lost.')">Read again</button>
+<button name="action" value="reread" class="btn ghost" data-confirm="Read the file again? Your edits will be lost." data-title="Read again" data-ok="Read again" data-danger data-busy="Reading the file again…">Read again</button>
 {% else %}<a class="btn primary" href="/match?journal_id={{ st.journal_id }}">Match bank &amp; cash lines →</a>{% endif %}
 </div>
 </div>

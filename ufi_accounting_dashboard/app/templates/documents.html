@@ -29,7 +29,7 @@
 <span class="muted">With the ticked ones:</span>
 <button name="action" value="recheck" class="btn">Check again</button>
 <button name="action" value="draft" class="btn">Create drafts in Odoo</button>
-<button name="action" value="post" class="btn primary" onclick="return confirm('Post the ticked documents in Odoo? Only those with no red items and checked warnings will be posted.')">Post in Odoo</button>
+<button name="action" value="post" class="btn primary" data-need="input.pick" data-confirm="Post the ticked documents in Odoo? Only those with no red items and checked warnings will be posted." data-title="Post in Odoo" data-ok="Post now" data-busy="Posting in Odoo…">Post in Odoo</button>
 </div>{% endif %}
 </form>
 {% endblock %}

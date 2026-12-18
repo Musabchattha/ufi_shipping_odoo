@@ -11,7 +11,7 @@
 </div>
 {% endif %}
 <div class="grid3">
-<form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="bill">
+<form method="post" action="/upload" enctype="multipart/form-data" class="card drop upload" data-kind="bill">
   <h2>Bills, receipts &amp; invoices</h2>
   <p class="muted">PDF or photo. One file may hold several bills; each becomes its own entry.</p>
   <input type="hidden" name="kind" value="bill">
@@ -19,7 +19,7 @@
     <span>Drop files here or click to choose</span></label>
   <button class="btn primary">Upload and read</button>
 </form>
-<form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="statement">
+<form method="post" action="/upload" enctype="multipart/form-data" class="card drop upload" data-kind="statement">
   <h2>Bank &amp; cash statements</h2>
   <p class="muted">Bank statement or cash book: PDF, CSV, Excel or photo. The balances are checked line by line.</p>
   <div class="row tight"><label class="tick"><input type="radio" name="kind" value="statement" checked> Bank statement</label>
@@ -28,7 +28,7 @@
     <span>Drop files here or click to choose</span></label>
   <button class="btn primary">Upload and read</button>
 </form>
-<form method="post" action="/upload" enctype="multipart/form-data" class="card drop" data-kind="ledger">
+<form method="post" action="/upload" enctype="multipart/form-data" class="card drop upload" data-kind="ledger">
   <h2>Manual ledgers</h2>
   <p class="muted">Customer or supplier ledgers from the Japan team (Excel, CSV or PDF). Each one is compared with Odoo by balance and line by line.</p>
   <input type="hidden" name="kind" value="ledger">
@@ -57,12 +57,12 @@
 <tr><td><a href="/files/{{ f.id }}/raw" target="_blank">{{ f.filename }}</a></td>
 <td>{{ {'statement': 'Bank statement', 'cash': 'Cash book', 'ledger': 'Manual ledger'}.get(f.kind, 'Bills') }}</td><td>{{ f.created_at }}</td>
 <td>{% if f.status == 'error' %}<span class="tag red">Problem</span> <small>{{ f.error }}</small>
-{% elif f.status in ('queued','reading') %}<span class="tag blue">Reading…</span>
+{% elif f.status in ('queued','reading') %}<span class="tag blue readtag">{{ "Reading" if f.status == "reading" else "Waiting" }}</span>
 {% else %}<span class="tag green">Read</span>{% endif %}</td>
 <td class="nowrap">
 {% if f.status == 'done' %}<a class="btn small" href="{{ {'statement': '/statements', 'cash': '/statements', 'ledger': '/ledgers'}.get(f.kind, '/documents?status=') }}">Open</a>{% endif %}
 {% if f.status == 'error' %}<form method="post" action="/files/{{ f.id }}" class="inline"><button name="action" value="retry" class="btn small">Try again</button></form>{% endif %}
-<form method="post" action="/files/{{ f.id }}" class="inline" onsubmit="return confirm('Delete this upload? Nothing in Odoo is changed.')"><button name="action" value="delete" class="btn small ghost">Delete</button></form>
+<form method="post" action="/files/{{ f.id }}" class="inline" data-confirm="Delete this upload? Nothing in Odoo is changed." data-title="Delete upload" data-ok="Delete" data-danger data-busy="Deleting…"><button name="action" value="delete" class="btn small ghost">Delete</button></form>
 </td></tr>
 {% else %}<tr><td colspan="5" class="muted">Nothing uploaded yet.</td></tr>{% endfor %}
 </table>

@@ -196,10 +196,12 @@ async def upload(request: Request):
         store.ex("UPDATE files SET path=? WHERE id=?", (path, fid))
         jobs.put(fid)
         added += 1
-    msg = f"{added} file(s) uploaded. The AI is reading them now; this page updates by itself."
+    msg = f"{added} file(s) uploaded. The AI is reading them now; this page updates by itself." if added else "Nothing new was uploaded."
     if skipped:
         msg += " Skipped: " + "; ".join(skipped)
     flash(request, msg, "ok" if added else "warn")
+    if request.headers.get("x-upload") == "1":  # upload sent by the page script (progress bar)
+        return {"redirect": "/"}
     return RedirectResponse("/", 303)
 
 

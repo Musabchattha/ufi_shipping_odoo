@@ -45,7 +45,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 {% endif %}</tr>
 {% else %}<tr><td colspan="8" class="muted">No unmatched bank lines in this journal.</td></tr>{% endfor %}
 </table>
-{% if n_open %}<div class="bar sticky"><button class="btn primary" onclick="return confirm('Match the ticked bank lines in Odoo?')">Match ticked lines in Odoo</button>
+{% if n_open %}<div class="bar sticky"><button class="btn primary" data-need="input[name=pick]" data-confirm="Match the ticked bank lines in Odoo?" data-title="Match in Odoo" data-ok="Match now" data-busy="Matching the ticked lines in Odoo…">Match ticked lines in Odoo</button>
 <button type="button" class="btn ghost" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=false)">Untick all</button></div>{% endif %}
 </form>
 {% endblock %}

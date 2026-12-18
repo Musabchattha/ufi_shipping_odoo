@@ -55,11 +55,11 @@
       {% if not doc.odoo_id %}<button name="action" value="draft" class="btn">Create draft in Odoo</button>
       {% else %}<button name="action" value="update_draft" class="btn">Update the Odoo draft</button>{% endif %}
       <input type="hidden" name="go_next" value="1">
-      <button name="action" value="post" class="btn primary" {{ 'disabled' if checks|selectattr('level','equalto','error')|list else '' }} onclick="return confirm('Post this in Odoo? Posted entries are final.')">Post in Odoo</button>
+      <button name="action" value="post" class="btn primary" {{ 'disabled' if checks|selectattr('level','equalto','error')|list else '' }} data-confirm="Post this in Odoo? Posted entries are final." data-title="Post in Odoo" data-ok="Post now" data-busy="Posting in Odoo…">Post in Odoo</button>
       {% if not can_post %}<span class="muted small">{{ why }}</span>{% endif %}
       <span class="spacer"></span>
       {% if doc.status != 'skipped' %}<button name="action" value="skip" class="btn ghost">Skip</button>{% else %}<button name="action" value="unskip" class="btn ghost">Un-skip</button>{% endif %}
-      {% if not doc.odoo_id %}<button name="action" value="reread" class="btn ghost" onclick="return confirm('Read the whole file again with the AI? Your edits on this file will be lost.')">Read again</button>{% endif %}
+      {% if not doc.odoo_id %}<button name="action" value="reread" class="btn ghost" data-confirm="Read the whole file again with the AI? Your edits on this file will be lost." data-title="Read again" data-ok="Read again" data-danger data-busy="Reading the file again…">Read again</button>{% endif %}
     {% else %}
       <span class="muted">Posted in Odoo as {{ doc.odoo_name }}. To change it, reset it to draft in Odoo.</span>
     {% endif %}
@@ -76,7 +76,7 @@
       {% for c in pay.candidates %}<tr class="{{ 'sug-high' if loop.first and c.same_partner and not c.difference else '' }}">
         <td class="nowrap">{{ c.date }}</td><td>{{ c.journal_id[1] }}</td><td>{{ c.payment_ref }}</td><td class="num">{{ c.amount|yen }}</td>
         <td class="small">{{ 'Same contact. ' if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
-        <td><form method="post" action="/documents/{{ doc.id }}/pay" onsubmit="return confirm('Match this bank line with {{ doc.odoo_name }}? The bill will show as paid in Odoo.')">
+        <td><form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match this bank line with {{ doc.odoo_name }}? The bill will show as paid in Odoo." data-title="Pay from bank line" data-ok="Match and pay" data-busy="Matching in Odoo…">
           <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay with this line</button></form></td></tr>{% endfor %}
       </table>
     {% else %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount yet. Upload the statement or cash book that holds the payment, then come back, or use <a href="/match">Match bank &amp; cash</a>.</p>{% endif %}

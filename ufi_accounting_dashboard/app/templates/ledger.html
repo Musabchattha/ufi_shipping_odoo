@@ -14,7 +14,7 @@
 <label>Closing balance<input name="closing_balance" class="num" value="{{ '%g'|format(lg.closing_balance) if lg.closing_balance is not none else '' }}"></label>
 </div>
 <button class="btn" name="action" value="save">Save &amp; compare again</button>
-<button class="btn ghost" name="action" value="delete" onclick="return confirm('Remove this ledger from the dashboard?')">Remove this ledger</button>
+<button class="btn ghost" name="action" value="delete" data-confirm="Remove this ledger from the dashboard?" data-title="Remove ledger" data-ok="Remove" data-danger data-busy="Removing…">Remove this ledger</button>
 </form>
 <ul class="checks">{% for c in own %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
 {% for w in lg.warnings or [] %}<li class="warning">AI note: {{ w }}</li>{% endfor %}</ul>
