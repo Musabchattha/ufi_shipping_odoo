@@ -403,7 +403,9 @@ def recheck(doc_id: int) -> dict:
     d = store.jload(doc["data"], {})
     status = doc["status"]
     if status in ("needs_review", "ready"):
-        status = "ready" if not errors and (not warnings or d.get("checked_warnings")) else "needs_review"
+        dup_open = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") and c["text"] not in (d.get("acked") or [])
+                       for c in checks)
+        status = "ready" if not errors and not dup_open and (not warnings or d.get("checked_warnings")) else "needs_review"
     store.ex("UPDATE documents SET checks=?, status=?, updated_at=? WHERE id=?", (store.jdump(checks), status, store.now(), doc_id))
     return {"checks": checks, "status": status}
 

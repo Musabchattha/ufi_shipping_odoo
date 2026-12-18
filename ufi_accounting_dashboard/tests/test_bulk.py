@@ -25,8 +25,8 @@ def client(monkeypatch):
     return c
 
 
-def mk(warn=True, account=None):
-    d = {"doc_type": "in_receipt", "partner_printed_name": "NEXCO", "ref": "", "invoice_date": "2026-12-01", "currency": "JPY",
+def mk(warn=True, account=None, ref=""):
+    d = {"doc_type": "in_receipt", "partner_printed_name": "NEXCO", "ref": ref, "invoice_date": "2026-12-01", "currency": "JPY",
          "printed_total": 1130, "confidence": "low" if warn else "high",
          "lines": [{"description": "toll", "quantity": 1, "unit_price": 1130, "account_id": account}]}
     i = store.ex("INSERT INTO documents(file_id,part,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
@@ -42,7 +42,7 @@ def status(i):
 def test_set_account_then_mark_warnings_checked(monkeypatch):
     c = client(monkeypatch)
     store.ex("DELETE FROM documents")
-    a, b = mk(account=None), mk(account=None)
+    a, b = mk(account=None, ref="0001"), mk(account=None, ref="0002")
     assert status(a) == "needs_review"
     c.post("/documents-bulk", data={"ids": [str(a), str(b)], "action": "set_account", "bulk_account": "600"})
     assert status(a) == "needs_review"          # low confidence warning still open
@@ -74,3 +74,13 @@ def test_finish_ticked_goes_to_finish_screen(monkeypatch):
     c = client(monkeypatch)
     r = c.post("/documents-bulk", data={"ids": ["3", "4"], "action": "finish"}, follow_redirects=False)
     assert r.headers["location"] == "/finish?ids=3,4"
+
+
+def test_duplicates_are_not_acknowledged_in_bulk(monkeypatch):
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    a, b = mk(account=600), mk(account=600)      # same receipt twice: possible duplicate warnings
+    c.post("/documents-bulk", data={"ids": [str(a), str(b)], "action": "ack"})
+    assert status(a) == "needs_review" and status(b) == "needs_review"
+    ok, why = bills.can_post(store.q1("SELECT * FROM documents WHERE id=?", (a,)))
+    assert not ok and "Possible duplicate" in why

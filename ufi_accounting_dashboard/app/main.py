@@ -579,6 +579,7 @@ async def documents_bulk(request: Request):
         flash(request, "Pick the account first.", "warn")
         return RedirectResponse(form.get("back") or "/documents", 303)
     added, named = 0, set()
+    dup_left: list[str] = []
     for i in ids:
         try:
             doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
@@ -603,7 +604,11 @@ async def documents_bulk(request: Request):
                 doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
                 d = store.jload(doc["data"], {})
                 d["checked_warnings"] = True
-                d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"]
+                # possible duplicates are never acknowledged in bulk: each needs its own look on the document page
+                d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"
+                              and not c["text"].startswith("Possible duplicate")]
+                if any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in store.jload(doc["checks"], [])):
+                    dup_left.append(f"#{i}")
                 store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), i))
                 bills.recheck(i)
             elif act == "set_account":
@@ -639,6 +644,8 @@ async def documents_bulk(request: Request):
         flash(request, (f"{len(named)} vendor(s) added to Odoo and picked on {added} bill(s): {', '.join(sorted(named))}" if named else "No bill needed a new vendor.")
               + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
         return RedirectResponse(form.get("back") or "/documents", 303)
+    if dup_left:
+        failed.append(f"{len(dup_left)} may be duplicates ({', '.join(dup_left[:10])}): open each one and tick its warnings box there")
     flash(request, f"{done} done." + (f" {paid_n} receipt(s) paid from their bank/cash line." if paid_n else "")
           + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
     return RedirectResponse(form.get("back") or "/documents", 303)
