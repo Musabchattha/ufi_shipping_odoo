@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Finish uploads{% endblock %}
 {% block body %}
-<h1>Finish {{ 'upload: ' ~ file.filename if file else 'uploads' }}</h1>
+<h1>Finish {{ 'upload: ' ~ file.filename if file else ('the ticked documents' if ids else 'uploads') }}</h1>
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
 {% if reading %}<div class="flash warn">The AI is still reading {{ reading }} file(s). This list grows when they are read; refresh in a minute.</div>{% endif %}
 <p class="muted">Every bill, receipt and invoice {{ 'in this file' if file else 'not finished yet' }}, with what is left to do and the bank or cash line that pays it.
@@ -9,7 +9,7 @@ Yellow rows need a look. Press the button once: for each ticked row the dashboar
 in that line's journal, and matches it. Every step is checked again in Odoo just before it is saved; nothing else is touched.</p>
 {% set todo = rows|rejectattr('block')|rejectattr('done')|list %}
 <form method="post" action="/finish" data-busy="Posting, paying and matching…">
-<input type="hidden" name="file" value="{{ file.id if file else '' }}">
+<input type="hidden" name="file" value="{{ file.id if file else '' }}"><input type="hidden" name="ids" value="{{ ids }}">
 <table class="list match">
 <tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)" title="Tick all"></th>
 <th>Document</th><th>Date</th><th class="num">Total</th><th>Still to do</th><th>Paid by</th><th>Why</th></tr>

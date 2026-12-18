@@ -258,7 +258,14 @@ async def file_action(request: Request, fid: int):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action")
     f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
-    if not f:
+    if not f and act != "retry_all":
+        return RedirectResponse("/", 303)
+    if act == "retry_all":
+        bad = store.q("SELECT id FROM files WHERE status='error'")
+        for b in bad:
+            store.ex("UPDATE files SET status='queued', error=NULL WHERE id=?", (b["id"],))
+            jobs.put(b["id"])
+        flash(request, f"Reading {len(bad)} file(s) again.")
         return RedirectResponse("/", 303)
     if act == "retry":
         store.ex("UPDATE files SET status='queued', error=NULL WHERE id=?", (fid,))
@@ -288,14 +295,15 @@ def status_json():
 # -- documents -------------------------------------------------------------------
 # -- finish an upload: draft, post, payment and match in one press --------------------------------------
 @app.get("/finish", response_class=HTMLResponse)
-def finish_page(request: Request, file: int = 0):
+def finish_page(request: Request, file: int = 0, ids: str = ""):
     rows, error = [], None
     f = store.q1("SELECT * FROM files WHERE id=?", (file,)) if file else None
+    only = [int(x) for x in ids.split(",") if x.isdigit()]
     try:
-        rows = finish.plan(file or None)
+        rows = finish.plan(file or None, only or None)
     except Exception as e:
         error = str(e)
-    return render(request, "finish.html", rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES,
+    return render(request, "finish.html", rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
                   reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
 
 
@@ -314,7 +322,8 @@ async def finish_do(request: Request):
         res = finish.run(picks)
         bad = [r for r in res if "stopped" in r or "not paid" in r]
         flash(request, " | ".join(res), "warn" if bad else "ok")
-    return RedirectResponse("/finish" + (f"?file={file}" if file.isdigit() else ""), 303)
+    ids = form.get("ids") or ""
+    return RedirectResponse("/finish" + (f"?file={file}" if file.isdigit() else f"?ids={ids}" if ids else ""), 303)
 
 
 @app.get("/documents", response_class=HTMLResponse)
@@ -336,6 +345,8 @@ def documents(request: Request, status: str = ""):
         r["d"] = store.jload(r["data"], {})
         r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
         r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
+        r["check_text"] = "\n".join(("✗ " if c["level"] == "error" else "! ") + c["text"]
+                                    for c in store.jload(r["checks"], []) if c["level"] in ("error", "warning"))
         r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_english") or r["d"].get("partner_printed_name")
         r["no_vendor"] = bills.no_vendor(r, r["d"])
     people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
@@ -344,7 +355,8 @@ def documents(request: Request, status: str = ""):
     n_novendor = sum(1 for r in rows if r["no_vendor"])
     if request.query_params.get("novendor"):
         rows = [r for r in rows if r["no_vendor"]]
-    return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor,
+    accounts = [a for a in (rd["accounts"] if rd else []) if a["account_type"] not in bank.BLOCKED_TYPES]
+    return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor, accounts=accounts,
                   novendor=bool(request.query_params.get("novendor")), f=f, people=people, filtering=filtering,
                   total=sum(r["d"].get("printed_total") or 0 for r in rows))
 
@@ -557,6 +569,15 @@ async def documents_bulk(request: Request):
         return RedirectResponse("/rereads", 303)
     if (act or "").startswith("add_vendor_"):
         ids, act = [int(act[11:])], "add_vendor"
+    if act == "finish":
+        if not ids:
+            flash(request, "Tick the documents to finish first.", "warn")
+            return RedirectResponse(form.get("back") or "/documents", 303)
+        return RedirectResponse("/finish?ids=" + ",".join(map(str, ids)), 303)
+    acc_id = int(form.get("bulk_account")) if (form.get("bulk_account") or "").isdigit() else None
+    if act == "set_account" and not acc_id:
+        flash(request, "Pick the account first.", "warn")
+        return RedirectResponse(form.get("back") or "/documents", 303)
     added, named = 0, set()
     for i in ids:
         try:
@@ -576,6 +597,34 @@ async def documents_bulk(request: Request):
                 bills.set_type(i, "in_receipt" if act == "as_receipt" else "in_invoice")
             elif act == "recheck":
                 bills.recheck(i)
+            elif act == "ack":
+                # same as ticking "I have checked the warnings" on each page; red items still block posting
+                bills.recheck(i)
+                doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
+                d = store.jload(doc["data"], {})
+                d["checked_warnings"] = True
+                d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"]
+                store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), i))
+                bills.recheck(i)
+            elif act == "set_account":
+                if doc["odoo_id"] and doc["status"] == "posted":
+                    raise ValueError("already posted; change it in Odoo")
+                d = store.jload(doc["data"], {})
+                for l in d.get("lines") or []:
+                    l["account_id"] = acc_id
+                store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), i))
+                if doc["odoo_id"]:
+                    bills.update_draft(i)
+                else:
+                    bills.recheck(i)
+            elif act == "skip":
+                if doc["odoo_id"]:
+                    raise ValueError("already in Odoo")
+                store.ex("UPDATE documents SET status='skipped' WHERE id=?", (i,))
+            elif act == "unskip":
+                if doc["status"] == "skipped":
+                    store.ex("UPDATE documents SET status='needs_review' WHERE id=?", (i,))
+                    bills.recheck(i)
             elif act == "add_vendor":
                 if not bills.no_vendor(doc, store.jload(doc["data"])):
                     continue        # already got its vendor (e.g. same name added just before)

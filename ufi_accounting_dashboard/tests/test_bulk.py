@@ -1,0 +1,76 @@
+"""Bulk actions on Bills & invoices and failed uploads."""
+import os
+import tempfile
+
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+os.environ.setdefault("APP_SECRET", "test-secret")
+os.environ["ADMIN_PASSWORD"] = "pw"
+
+from fastapi.testclient import TestClient
+
+from app import bills, main, store
+
+store.conn()
+main.ADMIN_PASSWORD = "pw"
+
+
+def client(monkeypatch):
+    rd = {"me": {"currency": "JPY"}, "acc_by_id": {600: {"code": "600001", "name": "Tolls", "account_type": "expense"}},
+          "tax_by_id": {}, "partner_by_id": {}, "accounts": [{"id": 600, "code": "600001", "name": "Tolls", "account_type": "expense"}]}
+    monkeypatch.setattr(bills, "ref_data", lambda: rd)
+    monkeypatch.setattr(main, "ref_data", lambda: rd)
+    monkeypatch.setattr(bills, "odoo_checks", lambda *a: [])
+    c = TestClient(main.app, headers={"origin": "http://testserver"})
+    c.post("/login", data={"username": "admin", "password": "pw"})
+    return c
+
+
+def mk(warn=True, account=None):
+    d = {"doc_type": "in_receipt", "partner_printed_name": "NEXCO", "ref": "", "invoice_date": "2026-12-01", "currency": "JPY",
+         "printed_total": 1130, "confidence": "low" if warn else "high",
+         "lines": [{"description": "toll", "quantity": 1, "unit_price": 1130, "account_id": account}]}
+    i = store.ex("INSERT INTO documents(file_id,part,status,data,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                 (1, 1, "needs_review", store.jdump(d), store.now(), store.now()))
+    bills.recheck(i)
+    return i
+
+
+def status(i):
+    return store.q1("SELECT status FROM documents WHERE id=?", (i,))["status"]
+
+
+def test_set_account_then_mark_warnings_checked(monkeypatch):
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    a, b = mk(account=None), mk(account=None)
+    assert status(a) == "needs_review"
+    c.post("/documents-bulk", data={"ids": [str(a), str(b)], "action": "set_account", "bulk_account": "600"})
+    assert status(a) == "needs_review"          # low confidence warning still open
+    c.post("/documents-bulk", data={"ids": [str(a), str(b)], "action": "ack"})
+    assert status(a) == "ready" and status(b) == "ready"
+
+
+def test_ack_does_not_clear_red(monkeypatch):
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    a = mk(account=None)             # no account = red
+    c.post("/documents-bulk", data={"ids": [str(a)], "action": "ack"})
+    assert status(a) == "needs_review"
+
+
+def test_skip_and_retry_all(monkeypatch):
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    a = mk()
+    c.post("/documents-bulk", data={"ids": [str(a)], "action": "skip"})
+    assert status(a) == "skipped"
+    fid = store.ex("INSERT INTO files(filename,kind,status,error,created_at) VALUES('x.pdf','bill','error','busy',?)", (store.now(),))
+    monkeypatch.setattr(main.jobs, "put", lambda x: None)
+    c.post("/files/0", data={"action": "retry_all"})
+    assert store.q1("SELECT status FROM files WHERE id=?", (fid,))["status"] == "queued"
+
+
+def test_finish_ticked_goes_to_finish_screen(monkeypatch):
+    c = client(monkeypatch)
+    r = c.post("/documents-bulk", data={"ids": ["3", "4"], "action": "finish"}, follow_redirects=False)
+    assert r.headers["location"] == "/finish?ids=3,4"

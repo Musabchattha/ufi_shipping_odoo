@@ -52,6 +52,7 @@
 </div>
 
 <h2>Recent uploads</h2>
+{% if counts.file_errors %}<form method="post" action="/files/0" class="inline"><button name="action" value="retry_all" class="btn small" data-busy="Starting…">Try all {{ counts.file_errors }} failed file(s) again</button></form>{% endif %}
 <table class="list">
 <tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th></th></tr>
 {% for f in files %}

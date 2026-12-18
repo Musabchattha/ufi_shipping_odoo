@@ -13,7 +13,9 @@ BEFORE, AFTER = 7, 30                          # a payment line may be up to 7 d
 SURE_DAYS = 7                                  # ticked for you only within a week
 
 
-def _docs(file_id: int | None) -> list[dict]:
+def _docs(file_id: int | None, ids: list[int] | None = None) -> list[dict]:
+    if ids:
+        return store.q(f"SELECT * FROM documents WHERE id IN ({','.join('?' * len(ids))}) AND status!='skipped' ORDER BY id", ids)
     if file_id:
         return store.q("SELECT * FROM documents WHERE file_id=? AND status!='skipped' ORDER BY part, id", (file_id,))
     return store.q("SELECT * FROM documents WHERE status NOT IN ('skipped') AND paid_line IS NULL ORDER BY id DESC LIMIT 300")
@@ -73,8 +75,8 @@ def _open_lines(lo_date: str, hi_date: str) -> list[dict]:
                               ["date", "payment_ref", "amount", "journal_id", "partner_id"], order="date", limit=5000)
 
 
-def plan(file_id: int | None = None) -> list[dict]:
-    docs = _docs(file_id)
+def plan(file_id: int | None = None, ids: list[int] | None = None) -> list[dict]:
+    docs = _docs(file_id, ids)
     moves = _odoo_moves([d["odoo_id"] for d in docs if d["odoo_id"]])
     rows = []
     for doc in docs:
