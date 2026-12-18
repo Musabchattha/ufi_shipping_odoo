@@ -542,10 +542,13 @@ def statement(request: Request, sid: int):
         l["running"] = run
         l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
     chain_gap = None
-    g = (d.get("daily") or {}).get("gap")
-    if g and g.get("statement_id") and st["journal_id"]:
+    dy = d.get("daily") or {}
+    g = dy.get("gap") or ({"statement": dy["invalid"][0]} if dy.get("invalid") else None)
+    if g and st["journal_id"]:
         try:  # the older lines Odoo has with no statement just before this file's first day
-            chain_gap = next((x for x in bank.chain_gaps(st["journal_id"]) if str(x["key"]) == str(g["statement_id"])), None)
+            gaps = bank.chain_gaps(st["journal_id"])
+            chain_gap = next((x for x in gaps if g.get("statement_id") and str(x["key"]) == str(g["statement_id"])), None) \
+                or next((x for x in gaps if x["next"] and x["next"] == g.get("statement")), None)  # results saved before ids were kept
         except Exception:
             chain_gap = None
     return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []), sheets=bank.sheets(d),
