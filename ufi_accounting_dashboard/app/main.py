@@ -315,6 +315,11 @@ def document(request: Request, doc_id: int):
     if doc["status"] == "posted" and doc["odoo_id"]:
         try:
             pay = bank.lines_for_document(doc["odoo_id"])
+            if pay.get("open_item") and pay.get("mode") == "bill":
+                try:
+                    pay["booked"] = bank.booked_lines_for(doc["odoo_id"])
+                except Exception:
+                    pay["booked"] = []
         except Exception as e:
             pay = {"error": str(e)}
     odoo_url = store.get_setting("odoo_url").rstrip("/")
@@ -437,7 +442,11 @@ async def document_pay(request: Request, doc_id: int):
     line_id = form.get("line_id") or ""
     try:
         if form.get("record_journal"):
-            r = bank.record_payment(doc_id, int(form.get("record_journal")), (form.get("record_date") or "").strip() or None)
+            r = bank.record_payment(doc_id, int(form.get("record_journal")), (form.get("record_date") or "").strip() or None,
+                                    force=form.get("force") == "1")
+            flash(request, f"Payment {r['payment']['name']} recorded in {r['payment']['journal_id'][1]} on {r['payment']['date']}. "
+                  "It is matched when that bank statement or cash book line comes in (the Match page offers it).")
+            return RedirectResponse(f"/documents/{doc_id}", 303)
         else:
             if not line_id.isdigit():
                 raise ValueError("Pick a bank or cash line.")
@@ -730,6 +739,13 @@ async def match_do(request: Request):
                     done += 1
                 except Exception as e:
                     failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
+            continue
+        if form.get(f"rcpt_{line_id}") == "1":
+            try:
+                bank.pay_receipts_with_line(line_id, items)
+                done += 1
+            except Exception as e:
+                failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
             continue
         try:
             parts = {}

@@ -628,6 +628,16 @@ def suggest(journal_id: int) -> list[dict]:
             used.update(i["id"] for i in sug["items"])
         res["candidates"] = sorted(pool, key=lambda i: abs(i["amount_residual"] - amt))[:8]
         results.append(res)
+    # several purchase receipts (e.g. highway toll tickets) paid together by one cash/bank line
+    try:
+        groups = receipt_groups([r["line"] for r in results if not r["suggestion"] and r["line"]["amount"] < 0], used)
+    except Exception as e:
+        store.log("receipt groups not searched", str(e))
+        groups = {}
+    for r in results:
+        if not r["suggestion"] and r["line"]["id"] in groups:
+            r["suggestion"] = groups[r["line"]["id"]]
+            used.update(i["id"] for i in r["suggestion"]["items"])
     # internal transfers for lines that pay no invoice
     try:
         xf = transfer_candidates(journal_id, [r["line"] for r in results if not r["suggestion"]])
@@ -1214,6 +1224,14 @@ def auto_pay_receipt(doc_id: int) -> str:
     if not info["open_item"]:
         return ""
     c = clear_payment(info)
+    if c:
+        try:
+            booked = booked_lines_for(doc["odoo_id"])
+        except Exception:
+            booked = []
+        if booked:
+            return (" Not paid automatically: a cash/bank line that may already carry this cost is booked straight to a "
+                    f"cost account ({booked_text(booked)}). Check it before paying.")
     if not c:
         n = len(info["candidates"])
         return (f" {n} bank/cash line(s) could be its payment: pick one on the receipt." if n else
@@ -1222,7 +1240,7 @@ def auto_pay_receipt(doc_id: int) -> str:
     return f" Paid from {c['journal_id'][1]}: matched with “{c['payment_ref']}” of {c['date']}."
 
 
-def record_payment(doc_id: int, journal_id: int, pay_date: str | None = None) -> dict:
+def record_payment(doc_id: int, journal_id: int, pay_date: str | None = None, force: bool = False) -> dict:
     """No bank/cash line for it yet: create the payment now in the chosen journal. It waits on Odoo's outstanding
     account and is matched when the statement or cash book line arrives (the Match page offers it)."""
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
@@ -1232,4 +1250,178 @@ def record_payment(doc_id: int, journal_id: int, pay_date: str | None = None) ->
     info = lines_for_document(doc["odoo_id"])
     if not info["open_item"] or info["mode"] != "bill":
         raise ValueError("This entry already has its payment in Odoo.")
+    if not force:
+        booked = booked_lines_for(doc["odoo_id"])
+        if booked:
+            raise ValueError("Not recorded, so the cost is not counted twice: a bank/cash line that may already carry "
+                             f"this cost is booked straight to a cost account ({booked_text(booked)}). If it is a different "
+                             "cost, tick “Not the same cost” and record again.")
     return create_payment(doc["odoo_id"], journal_id, pay_date)
+
+
+# -- several receipts paid by one cash/bank line ----------------------------------------------------
+NAME_STOP = {
+    "THE", "AND", "FOR", "FROM", "WITH", "PAID", "PAY", "PAYMENT", "CASH", "BANK", "FEE", "FEES", "TOLL", "TOLLS",
+    "HIGHWAY", "EXPRESSWAY", "ROAD", "NEXCO", "ETC", "RECEIPT", "TICKET", "TRIP", "ROUND", "ONE", "WAY", "RETURN",
+    "CONTAINER", "TRUCK", "TRAILER", "FUEL", "PARKING", "TRANSPORT", "DRIVER", "LTD", "INC", "CORP", "YEN", "JPY",
+    "EAST", "WEST", "CENTRAL", "JAPAN", "COMPANY", "TOTAL", "TAX", "INCL", "IC", "JCT", "TO", "VIA", "AT", "IN", "OF",
+}
+_CONT = re.compile(r"\b[A-Z]{4}\d{7}\b")
+
+
+def name_tokens(text: str) -> set[str]:
+    """Words that can tie a receipt to a cash line: people's names, places, container numbers."""
+    t = norm(text)
+    toks = {w for w in re.findall(r"[A-Z]{3,}", t) if w not in NAME_STOP}
+    return toks | set(_CONT.findall(t))
+
+
+def _receipt_pool(used: set[int]) -> list[dict]:
+    """Open purchase receipts in Odoo, each with its date and the words on it (reference and line texts)."""
+    o = odoo()
+    fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"]
+    items = o.search_read("account.move.line", [
+        ["parent_state", "=", "posted"], ["reconciled", "=", False], ["amount_residual", "!=", 0],
+        ["account_id.account_type", "=", "liability_payable"], ["move_id.move_type", "=", "in_receipt"],
+    ], fields, order="date,id")
+    items = [i for i in items if i["id"] not in used and i["amount_residual"] < 0]
+    if not items:
+        return []
+    mids = sorted({i["move_id"][0] for i in items})
+    moves = {m["id"]: m for m in o.read("account.move", mids, ["invoice_date", "ref", "date"])}
+    texts = defaultdict(list)
+    for l in o.search_read("account.move.line", [["move_id", "in", mids], ["display_type", "=", "product"]], ["move_id", "name"]):
+        texts[l["move_id"][0]].append(l["name"] or "")
+    for i in items:
+        m = moves.get(i["move_id"][0], {})
+        i["rdate"] = m.get("invoice_date") or m.get("date") or i["date"]
+        i["text"] = " ".join([m.get("ref") or "", *texts[i["move_id"][0]]])
+        i["tokens"] = name_tokens(i["text"])
+    return items
+
+
+def _exact_subset(pool: list[dict], target: int, max_n: int = 12, budget: int = 200000):
+    """First set of items (in pool order) whose amounts add up to target exactly, or None."""
+    vals = [int(round(abs(i["amount_residual"]))) for i in pool]
+    suffix = [0] * (len(vals) + 1)
+    for k in range(len(vals) - 1, -1, -1):
+        suffix[k] = suffix[k + 1] + vals[k]
+    steps = [0]
+    pick: list[int] = []
+
+    def dfs(k, left):
+        steps[0] += 1
+        if left == 0:
+            return True
+        if k >= len(vals) or len(pick) >= max_n or suffix[k] < left or steps[0] > budget:
+            return False
+        if vals[k] <= left:
+            pick.append(k)
+            if dfs(k + 1, left - vals[k]):
+                return True
+            pick.pop()
+        return dfs(k + 1, left)
+    return [pool[k] for k in pick] if dfs(0, target) else None
+
+
+def receipt_groups(lines: list[dict], used: set[int], before: int = 3, after: int = 7) -> dict:
+    """For money paid out with no single bill: purchase receipts that add up to it exactly, share a name with the
+    line text (e.g. the driver) and are dated from a few days before to a week after the line (cash is often given
+    before the trip). Lines are taken in date order, so each receipt is offered once."""
+    if not lines:
+        return {}
+    pool = _receipt_pool(used)
+    if not pool:
+        return {}
+    taken: set[int] = set()
+    out = {}
+    for l in sorted(lines, key=lambda l: (l["date"], l["id"])):
+        target = int(round(abs(l["amount"])))
+        if abs(abs(l["amount"]) - target) > 0.001 or target <= 0:
+            continue
+        lt = name_tokens(l["payment_ref"] or "")
+        if not lt:
+            continue
+        ld = date.fromisoformat(l["date"])
+        cands = []
+        for i in pool:
+            if i["id"] in taken:
+                continue
+            gap = (date.fromisoformat(i["rdate"]) - ld).days
+            shared = lt & i["tokens"]
+            if -before <= gap <= after and shared:
+                cands.append((i, gap, shared))
+        if len(cands) < 2:
+            continue
+        cands.sort(key=lambda c: (-len(c[2]), abs(c[1]), c[0]["rdate"], c[0]["id"]))
+        found = _exact_subset([c[0] for c in cands[:40]], target)
+        if not found or len(found) < 2:
+            continue
+        taken.update(i["id"] for i in found)
+        names = sorted(set().union(*(lt & i["tokens"] for i in found)))
+        d1, d2 = min(i["rdate"] for i in found), max(i["rdate"] for i in found)
+        why = (f"{len(found)} purchase receipts add up exactly, all mention {', '.join(names[:3])} and are dated "
+               f"{d1}{' to ' + d2 if d2 != d1 else ''}. A payment is made for each receipt from this line.")
+        sug = _mk(found, -target, "medium", why)
+        sug["receipts"] = True
+        out[l["id"]] = sug
+    return out
+
+
+def pay_receipts_with_line(line_id: int, item_ids: list[int]) -> dict:
+    """Pay several purchase receipts from one cash/bank line: a payment for each one in that line's journal on the
+    line's date, then the line is matched with all of those payments together."""
+    o = odoo()
+    st = o.read("account.bank.statement.line", [line_id], ["is_reconciled", "amount", "journal_id", "date", "payment_ref"])[0]
+    if st["is_reconciled"]:
+        raise ValueError("This line is already matched in Odoo.")
+    items = o.read("account.move.line", item_ids, ["amount_residual", "reconciled", "move_id", "parent_state", "move_name"])
+    if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
+        raise ValueError("One of the receipts was already paid or changed in Odoo. Refresh the page.")
+    if abs(rnd(sum(i["amount_residual"] for i in items), 2) - rnd(st["amount"], 2)) >= 0.5:
+        raise ValueError("The receipts no longer add up to this line exactly. Refresh the page.")
+    outs, made = [], []
+    try:
+        for i in items:
+            r = create_payment(i["move_id"][0], st["journal_id"][0], st["date"])
+            outs.append(r["item"])
+            made.append(r["payment"]["name"])
+    except Exception as e:
+        raise ValueError(f"Stopped after {len(made)} payment(s) ({', '.join(made) or 'none'}): {e}. "
+                         "Those payments wait in Odoo and can be matched later.")
+    r = reconcile(line_id, outs, None)
+    mids = [i["move_id"][0] for i in items]
+    store.ex(f"UPDATE documents SET paid_line=? WHERE odoo_id IN ({','.join('?' * len(mids))})", (line_id, *mids))
+    store.log("receipts paid from one line", {"line": line_id, "text": st["payment_ref"], "receipts": [i["move_name"] for i in items],
+                                              "payments": made})
+    return {"reconciled": r["reconciled"], "n": len(items)}
+
+
+COST_TYPES = ("expense", "expense_direct_cost", "expense_depreciation", "asset_prepayments")
+
+
+def booked_lines_for(move_id: int, before: int = 10, after: int = 3) -> list[dict]:
+    """Cash/bank lines already matched straight to a cost account that may hold this receipt's cost: dated from 10
+    days before to 3 days after it, and either the same amount or a shared name (driver, container). Paying the
+    receipt as well would count that cost twice."""
+    o = odoo()
+    mv = o.read("account.move", [move_id], ["invoice_date", "date", "ref", "amount_total"])[0]
+    d = date.fromisoformat(mv["invoice_date"] or mv["date"])
+    names = " ".join(l["name"] or "" for l in o.search_read("account.move.line", [["move_id", "=", move_id], ["display_type", "=", "product"]], ["name"]))
+    toks = name_tokens((mv["ref"] or "") + " " + names)
+    jids = [j["id"] for j in ref_data()["bank_journals"]]
+    lines = o.search_read("account.bank.statement.line", [
+        ["journal_id", "in", jids], ["is_reconciled", "=", True], ["amount", "<", 0],
+        ["date", ">=", (d - timedelta(days=before)).isoformat()], ["date", "<=", (d + timedelta(days=after)).isoformat()]],
+        ["date", "payment_ref", "amount", "journal_id", "move_id"], order="date")
+    near = [l for l in lines if abs(abs(l["amount"]) - mv["amount_total"]) < 0.5 or (toks & name_tokens(l["payment_ref"] or ""))]
+    if not near:
+        return []
+    cost = o.search_read("account.move.line", [["move_id", "in", [l["move_id"][0] for l in near]],
+                                               ["account_id.account_type", "in", list(COST_TYPES)]], ["move_id", "account_id"])
+    acc = {c["move_id"][0]: c["account_id"][1] for c in cost}
+    return [{**l, "account": acc[l["move_id"][0]]} for l in near if l["move_id"][0] in acc]
+
+
+def booked_text(booked: list[dict]) -> str:
+    return "; ".join(f"{l['date']} {l['journal_id'][1]} “{l['payment_ref']}” {yen(abs(l['amount']))} booked to {l['account']}" for l in booked[:4])

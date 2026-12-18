@@ -91,7 +91,9 @@
       <form method="post" action="/documents/{{ doc.id }}/pay" class="row tight" data-confirm="Add this payment as a new line in the chosen bank or cash journal and match it? If you later upload the statement or cash book that holds it, that line is found in Odoo and left out." data-title="Record the payment" data-ok="Record and match" data-busy="Recording the payment in Odoo…">
         <select name="record_journal" style="max-width:220px">{% for j in rd.bank_journals %}<option value="{{ j.id }}" {{ 'selected' if j.type == 'cash' and d.doc_type == 'in_receipt' }}>Paid from {{ j.name }}</option>{% endfor %}</select>
         <input type="date" name="record_date" value="{{ d.invoice_date or '' }}" style="max-width:160px" title="Date it was paid">
+        {% if pay.booked %}<label class="small nowrap"><input type="checkbox" name="force" value="1"> Not the same cost</label>{% endif %}
         <button class="btn small">Record payment</button></form>
+      {% if pay.booked %}<div class="flash warn small">⚠ Possible double cost: {% for b in pay.booked[:4] %}{{ b.date }} {{ b.journal_id[1] }} “{{ b.payment_ref }}” {{ (-b.amount)|yen }} is already booked to {{ b.account }}{{ '; ' if not loop.last }}{% endfor %}. If this receipt is part of that cost, don't record a payment here.</div>{% endif %}
     {% endif %}
   </div>
   {% endif %}

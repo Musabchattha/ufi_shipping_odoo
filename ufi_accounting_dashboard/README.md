@@ -187,3 +187,7 @@ Contacts with Japanese names in Odoo are shown in English everywhere in the dash
 
 ## Vendors not in Odoo
 Vendor bills whose vendor is not in Odoo yet are highlighted in orange on the Bills list, with a note at the top and "Show only these". Check the English name on the row and press **Add to Odoo** (or tick several and press **Add ticked vendors to Odoo**). Bills printed with the same name get the same new vendor. Shop receipts don't need a vendor.
+
+## Several receipts paid by one cash line (highway tolls)
+The Match page also looks for purchase receipts that together make up one cash or bank payment exactly, e.g. a ¥6,210 toll advance = ¥1,130 + ¥5,080 tickets. The receipts must mention a name from the line text (driver, place, container) and be dated from 3 days before to 7 days after the line. Ticking it makes a payment for each receipt from that line and matches them all together.
+Before "Record payment" or the automatic receipt payment, the dashboard checks that no cash/bank line around that date is already booked straight to a cost account for the same cost; if one is, it stops and shows it, so the cost is not counted twice.
