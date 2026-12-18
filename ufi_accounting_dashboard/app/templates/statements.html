@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}Bank statements{% endblock %}
+{% block body %}
+<div class="head"><h1>Bank &amp; cash statements</h1><a class="btn" href="/statements/chain">Check Odoo statements (valid / invalid)</a></div>
+<p class="muted">Upload statements on the <a href="/">Upload</a> page. Each one is checked (opening + lines = closing, and the running balance on every line) before it can go to Odoo. Lines already in Odoo are skipped, so sending the same period twice does no harm.</p>
+<table class="list">
+<tr><th>#</th><th>File</th><th>Bank / cash</th><th>Period</th><th class="num">Lines</th><th class="num">Opening</th><th class="num">Closing</th><th>Checks</th><th>Status</th></tr>
+{% for r in rows %}
+<tr><td><a href="/statements/{{ r.id }}">{{ r.id }}</a></td><td><a href="/statements/{{ r.id }}">{{ r.filename }}</a></td>
+<td>{{ r.d.bank_name or '' }}</td><td class="nowrap">{{ r.d.period_start or '' }} → {{ r.d.period_end or '' }}</td>
+<td class="num">{{ r.d.lines|length }}</td><td class="num">{{ r.d.opening_balance|yen }}</td><td class="num">{{ r.d.closing_balance|yen }}</td>
+<td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% else %}<span class="tag green">balances agree</span>{% endif %}</td>
+<td>{% if r.status == 'imported' %}<span class="tag green">In Odoo ({{ r.imported }} new, {{ r.skipped }} skipped)</span>{% else %}{{ 'Ready for Odoo' if r.status=='ready' else 'Needs your check' }}{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">No statements yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

@@ -1,0 +1,108 @@
+{% extends "base.html" %}{% block title %}Document {{ doc.id }}{% endblock %}
+{% block body %}
+{% set locked = doc.status == 'posted' %}
+<div class="head">
+  <h1>{{ DOC_TYPES.get(d.doc_type, 'Document') }} #{{ doc.id }} <span class="tag {{ 'green' if doc.status=='posted' else 'blue' if doc.status in ('ready','draft') else 'red' if doc.status=='needs_review' else '' }}">{{ STATUS.get(doc.status, doc.status) }}</span></h1>
+  <div>{% if doc.odoo_id %}<a class="btn" target="_blank" href="{{ odoo_url }}/odoo/account.move/{{ doc.odoo_id }}">Open {{ doc.odoo_name or 'draft' }} in Odoo ↗</a>{% endif %}
+  {% if next_id %}<a class="btn" href="/documents/{{ next_id }}">Next to check →</a>{% endif %}</div>
+</div>
+<div class="split">
+  <div class="preview card">
+    {% if f.mime and f.mime.startswith('image/') %}<img src="/files/{{ f.id }}/raw" alt="">
+    {% else %}<iframe src="/files/{{ f.id }}/raw#view=FitH"></iframe>{% endif %}
+    <div class="muted small">{{ f.filename }}{% if d.pages %} · pages {{ d.pages }}{% endif %}</div>
+  </div>
+  <div class="rightcol">
+  <form method="post" class="card editor" id="docform">
+    <ul class="checks">
+    {% for c in checks %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
+    </ul>
+    {% if d.history_note %}<p class="muted small">↺ {{ d.history_note }}</p>{% endif %}
+    {% if doc.error %}<div class="flash error small">Last problem: {{ doc.error }}</div>{% endif %}
+    <fieldset {{ 'disabled' if locked }}>
+    <div class="row">
+      <label>Type<select name="doc_type">{% for k, v in DOC_TYPES.items() %}<option value="{{ k }}" {{ 'selected' if d.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
+      <label class="grow">Contact in Odoo {% if d.partner_printed_name %}<small class="muted">(printed: {{ d.partner_printed_name }})</small>{% endif %}
+        <select name="partner_id" class="searchable"><option value="">— none —</option>
+        {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name|en_plain }}</option>{% endfor %}</select></label>
+    </div>
+    {% if d.doc_type == 'in_receipt' %}<div class="row"><label>Spent by (person)<input name="spent_by" value="{{ d.spent_by or '' }}" placeholder="e.g. Nasir" title="The UFI person who paid; used to find the cash book line"></label></div>{% endif %}
+    {% if d.doc_type == 'in_receipt' and not d.partner_id %}<p class="small muted">Purchase receipt: no vendor in Odoo. Reference in Odoo: <b>{{ receipt_ref(d) }}</b></p>
+    {% elif not d.partner_id and (d.partner_english or d.partner_printed_name) %}
+    <div class="row tight newpartner"><span class="muted small">Not in Odoo yet?</span>
+      <input name="new_partner_name" value="{{ d.partner_english or d.partner_printed_name }}" style="max-width:320px" title="Name in English for Odoo">
+      <button name="action" value="new_partner" class="btn small" data-busy="Creating the contact in Odoo…">Create this contact in Odoo</button></div>{% endif %}
+    <div class="row">
+      <label>Number on document<input name="ref" value="{{ d.ref or '' }}"></label>
+      <label>Bill date<input type="date" name="invoice_date" value="{{ d.invoice_date or '' }}"></label>
+      <label>Accounting date<input type="date" name="date" value="{{ d.date or d.invoice_date or '' }}"></label>
+      <label>Due date<input type="date" name="due_date" value="{{ d.due_date or '' }}"></label>
+    </div>
+    <table class="lines">
+      <tr><th>Description</th><th class="num">Qty</th><th class="num">Price (before tax)</th><th>Account</th><th>Tax</th><th class="num">Amount</th><th></th></tr>
+      {% for l in d.lines %}{% include "line_row.html" %}{% endfor %}
+      {% set l = {'quantity': 1, 'unit_price': none, 'description': '', 'account_id': none, 'tax_id': none} %}<template id="rowtpl">{% include "line_row.html" %}</template>
+    </table>
+    {% if not locked %}<button type="button" class="btn small" id="addline">+ Add line</button>{% endif %}
+    <div class="totals">
+      <div><span>Before tax</span><b id="t_sub">{{ totals.subtotal|yen }}</b></div>
+      <div><span>Tax</span><b id="t_tax">{{ totals.tax|yen }}</b></div>
+      <div><span>Total from lines</span><b id="t_total">{{ totals.total|yen }}</b></div>
+      <div><span>Total printed on document</span><input name="printed_total" id="printed_total" class="num" value="{{ '%.0f'|format(d.printed_total) if d.printed_total is not none else '' }}"></div>
+      <div id="t_diff" class="diff"></div>
+    </div>
+    {% if checks|selectattr('level','equalto','warning')|list %}
+    <label class="tick"><input type="checkbox" name="checked_warnings" value="1" {{ 'checked' if d.checked_warnings }}> I have checked the yellow warnings and the entry is right.</label>
+    {% endif %}
+    </fieldset>
+    <div class="bar sticky">
+    {% if not locked %}
+      <button name="action" value="save" class="btn">Save &amp; check</button>
+      {% if not doc.odoo_id %}<button name="action" value="draft" class="btn">Create draft in Odoo</button>
+      {% else %}<button name="action" value="update_draft" class="btn">Update the Odoo draft</button>{% endif %}
+      <input type="hidden" name="go_next" value="1">
+      <button name="action" value="post" class="btn primary" {{ 'disabled' if checks|selectattr('level','equalto','error')|list else '' }} data-confirm="Post this in Odoo? Posted entries are final." data-title="Post in Odoo" data-ok="Post now" data-busy="Posting in Odoo…">Post in Odoo</button>
+      {% if not can_post %}<span class="muted small">{{ why }}</span>{% endif %}
+      <span class="spacer"></span>
+      {% if doc.status != 'skipped' %}<button name="action" value="skip" class="btn ghost">Skip</button>{% else %}<button name="action" value="unskip" class="btn ghost">Un-skip</button>{% endif %}
+      {% if not doc.odoo_id %}<button name="action" value="reread" class="btn ghost" data-confirm="Read the whole file again with the AI? Your edits on this file will be lost." data-title="Read again" data-ok="Read again" data-danger data-busy="Reading the file again…">Read again</button>{% endif %}
+    {% else %}
+      <span class="muted">Posted in Odoo as {{ doc.odoo_name }}. To change it, reset it to draft in Odoo.</span>
+    {% endif %}
+    </div>
+  </form>
+  {% if pay %}
+  <div class="card paybox">
+    <h2>Payment</h2>
+    {% if pay.error %}<div class="flash error small">{{ pay.error }}</div>
+    {% elif not pay.open_item %}<p class="tag green">Paid in Odoo{% if pay.move %} ({{ pay.move.payment_state|replace('_',' ') }}){% endif %}.</p>
+    {% elif pay.candidates %}
+      <p class="muted small">Unmatched bank or cash lines in Odoo that look like the payment of this {{ 'bill' if d.doc_type in ('in_invoice','in_receipt') else 'document' }} (open amount {{ (pay.open_item.amount_residual)|abs|yen }}):</p>
+      <table class="list compact"><tr><th>Date</th><th>Journal</th><th>Bank text</th><th class="num">Amount</th><th>Fits</th><th></th></tr>
+      {% for c in pay.candidates %}<tr class="{{ 'sug-high' if loop.first and c.same_partner and not c.difference else '' }}">
+        <td class="nowrap">{{ c.date }}</td><td>{{ c.journal_id[1] }}</td><td>{{ c.payment_ref }}</td><td class="num">{{ c.amount|yen }}</td>
+        <td class="small">{{ ('Same person. ' if d.doc_type == 'in_receipt' and d.spent_by else 'Same contact. ') if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
+        <td>{% if pay.mode == 'payment' %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match payment {{ pay.payments|map(attribute='name')|join(', ') }} with this {{ c.journal_id[1] }} line of {{ c.date }}? The bill then shows as paid and the line as matched." data-title="2. Match with this line?" data-ok="Match now" data-busy="Matching in Odoo…">
+          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Match with this line</button></form>
+          {% else %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Create a payment of {{ (pay.open_item.amount_residual)|abs|yen }} for {{ doc.odoo_name or 'this bill' }} in {{ c.journal_id[1] }} on {{ c.date }}? Nothing is matched yet: you match it with the line in the next step." data-title="1. Create the payment?" data-ok="Create payment" data-busy="Creating the payment in Odoo…">
+          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay from this line</button></form>{% endif %}</td></tr>{% endfor %}
+      </table>
+    {% endif %}
+    {% if pay.open_item and pay.mode == 'payment' and not pay.candidates %}
+      <p class="muted small">Payment {{ pay.payments|map(attribute='name')|join(', ') }} is made; no unmatched bank or cash line has its amount yet. Upload the statement or cash book that holds it, then match it here or on the Match page.</p>
+    {% elif pay.open_item and pay.mode == 'bill' %}
+      {% if not pay.candidates %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount{{ ' within the dates' }}. If the bank statement or cash book with this payment is not uploaded yet, upload it and come back. Otherwise say where it was paid from:</p>
+      {% else %}<p class="muted small">None of these? Say where it was paid from:</p>{% endif %}
+      <form method="post" action="/documents/{{ doc.id }}/pay" class="row tight" data-confirm="Add this payment as a new line in the chosen bank or cash journal and match it? If you later upload the statement or cash book that holds it, that line is found in Odoo and left out." data-title="Record the payment" data-ok="Record and match" data-busy="Recording the payment in Odoo…">
+        <select name="record_journal" style="max-width:220px">{% for j in rd.bank_journals %}<option value="{{ j.id }}" {{ 'selected' if j.type == 'cash' and d.doc_type == 'in_receipt' }}>Paid from {{ j.name }}</option>{% endfor %}</select>
+        <input type="date" name="record_date" value="{{ d.invoice_date or '' }}" style="max-width:160px" title="Date it was paid">
+        {% if pay.booked %}<label class="small nowrap"><input type="checkbox" name="force" value="1"> Not the same cost</label>{% endif %}
+        <button class="btn small">Record payment</button></form>
+      {% if pay.booked %}<div class="flash warn small">⚠ Possible double cost: {% for b in pay.booked[:4] %}{{ b.date }} {{ b.journal_id[1] }} “{{ b.payment_ref }}” {{ (-b.amount)|yen }} is already booked to {{ b.account }}{{ '; ' if not loop.last }}{% endfor %}. If this receipt is part of that cost, don't record a payment here.</div>{% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+  </div>
+    <script>window.TAXES = {{ rd.taxes|tojson }};</script>
+</div>
+{% endblock %}

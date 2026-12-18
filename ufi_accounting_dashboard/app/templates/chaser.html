@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% block title %}Missing bills{% endblock %}
+{% block body %}
+<div class="head"><h1>Payments with no bill yet</h1>
+<a class="btn primary" href="/chaser/excel?{{ request.url.query }}">⬇ Excel list for Japan</a></div>
+<p class="muted">Money paid out of the bank or cash book that has no bill behind it in Odoo: not matched yet, booked straight to a cost account with nothing attached, or paid to a vendor on account. Bank fees and internal transfers are left out. Send the Excel list to Japan, then mark the payments as asked.</p>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+<form method="get" class="row card" style="align-items:flex-end">
+<label>From<input type="date" name="date_from" value="{{ date_from }}" placeholder="90 days ago"></label>
+<label>To<input type="date" name="date_to" value="{{ date_to }}"></label>
+<label>Bank or cash<select name="journal_id"><option value="">All</option>{% for j in journals %}<option value="{{ j.id }}" {{ 'selected' if jid == j.id }}>{{ j.name }}</option>{% endfor %}</select></label>
+<label>Show<select name="show"><option value="open" {{ 'selected' if show=='open' }}>Not asked yet</option><option value="asked" {{ 'selected' if show=='asked' }}>Already asked</option><option value="all" {{ 'selected' if show=='all' }}>All</option></select></label>
+<button class="btn">Show</button></form>
+<div class="kpis"><div class="kpi"><small>Payments shown</small><b>{{ rows|length }}</b></div>
+<div class="kpi {{ 'bad' if total }}"><small>Amount with no bill</small><b>{{ total|yen }}</b></div>
+<div class="kpi"><small>Already asked Japan</small><b>{{ n_asked }}</b> <small>of {{ n_all }}</small></div></div>
+<form method="post"><input type="hidden" name="qs" value="{{ request.url.query }}">
+<table class="list">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)"></th><th>Date</th><th>Bank / cash</th><th>Bank text</th><th class="num">Amount</th><th>Paid to</th><th>What is missing</th><th>Asked</th><th>Note</th></tr>
+{% for r in rows %}
+<tr><td><input type="checkbox" name="pick" value="{{ r.id }}"></td><td class="nowrap">{{ r.date }}</td><td>{{ r.journal }}</td>
+<td>{% if odoo_url %}<a href="{{ odoo_url.rstrip('/') }}/odoo/account.move/{{ r.move_id }}" target="_blank">{{ r.text }}</a>{% else %}{{ r.text }}{% endif %}</td>
+<td class="num">{{ r.amount|yen }}</td><td>{{ (r.partner or '')|en }}</td>
+<td><span class="tag {{ 'red' if 'Not matched' in r.why else 'yellow' }}">{{ r.why }}</span></td>
+<td class="small nowrap">{{ r.asked or '' }}</td><td><input name="note_{{ r.id }}" value="{{ r.note or '' }}" placeholder="e.g. asked Kenji by email"></td></tr>
+{% else %}<tr><td colspan="9" class="muted">Nothing missing in this period. Every payment has its bill.</td></tr>{% endfor %}
+</table>
+{% if rows %}<div class="bar sticky"><button class="btn primary" name="action" value="asked" data-need="input[name=pick]" data-busy="Saving…">Mark ticked as asked</button>
+<button class="btn" name="action" value="unasked" data-busy="Saving…">Mark ticked as not asked</button>
+<button class="btn ghost" name="action" value="save" data-busy="Saving…">Save notes</button></div>{% endif %}
+</form>
+{% endblock %}

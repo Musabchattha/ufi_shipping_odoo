@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block title %}Read again{% endblock %}
+{% block body %}
+<h1>Read again: check the changes</h1>
+<p class="muted">Each document below was read again. Nothing has changed yet. Tick the ones whose new reading is right and press <b>Apply ticked</b>. In Odoo: a draft is updated; a posted entry that is not paid is reset to draft, updated and posted again; a paid one only gets its reference (shop, number, spent by) changed.</p>
+{% if busy %}<div class="flash warn">Still reading some documents… <a href="/rereads">Refresh</a> in a minute.</div>{% endif %}
+<form method="post">
+<table class="list">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)"></th><th>#</th><th>In Odoo</th><th>What changes</th></tr>
+{% for r in rows %}
+<tr class="{{ 'sug-check' if r.changes else '' }}"><td>{% if r.status == 'ready' %}<input type="checkbox" name="pick" value="{{ r.doc_id }}">{% endif %}</td>
+<td><a href="/documents/{{ r.doc_id }}">{{ r.doc_id }}</a></td>
+<td>{{ r.odoo_name or ('draft' if r.odoo_id else 'not yet') }}<br><small class="muted">{{ STATUS.get(r.doc_status, r.doc_status) }}</small></td>
+<td>{% if r.status == 'reading' %}<span class="tag yellow">reading…</span>
+{% elif r.status == 'error' %}<span class="tag red">{{ r.note }}</span>
+{% elif not r.changes %}<span class="tag green">reads the same, nothing to change</span>
+{% else %}{% if r.note %}<small class="muted">{{ r.note }}</small>{% endif %}
+<table class="compact">{% for c in r.changes %}<tr><td class="small"><b>{{ c.field }}</b></td><td class="small muted"><s>{{ c.now if c.now not in (none, '') else '—' }}</s></td><td class="small">→ {{ c.new if c.new not in (none, '') else '—' }}</td></tr>{% endfor %}</table>{% endif %}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">Nothing waiting. Tick bills on Bills &amp; invoices and press “Read ticked again”.</td></tr>{% endfor %}
+</table>
+{% if rows %}<div class="bar sticky"><button class="btn primary" name="action" value="apply" data-need="input[name=pick]" data-confirm="The ticked documents take the new reading. Drafts in Odoo are updated; posted entries that are not paid are reset to draft, changed and posted again; paid ones only get their reference changed." data-title="Apply the new readings?" data-ok="Apply" data-busy="Updating…">Apply ticked</button>
+<button class="btn ghost" name="action" value="drop" data-need="input[name=pick]" data-busy="Saving…">Keep ticked as they are</button></div>{% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}UFI Accounts{% endblock %} · UFI Accounts</title>
+<link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<nav class="side">
+  <div class="brand">UFI <span>Accounts</span></div>
+  <a href="/" class="{{ 'on' if request.url.path == '/' }}"><i class="ic">⇪</i>Upload</a>
+  <a href="/documents?status=needs_review" class="{{ 'on' if request.url.path.startswith('/documents') }}"><i class="ic">🧾</i>Bills &amp; invoices
+    {% if counts.get('needs_review') %}<b class="pill red">{{ counts.needs_review }}</b>{% endif %}
+    {% if counts.get('ready') or counts.get('draft') %}<b class="pill blue">{{ (counts.get('ready') or 0) + (counts.get('draft') or 0) }}</b>{% endif %}</a>
+  <a href="/statements" class="{{ 'on' if request.url.path.startswith('/statements') }}"><i class="ic">🏦</i>Bank &amp; cash
+    {% if counts.statements_open %}<b class="pill red">{{ counts.statements_open }}</b>{% endif %}</a>
+  <a href="/match" class="{{ 'on' if request.url.path.startswith('/match') }}"><i class="ic">⇄</i>Match bank &amp; cash</a>
+  <a href="/chaser" class="{{ 'on' if request.url.path.startswith('/chaser') }}"><i class="ic">📮</i>Missing bills</a>
+  <a href="/contacts" class="{{ 'on' if request.url.path.startswith('/contacts') }}"><i class="ic">👥</i>Contact names</a>
+  <a href="/repair" class="{{ 'on' if request.url.path.startswith('/repair') }}"><i class="ic">🛠</i>Fix bookings</a>
+  <a href="/ledgers" class="{{ 'on' if request.url.path.startswith('/ledgers') }}"><i class="ic">📒</i>Ledger check</a>
+  <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}"><i class="ic">⚙</i>Settings</a>
+  <a href="/log" class="{{ 'on' if request.url.path.startswith('/log') }}"><i class="ic">🕘</i>Activity log</a>
+  <a href="/logout" class="out"><i class="ic">⎋</i>Sign out</a>
+  {% if counts.reading %}<div class="reading" id="readprog" data-n="{{ counts.reading }}"><b>AI is reading {{ counts.reading }} file(s)…</b><div class="progress"><i></i></div></div>{% endif %}
+</nav>
+<main>
+{% if flash %}<div class="flash {{ flash.kind }}" data-toast="{{ flash.kind }}">{{ flash.text }}</div>{% endif %}
+{% block body %}{% endblock %}
+</main>
+<script src="/static/app.js"></script>
+</body></html>

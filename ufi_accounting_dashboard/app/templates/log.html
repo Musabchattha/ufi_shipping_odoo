@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Activity log{% endblock %}
+{% block body %}
+<h1>Activity log</h1>
+<p class="muted">Everything this dashboard did, newest first.</p>
+<table class="list compact"><tr><th>When</th><th>What</th><th>Details</th></tr>
+{% for r in rows %}<tr><td class="nowrap">{{ r.at }}</td><td class="nowrap">{{ r.action }}</td><td><code>{{ r.detail }}</code></td></tr>{% endfor %}
+</table>
+{% endblock %}

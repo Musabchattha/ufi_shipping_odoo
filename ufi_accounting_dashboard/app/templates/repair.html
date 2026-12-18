@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}Fix bookings{% endblock %}
+{% block body %}
+<h1>Bank and cash lines booked to the wrong account</h1>
+<p class="muted">These lines are matched in Odoo, but to an account that does not show the real cost: a payment account (Outstanding Payments) with no payment behind it, or bank fees for something that is not a bank fee. Pick the right account for each, tick the ones to correct, and press <b>Fix ticked in Odoo</b>. Each ticked line is reset to draft, its other side is moved to the account you picked, and it is posted again. Nothing changes until you press the button.</p>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+<form method="post">
+<table class="list">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)"></th><th>Date</th><th>Bank / cash</th><th>Text</th><th class="num">Amount</th><th>Booked to now</th><th>Right account</th></tr>
+{% for r in rows %}
+<tr class="sug-check"><td><input type="checkbox" name="pick" value="{{ r.id }}"><input type="hidden" name="aml_{{ r.id }}" value="{{ r.aml_id }}"><input type="hidden" name="text_{{ r.id }}" value="{{ r.payment_ref }}"></td>
+<td class="nowrap">{{ r.date }}</td><td>{{ r.journal_id[1] }}</td>
+<td>{% if odoo_url %}<a href="{{ odoo_url }}/odoo/account.move/{{ r.move_id[0] }}" target="_blank">{{ r.payment_ref }}</a>{% else %}{{ r.payment_ref }}{% endif %}</td>
+<td class="num">{{ r.amount|yen }}</td>
+<td><span class="tag red">{{ r.wrong[1] }}</span><br><small class="muted">{{ r.why }}</small></td>
+<td><select name="acc_{{ r.id }}"><option value="">Pick the account…</option>
+{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.suggest == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select>
+{% if r.suggest %}<br><small class="learned">↺ like {{ r.examples }} earlier line(s) such as “{{ r.sample }}”</small>{% else %}<br><small class="muted">No earlier line to learn from: pick it yourself.</small>{% endif %}</td></tr>
+{% else %}<tr><td colspan="7" class="muted">Nothing to fix. Every bank and cash line is on a proper account.</td></tr>{% endfor %}
+</table>
+{% if rows %}<div class="bar sticky"><button class="btn primary" data-need="input[name=pick]" data-confirm="Each ticked line is reset to draft in Odoo, moved to the account you picked, and posted again." data-title="Fix the ticked lines in Odoo?" data-ok="Fix in Odoo" data-busy="Correcting in Odoo…">Fix ticked in Odoo</button></div>{% endif %}
+</form>
+{% endblock %}

@@ -1,0 +1,54 @@
+{% extends "base.html" %}{% block title %}Ledger {{ row.id }}{% endblock %}
+{% block body %}
+<div class="head"><h1>Ledger check: {{ lg.party_printed_name or 'ledger' }}{% if lg.sheet %} <small class="muted">tab “{{ lg.sheet }}”</small>{% endif %}</h1>
+<div><a class="btn" href="/files/{{ f.id }}/raw" target="_blank">Open the original ↗</a>
+{% if res %}<a class="btn primary" href="/ledgers/{{ row.id }}/excel">Download Excel</a>{% endif %}</div></div>
+<form method="post" class="card">
+<div class="row">
+<label class="grow">Contact in Odoo<select name="partner_id"><option value="">— pick —</option>
+{% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if lg.partner_id == p.id }}>{{ p.name|en_plain }}</option>{% endfor %}</select></label>
+<label>Side<select name="side"><option value="customer" {{ 'selected' if lg.side=='customer' }}>Customer (owes UFI)</option><option value="vendor" {{ 'selected' if lg.side=='vendor' }}>Supplier (UFI owes)</option></select></label>
+<label>From<input type="date" name="period_start" value="{{ lg.period_start or '' }}"></label>
+<label>To<input type="date" name="period_end" value="{{ lg.period_end or '' }}"></label>
+<label>Opening balance<input name="opening_balance" class="num" value="{{ '%g'|format(lg.opening_balance) if lg.opening_balance is not none else '' }}"></label>
+<label>Closing balance<input name="closing_balance" class="num" value="{{ '%g'|format(lg.closing_balance) if lg.closing_balance is not none else '' }}"></label>
+</div>
+<button class="btn" name="action" value="save">Save &amp; compare again</button>
+<button class="btn ghost" name="action" value="delete" data-confirm="Remove this ledger from the dashboard?" data-title="Remove ledger" data-ok="Remove" data-danger data-busy="Removing…">Remove this ledger</button>
+</form>
+<ul class="checks">{% for c in own %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
+{% for w in lg.warnings or [] %}<li class="warning">AI note: {{ w }}</li>{% endfor %}</ul>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% if not lg.partner_id %}<div class="flash warn">Pick the Odoo contact this ledger belongs to, then press Save.</div>{% endif %}
+{% if res %}
+<div class="kpis">
+<div class="kpi"><span class="muted">Manual ledger balance on {{ res.end }}</span><b>{{ res.ledger_close|yen }}</b></div>
+<div class="kpi"><span class="muted">Odoo balance on {{ res.end }}</span><b>{{ res.odoo_close|yen }}</b></div>
+<div class="kpi {{ 'good' if not res.gap else 'bad' }}"><span class="muted">Difference</span><b>{{ res.gap|yen if res.gap else '✓ They agree' }}</b>
+{% if res.gap %}<small>{{ 'Fully explained by the lines below.' if not res.unexplained else 'Not explained by the lines: ' ~ (res.unexplained|yen) }}</small>{% endif %}</div>
+</div>
+{% if (res.ledger_open - res.odoo_open)|abs >= 0.5 %}<div class="flash warn">Opening balances differ: ledger {{ res.ledger_open|yen }}, Odoo {{ res.odoo_open|yen }} on {{ res.start }}. Part of the difference comes from before this period.</div>{% endif %}
+
+<h2>In the manual ledger, not in Odoo ({{ res.only_ledger|length }})</h2>
+<p class="muted small">Usually invoices not yet entered or receipts not yet matched in Odoo, or mistakes in the ledger.</p>
+<table class="list compact"><tr><th>Date</th><th>Number</th><th>Description</th><th class="num">Charge</th><th class="num">Payment</th></tr>
+{% for l in res.only_ledger %}<tr><td class="nowrap">{{ l.date }}</td><td>{{ l.ref or '' }}</td><td>{{ l.description }}</td><td class="num">{{ l.charge|yen if l.charge else '' }}</td><td class="num">{{ l.payment|yen if l.payment else '' }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">None.</td></tr>{% endfor %}</table>
+
+<h2>In Odoo, not in the manual ledger ({{ res.only_odoo|length }})</h2>
+<table class="list compact"><tr><th>Date</th><th>Odoo entry</th><th>Reference</th><th class="num">Charge</th><th class="num">Payment</th></tr>
+{% for e in res.only_odoo %}<tr><td class="nowrap">{{ e.date }}</td><td><a target="_blank" href="{{ odoo_url }}/odoo/account.move/{{ e.move_id }}">{{ e.name }}</a></td><td>{{ e.ref or e.label }}</td><td class="num">{{ e.charge|yen if e.charge else '' }}</td><td class="num">{{ e.payment|yen if e.payment else '' }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">None.</td></tr>{% endfor %}</table>
+
+<h2>Same document, different amount ({{ res.diffs|length }})</h2>
+<table class="list compact"><tr><th>Ledger</th><th class="num">Ledger amount</th><th>Odoo</th><th class="num">Odoo amount</th><th class="num">Difference</th></tr>
+{% for d in res.diffs %}<tr><td>{{ d.ledger.date }} {{ d.ledger.ref or '' }} {{ d.ledger.description }}</td><td class="num">{{ (d.ledger.charge or -d.ledger.payment)|yen }}</td>
+<td><a target="_blank" href="{{ odoo_url }}/odoo/account.move/{{ d.odoo.move_id }}">{{ d.odoo.name }}</a> {{ d.odoo.date }}</td><td class="num">{{ d.odoo.amount|yen }}</td><td class="num bad">{{ d.diff|yen }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">None.</td></tr>{% endfor %}</table>
+
+<details><summary><h2 style="display:inline">Matched ({{ res.pairs|length }})</h2></summary>
+<table class="list compact"><tr><th>Ledger</th><th class="num">Amount</th><th>Odoo</th><th>How</th></tr>
+{% for p in res.pairs %}<tr><td>{{ p.ledger.date }} {{ p.ledger.ref or '' }} {{ p.ledger.description }}</td><td class="num">{{ p.odoo.amount|yen }}</td><td>{{ p.odoo.name }} {{ p.odoo.date }}</td><td class="small">{{ p.how }}</td></tr>{% endfor %}</table>
+</details>
+{% endif %}
+{% endblock %}
