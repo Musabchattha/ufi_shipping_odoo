@@ -472,6 +472,10 @@ async def document_action(request: Request, doc_id: int):
         elif act == "reread":
             if doc["odoo_id"]:
                 raise ValueError("This document is already in Odoo; change it there.")
+            if store.q1("SELECT 1 FROM documents WHERE file_id=? AND odoo_id IS NOT NULL", (doc["file_id"],)):
+                # other receipts from the same file are already in Odoo: re-reading the whole file would add them again
+                raise ValueError("Other entries from the same file are already in Odoo, so the whole file was not read again. "
+                                 "Tick this one on Bills & invoices and use “Read ticked again” instead.")
             store.ex("DELETE FROM documents WHERE file_id=?", (doc["file_id"],))
             store.ex("UPDATE files SET status='queued' WHERE id=?", (doc["file_id"],))
             jobs.put(doc["file_id"])

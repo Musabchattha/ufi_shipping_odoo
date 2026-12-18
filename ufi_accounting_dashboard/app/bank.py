@@ -8,7 +8,7 @@ import unicodedata
 from collections import Counter, defaultdict
 
 from . import ai, jpbank, learn, store
-from .core import odoo, ref_data, rnd, yen
+from .core import guarded, odoo, ref_data, rnd, yen
 
 
 # -- short cache: the Match page reads the same open items for every journal; any write to Odoo drops it --------
@@ -847,6 +847,7 @@ def _mk(items, amt, conf, why):
     return {"items": items, "total": total, "difference": rnd(total - amt, 2), "confidence": conf, "why": why}
 
 
+@guarded("line")
 def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None, parts: dict | None = None,
               rest: dict | None = None) -> dict:
     """Match one bank line with open invoices/bills, the same way Odoo's reconcile screen does.
@@ -879,10 +880,14 @@ def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None =
         if abs(diff - rest["amount"]) >= 0.5 or amt >= 0:
             raise ValueError("The part without a ticket no longer fits this line. Refresh the page.")
         fee_account_id, limit = rest["account_id"], abs(amt)
-        if not fee_account_id:
-            raise ValueError(f"The amounts differ by {yen(diff)} and no account for the difference was chosen.")
+    if abs(diff) >= 0.5:
+        # never let a big gap disappear into bank fees: only a small difference (Settings > fee tolerance) may go there
         if abs(diff) > limit:
-            raise ValueError(f"The difference {yen(diff)} is more than the allowed {yen(limit)}.")
+            raise ValueError(f"The picked items come to {yen(total)} but the line is {yen(amt)}: a difference of {yen(diff)}, "
+                             f"more than the allowed {yen(limit)}. Nothing was changed. Pick the right items or match it in Odoo.")
+        if not fee_account_id:
+            raise ValueError(f"The amounts differ by {yen(diff)} and no account for the difference was found "
+                             "(check the bank fee account code in Settings). Nothing was changed.")
     journal = o.read("account.journal", [st["journal_id"][0]], ["suspense_account_id"])[0]
     susp_acc = journal["suspense_account_id"][0]
     move_id = st["move_id"][0]
@@ -1010,6 +1015,7 @@ def purge_memory() -> int:
     return n
 
 
+@guarded("line")
 def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> None:
     """For bank lines with no invoice or bill (bank fees, interest, transfers): book them straight to an account."""
     o = odoo()
@@ -1273,6 +1279,7 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
     return out
 
 
+@guarded("line")
 def reconcile_transfer(line_id: int, other: str) -> None:
     """Book both sides of an internal transfer to the transfer account and match them together."""
     acc = transfer_account()
@@ -1401,6 +1408,7 @@ def clear_payment(info: dict) -> dict | None:
     return None
 
 
+@guarded("doc")
 def pay_document(doc_id: int, line_id: int) -> dict:
     """Match a posted bill/receipt with one bank or cash line (a bank fee difference goes to the fee account)."""
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
@@ -1480,6 +1488,7 @@ def auto_pay_receipt(doc_id: int) -> str:
     return f" Paid from {c['journal_id'][1]}: matched with “{c['payment_ref']}” of {c['date']}."
 
 
+@guarded("doc")
 def record_payment(doc_id: int, journal_id: int, pay_date: str | None = None, force: bool = False) -> dict:
     """No bank/cash line for it yet: create the payment now in the chosen journal. It waits on Odoo's outstanding
     account and is matched when the statement or cash book line arrives (the Match page offers it)."""
@@ -1754,6 +1763,7 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
     return out
 
 
+@guarded("line")
 def pay_receipts_with_line(line_id: int, item_ids: list[int], rest: float = 0, rest_account_id: int | None = None) -> dict:
     """Pay several purchase receipts from one cash/bank line: a payment for each one in that line's journal on the
     line's date, then the line is matched with all of those payments together."""
@@ -1911,6 +1921,7 @@ def apply_ledgers(results: list[dict], items: list[dict], used: set[int], days: 
 
 
 # -- two steps on the Match page: 1. create the payments (asked), 2. match them with the line (asked) -------------
+@guarded("line")
 def create_payments_for_line(line_id: int, item_ids: list[int], parts: dict | None = None, rest: float = 0,
                              rest_account_id: int | None = None) -> list[str]:
     """Step 1: register the payment of each invoice/bill/receipt in the line's journal, on the line's date
@@ -1923,6 +1934,29 @@ def create_payments_for_line(line_id: int, item_ids: list[int], parts: dict | No
     if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
         raise ValueError("One of the invoices or bills was already paid or changed in Odoo. Refresh the page.")
     parts = {int(k): abs(float(v)) for k, v in (parts or {}).items()}
+    # checks before anything is created in Odoo (afterwards the payments would already exist)
+    old = store.q1("SELECT * FROM pending_pay WHERE line_id=?", (line_id,))
+    if old:
+        left = o.search_read("account.move.line", [["id", "in", store.jload(old["items"], [])], ["reconciled", "=", False]], ["id"])
+        if left:
+            raise ValueError(f"Payments {', '.join(store.jload(old['payments'], []))} were already made for this line. "
+                             "Press “2. Match” instead of making them again.")
+        store.ex("DELETE FROM pending_pay WHERE line_id=?", (line_id,))
+    amt = rnd(st["amount"], 2)
+    pays = []
+    for i in items:
+        res = i["amount_residual"]
+        if (res > 0) != (amt > 0):
+            raise ValueError(f"{i['move_name']} is on the other side: money received only pays customer invoices, "
+                             "money paid out only bills. Nothing was created.")
+        if i["id"] in parts and not 0 < parts[i["id"]] < abs(res):
+            raise ValueError(f"The part payment of {i['move_name']} no longer fits what is open in Odoo. Refresh the page.")
+        pays.append(parts.get(i["id"], abs(res)))
+    gap = abs(rnd(sum(pays) * (1 if amt > 0 else -1) - amt - abs(rest or 0), 2))   # a part with no ticket is already accounted for
+    limit = float(store.get_setting("fee_tolerance", "1000") or 0)
+    if gap >= 0.5 and gap > limit:
+        raise ValueError(f"The payments would come to {yen(sum(pays))} but the line is {yen(abs(amt))} "
+                         f"(difference {yen(gap)}, allowed {yen(limit)}). Nothing was created. Refresh the page.")
     outs, made = [], []
     try:
         for i in items:
@@ -1969,6 +2003,7 @@ def pending_suggestions(lines: list[dict]) -> dict:
     return out
 
 
+@guarded("line")
 def match_pending(line_id: int, fee_account_id: int | None) -> dict:
     """Step 2: match the line with the payments made for it in step 1."""
     r = store.q1("SELECT * FROM pending_pay WHERE line_id=?", (line_id,))
