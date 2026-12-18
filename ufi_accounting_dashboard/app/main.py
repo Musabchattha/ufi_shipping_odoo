@@ -466,6 +466,10 @@ async def document_pay(request: Request, doc_id: int):
                 raise ValueError("Pick a bank or cash line.")
             r = bank.pay_document(doc_id, int(line_id))
         c = r["line"]
+        if r.get("created"):
+            flash(request, f"Step 1 done: payment {r['created']['name']} created in {c['journal_id'][1]} on {c['date']}. "
+                  f"Nothing is matched yet: press “Match with this line” to match it with “{c['payment_ref'] or ''}”.")
+            return RedirectResponse(f"/documents/{doc_id}", 303)
         flash(request, f"Paid from {c['journal_id'][1]}: matched with “{c['payment_ref'] or ''}” of {c['date']}."
               + (f" Difference {yen(abs(r['difference']))} booked to the bank fee account." if abs(r["difference"]) >= 0.5 else ""))
     except Exception as e:
@@ -699,6 +703,8 @@ def match(request: Request, journal_id: int = 0):
     if not journal_id and journals:
         journal_id = journals[0]["id"]
     results, error = [], None
+    if request.query_params.get("refresh"):
+        bank.clear_short()          # entries made in Odoo itself in the last 90 seconds
     if journal_id:
         try:
             results = bank.suggest(journal_id)
@@ -733,55 +739,63 @@ def match(request: Request, journal_id: int = 0):
 
 @app.post("/match")
 async def match_do(request: Request):
+    """Two steps, each asked: action=pay creates the payments for the ticked lines (nothing matched);
+    action=match matches lines whose payments exist (and books lines to accounts / transfers)."""
     form = await request.form(max_fields=50000, max_files=300)
     journal_id = form.get("journal_id")
+    act = form.get("action") or "match"
     rd = ref_data()
     fee_acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
-    done, failed = 0, []
+    done, failed, waiting = 0, [], 0
+    made: list[str] = []
     for key in form.getlist("pick"):
         line_id = int(key)
+        text = form.get(f"text_{line_id}") or str(line_id)
         items = [int(x) for x in (form.get(f"items_{line_id}") or "").split(",") if x.isdigit()]
+        kind = form.get(f"kind_{line_id}") or ""
         acc = form.get(f"acc_{line_id}") or ""
         xfer = form.get(f"xfer_{line_id}") or ""
-        if xfer and not items and not acc.isdigit():
-            try:
-                bank.reconcile_transfer(line_id, xfer)
-                done += 1
-            except Exception as e:
-                failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
-            continue
-        if not items:
-            if acc.isdigit():
-                try:
-                    bank.book_to_account(line_id, int(acc))
-                    done += 1
-                except Exception as e:
-                    failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
-            continue
-        if form.get(f"rcpt_{line_id}") == "1":
-            try:
+        try:
+            if act == "pay":
+                if kind != "pay" or not items:
+                    continue            # nothing to pay on this line (already a payment, a transfer or an account)
+                parts = {}
+                for p in (form.get(f"parts_{line_id}") or "").split(","):
+                    k, _, v = p.partition(":")
+                    if k.isdigit() and v:
+                        parts[int(k)] = float(v)
                 rest = form.get(f"rest_{line_id}") or ""
                 racc = form.get(f"rest_acc_{line_id}") or ""
-                bank.pay_receipts_with_line(line_id, items, float(rest) if rest else 0, int(racc) if racc.isdigit() else None)
+                made += bank.create_payments_for_line(line_id, items, parts, float(rest) if rest else 0,
+                                                      int(racc) if racc.isdigit() else None)
                 done += 1
-            except Exception as e:
-                failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
-            continue
-        try:
-            parts = {}
-            for p in (form.get(f"parts_{line_id}") or "").split(","):
-                k, _, v = p.partition(":")
-                if k.isdigit() and v:
-                    parts[int(k)] = float(v)
-            bank.reconcile(line_id, items, fee_acc["id"] if fee_acc else None, parts)
-            text, pid, pname = form.get(f"text_{line_id}"), form.get(f"pid_{line_id}"), form.get(f"pname_{line_id}")
-            if text and pid and pid.isdigit():
-                bank.remember_alias(text, int(pid), pname or "")
+                continue
+            # step 2 and everything that needs no payment
+            if kind == "pay":
+                waiting += 1
+                continue
+            if kind == "pending":
+                bank.match_pending(line_id, fee_acc["id"] if fee_acc else None)
+            elif xfer and not items and not acc.isdigit():
+                bank.reconcile_transfer(line_id, xfer)
+            elif not items:
+                if not acc.isdigit():
+                    continue
+                bank.book_to_account(line_id, int(acc))
+            else:
+                bank.reconcile(line_id, items, fee_acc["id"] if fee_acc else None)   # existing payments in Odoo
+                pid, pname = form.get(f"pid_{line_id}"), form.get(f"pname_{line_id}")
+                if text and pid and pid.isdigit():
+                    bank.remember_alias(text, int(pid), pname or "")
             done += 1
         except Exception as e:
-            failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
-    flash(request, f"{done} line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
-          "warn" if failed else "ok")
+            failed.append(f"{text}: {e}")
+    if act == "pay":
+        msg = (f"Step 1 done: {len(made)} payment(s) created for {done} line(s) ({', '.join(made[:8])}{'…' if len(made) > 8 else ''}). "
+               "Nothing is matched yet: check them, tick the lines again and press “2. Match ticked lines”.") if done else "No ticked line needed a payment."
+    else:
+        msg = f"{done} line(s) matched in Odoo." + (f" {waiting} line(s) need their payment first (step 1)." if waiting else "")
+    flash(request, msg + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed or waiting else "ok")
     return RedirectResponse(f"/match?journal_id={journal_id}", 303)
 
 

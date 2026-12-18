@@ -617,9 +617,20 @@ def suggest(journal_id: int) -> list[dict]:
             by_partner[it["partner_id"][0]].append(it)
     used: set[int] = set()
     results = []
+    # lines whose payments were already made in step 1: those payments, nothing else
+    try:
+        pend = pending_suggestions(lines)
+    except Exception as e:
+        store.log("pending payments not read", str(e))
+        pend = {}
+    for p in pend.values():
+        used.update(i["id"] for i in p["items"])
     # strongest first: lines with a partner hint, then the rest
     order = sorted(lines, key=lambda l: (0 if hints.get(l["payment_ref"] or "") else 1, l["date"]))
     for l in order:
+        if l["id"] in pend:
+            results.append({"line": l, "partner_hint": None, "partner_conf": None, "suggestion": pend[l["id"]], "candidates": []})
+            continue
         amt = rnd(l["amount"], 2)
         hint = hints.get(l["payment_ref"] or "")
         text = l["payment_ref"] or ""
@@ -638,6 +649,16 @@ def suggest(journal_id: int) -> list[dict]:
         ref_hits = [i for i in refs if i["id"] not in used and _same_side(i, amt)]
         if ref_hits and abs(rnd(sum(i["amount_residual"] for i in ref_hits), 2) - amt) < 0.5:
             sug = _mk(ref_hits, amt, "high", "Invoice number is in the bank text and the amount is exact.")
+        # 1b. a payment already in Odoo (not matched to any bank/cash line yet) with this amount: use it, never pay twice
+        if not sug:
+            pays = [i for i in items if i.get("is_payment") and i["id"] not in used and _same_side(i, amt)
+                    and abs(i["amount_residual"] - amt) < 0.5 and age(i) <= 10
+                    and (not pid or not i["partner_id"] or i["partner_id"][0] == pid)]
+            if len(pays) == 1:
+                same = bool(pid and pays[0]["partner_id"] and pays[0]["partner_id"][0] == pid)
+                sug = _mk(pays, amt, "high" if same else "medium",
+                          f"Payment {pays[0]['move_name']} is already in Odoo with this amount"
+                          f"{' for this contact' if same else ''} and is not matched yet: match it, no new payment.")
         # 2. exact single amount, hinted partner
         if not sug and pool:
             exact = [i for i in pool if abs(i["amount_residual"] - amt) < 0.5]
@@ -1381,16 +1402,20 @@ def pay_document(doc_id: int, line_id: int) -> dict:
     c = cand[0]
     item = info["open_item"]["id"]
     if info["mode"] == "bill":
-        # the payment first (in the journal of that line, on its date), then the line is matched with the payment
-        item = create_payment(doc["odoo_id"], c["journal_id"][0], c["date"])["item"]
+        # step 1 of 2: only the payment (in the journal of that line, on its date). Matching is a second, separate step.
+        p = create_payment(doc["odoo_id"], c["journal_id"][0], c["date"])
+        store.ex("INSERT OR REPLACE INTO pending_pay(line_id, items, payments, rest, rest_account, fee, at) VALUES(?,?,?,?,?,?,?)",
+                 (line_id, store.jdump([p["item"]]), store.jdump([p["payment"]["name"]]), 0, None, 1, store.now()))
+        return {"line": c, "created": p["payment"], "difference": 0}
     r = reconcile(line_id, [item], fee["id"] if fee else None)
+    store.ex("DELETE FROM pending_pay WHERE line_id=?", (line_id,))
     if c["payment_ref"] and info["move"]["partner_id"]:
         remember_alias(c["payment_ref"], info["move"]["partner_id"][0], info["move"]["partner_id"][1])
     store.ex("UPDATE documents SET paid_line=? WHERE id=?", (line_id, doc_id))
     return {"line": c, "difference": r["difference"]}
 
 
-def create_payment(move_id: int, journal_id: int, pay_date: str | None = None) -> dict:
+def create_payment(move_id: int, journal_id: int, pay_date: str | None = None, amount: float | None = None) -> dict:
     """Register the payment of a posted bill/receipt in a bank or cash journal (Odoo's Register Payment).
     Returns the payment and its open line on the outstanding account, which the bank/cash line is matched with."""
     o = odoo()
@@ -1398,6 +1423,8 @@ def create_payment(move_id: int, journal_id: int, pay_date: str | None = None) -
     vals = {"journal_id": journal_id}
     if pay_date:
         vals["payment_date"] = pay_date
+    if amount:
+        vals["amount"] = abs(amount)      # part payment: the rest stays open on the bill/invoice
     wid = o.call("account.payment.register", "create", vals_list=[vals], context=ctx)
     o.call("account.payment.register", "action_create_payments", ids=wid, context=ctx)
     mv = o.read("account.move", [move_id], ["matched_payment_ids", "name"])[0]
@@ -1418,7 +1445,7 @@ def auto_pay_receipt(doc_id: int) -> str:
     Returns a sentence for the user."""
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
     d = store.jload(doc["data"], {})
-    if d.get("doc_type") != "in_receipt" or not doc["odoo_id"] or store.get_setting("auto_pay_receipts", "1") != "1":
+    if d.get("doc_type") != "in_receipt" or not doc["odoo_id"] or store.get_setting("auto_pay_receipts", "0") != "1":
         return ""
     info = lines_for_document(doc["odoo_id"])
     if not info["open_item"]:
@@ -1786,6 +1813,8 @@ def apply_ledgers(results: list[dict], items: list[dict], used: set[int], days: 
         hits = [e for e in ev if abs(e["amount"] - amt) < 0.5 and abs((date.fromisoformat(e["date"]) - ld).days) <= days
                 and (e["ledger_id"], e["date"], e["amount"], e["ref"]) not in taken]
         s_ = r["suggestion"]
+        if s_ and s_.get("pending"):
+            continue
         if s_ and not s_.get("receipts"):
             pids = {i["partner_id"][0] for i in s_["items"] if i.get("partner_id")}
             hits = [e for e in hits if e["partner_id"] in pids] or ([] if pids else hits)
@@ -1851,3 +1880,76 @@ def apply_ledgers(results: list[dict], items: list[dict], used: set[int], days: 
                 used.update(i["id"] for i in pick["items"])
                 r["suggestion"] = pick
                 r["partner_hint"] = r.get("partner_hint") or e["who"]
+
+
+# -- two steps on the Match page: 1. create the payments (asked), 2. match them with the line (asked) -------------
+def create_payments_for_line(line_id: int, item_ids: list[int], parts: dict | None = None, rest: float = 0,
+                             rest_account_id: int | None = None) -> list[str]:
+    """Step 1: register the payment of each invoice/bill/receipt in the line's journal, on the line's date
+    (a part payment pays only that much). Nothing is matched yet; the line then offers these payments."""
+    o = odoo()
+    st = o.read("account.bank.statement.line", [line_id], ["is_reconciled", "amount", "journal_id", "date", "payment_ref"])[0]
+    if st["is_reconciled"]:
+        raise ValueError("This line is already matched in Odoo.")
+    items = o.read("account.move.line", item_ids, ["amount_residual", "reconciled", "move_id", "parent_state", "move_name"])
+    if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
+        raise ValueError("One of the invoices or bills was already paid or changed in Odoo. Refresh the page.")
+    parts = {int(k): abs(float(v)) for k, v in (parts or {}).items()}
+    outs, made = [], []
+    try:
+        for i in items:
+            r = create_payment(i["move_id"][0], st["journal_id"][0], st["date"], parts.get(i["id"]))
+            outs.append(r["item"])
+            made.append(r["payment"]["name"])
+    finally:
+        if outs:
+            store.ex("INSERT OR REPLACE INTO pending_pay(line_id, items, payments, rest, rest_account, fee, at) VALUES(?,?,?,?,?,?,?)",
+                     (line_id, store.jdump(outs), store.jdump(made), rest or 0, rest_account_id, 1, store.now()))
+            store.log("payments created for line (not matched yet)", {"line": line_id, "text": st["payment_ref"], "payments": made})
+    return made
+
+
+def pending_suggestions(lines: list[dict]) -> dict:
+    """Lines that already have their payments made by step 1: offer exactly those payments to match."""
+    ids = [l["id"] for l in lines]
+    if not ids:
+        return {}
+    rows = store.q(f"SELECT * FROM pending_pay WHERE line_id IN ({','.join('?' * len(ids))})", ids)
+    if not rows:
+        return {}
+    o = odoo()
+    out = {}
+    for r in rows:
+        item_ids = store.jload(r["items"], [])
+        its = o.search_read("account.move.line", [["id", "in", item_ids], ["reconciled", "=", False]],
+                            ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"])
+        if len(its) != len(item_ids):
+            store.ex("DELETE FROM pending_pay WHERE line_id=?", (r["line_id"],))
+            continue
+        for i in its:
+            i["is_payment"] = True
+        line = next(l for l in lines if l["id"] == r["line_id"])
+        sug = _mk(its, rnd(line["amount"], 2), "high",
+                  f"Step 2: payment{'s' if len(its) > 1 else ''} {', '.join(store.jload(r['payments'], []))} "
+                  f"made for this line on {r['at'][:10]}. Match them with the line.")
+        if r["rest"]:
+            sug["rest"] = r["rest"]
+            sug["rest_account"] = [r["rest_account"], (ref_data()["acc_by_id"].get(r["rest_account"]) or {}).get("code", "")]
+            sug["why"] += f" No ticket for {yen(r['rest'])}: booked to {sug['rest_account'][1]}."
+        sug["pending"] = True
+        out[r["line_id"]] = sug
+    return out
+
+
+def match_pending(line_id: int, fee_account_id: int | None) -> dict:
+    """Step 2: match the line with the payments made for it in step 1."""
+    r = store.q1("SELECT * FROM pending_pay WHERE line_id=?", (line_id,))
+    if not r:
+        raise ValueError("No payment was made for this line yet. Create the payment first.")
+    rest = {"account_id": r["rest_account"], "amount": r["rest"], "label": None} if r["rest"] else None
+    if rest:
+        st = odoo().read("account.bank.statement.line", [line_id], ["payment_ref"])[0]
+        rest["label"] = f"No ticket for {yen(r['rest'])}: {st['payment_ref'] or ''}"
+    res = reconcile(line_id, store.jload(r["items"], []), None if rest else fee_account_id, rest=rest)
+    store.ex("DELETE FROM pending_pay WHERE line_id=?", (line_id,))
+    return res

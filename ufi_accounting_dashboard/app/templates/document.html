@@ -81,11 +81,15 @@
       {% for c in pay.candidates %}<tr class="{{ 'sug-high' if loop.first and c.same_partner and not c.difference else '' }}">
         <td class="nowrap">{{ c.date }}</td><td>{{ c.journal_id[1] }}</td><td>{{ c.payment_ref }}</td><td class="num">{{ c.amount|yen }}</td>
         <td class="small">{{ 'Same contact. ' if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
-        <td><form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match this bank line with {{ doc.odoo_name }}? The bill will show as paid in Odoo." data-title="Pay from bank line" data-ok="Match and pay" data-busy="Matching in Odoo…">
-          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay with this line</button></form></td></tr>{% endfor %}
+        <td>{% if pay.mode == 'payment' %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match payment {{ pay.payments|map(attribute='name')|join(', ') }} with this {{ c.journal_id[1] }} line of {{ c.date }}? The bill then shows as paid and the line as matched." data-title="2. Match with this line?" data-ok="Match now" data-busy="Matching in Odoo…">
+          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Match with this line</button></form>
+          {% else %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Create a payment of {{ (pay.open_item.amount_residual)|abs|yen }} for {{ doc.odoo_name or 'this bill' }} in {{ c.journal_id[1] }} on {{ c.date }}? Nothing is matched yet: you match it with the line in the next step." data-title="1. Create the payment?" data-ok="Create payment" data-busy="Creating the payment in Odoo…">
+          <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay from this line</button></form>{% endif %}</td></tr>{% endfor %}
       </table>
     {% endif %}
-    {% if pay.open_item %}
+    {% if pay.open_item and pay.mode == 'payment' and not pay.candidates %}
+      <p class="muted small">Payment {{ pay.payments|map(attribute='name')|join(', ') }} is made; no unmatched bank or cash line has its amount yet. Upload the statement or cash book that holds it, then match it here or on the Match page.</p>
+    {% elif pay.open_item and pay.mode == 'bill' %}
       {% if not pay.candidates %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount{{ ' within the dates' }}. If the bank statement or cash book with this payment is not uploaded yet, upload it and come back. Otherwise say where it was paid from:</p>
       {% else %}<p class="muted small">None of these? Say where it was paid from:</p>{% endif %}
       <form method="post" action="/documents/{{ doc.id }}/pay" class="row tight" data-confirm="Add this payment as a new line in the chosen bank or cash journal and match it? If you later upload the statement or cash book that holds it, that line is found in Odoo and left out." data-title="Record the payment" data-ok="Record and match" data-busy="Recording the payment in Odoo…">
