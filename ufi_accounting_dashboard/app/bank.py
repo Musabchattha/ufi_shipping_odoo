@@ -1272,7 +1272,7 @@ _CONT = re.compile(r"\b[A-Z]{4}\d{7}\b")
 def name_tokens(text: str) -> set[str]:
     """Words that can tie a receipt to a cash line: people's names, places, container numbers."""
     t = norm(text)
-    toks = {w for w in re.findall(r"[A-Z]{3,}", t) if w not in NAME_STOP}
+    toks = {w for w in re.findall(r"[A-Z]{3,}", _CONT.sub(" ", t)) if w not in NAME_STOP}
     return toks | set(_CONT.findall(t))
 
 
@@ -1300,71 +1300,128 @@ def _receipt_pool(used: set[int]) -> list[dict]:
     return items
 
 
-def _exact_subset(pool: list[dict], target: int, max_n: int = 12, budget: int = 200000):
-    """First set of items (in pool order) whose amounts add up to target exactly, or None."""
-    vals = [int(round(abs(i["amount_residual"]))) for i in pool]
+PLACE_WORDS = {
+    "UFI", "TRD", "TRADING", "SHIPPING", "INTERNATIONAL", "MOTORS", "AUTO", "YARD", "PORT", "TERMINAL", "PIER", "BERTH",
+    "YOKOHAMA", "MENZAI", "KAZO", "TOKYO", "KAWASAKI", "OSAKA", "NAGOYA", "KOBE", "CHIBA", "SAITAMA", "HONMOKU",
+    "DAIKOKU", "MINATOMIRAI", "HANEDA", "NARITA", "SHINAGAWA", "OHI", "AOMI", "KUKI", "HANYU", "GYODA", "IWATSUKI",
+    "URAWA", "OMIYA", "KAWAGUCHI", "MINAMI", "KITA", "HIGASHI", "NISHI", "NORTH", "SOUTH", "EXIT", "ENTRANCE",
+    "ONEWAY", "BACK", "EMPTY", "LOADED", "PICKUP", "DROP", "DELIVERY",
+}
+
+
+def _names(tokens: set[str], generic: set[str]) -> set[str]:
+    return {t for t in tokens if t not in PLACE_WORDS and t not in generic and not _CONT.fullmatch(t)}
+
+
+def _best_subset(cands: list[tuple[dict, int]], target: int, max_n: int = 8, budget: int = 150000):
+    """Receipts adding up to target exactly with the smallest total date gap.
+    Returns (total gap, items, how many different sets share that best gap) or None."""
+    cands = sorted(cands, key=lambda c: (abs(c[1]), c[0]["id"]))
+    vals = [int(round(abs(i["amount_residual"]))) for i, _ in cands]
+    gaps = [abs(g) for _, g in cands]
     suffix = [0] * (len(vals) + 1)
     for k in range(len(vals) - 1, -1, -1):
         suffix[k] = suffix[k + 1] + vals[k]
+    best = {"cost": None, "pick": None, "ties": 0}
     steps = [0]
     pick: list[int] = []
 
-    def dfs(k, left):
+    def dfs(k, left, cost):
         steps[0] += 1
+        if steps[0] > budget:
+            return
         if left == 0:
-            return True
-        if k >= len(vals) or len(pick) >= max_n or suffix[k] < left or steps[0] > budget:
-            return False
+            if best["cost"] is None or cost < best["cost"]:
+                best.update(cost=cost, pick=list(pick), ties=1)
+            elif cost == best["cost"]:
+                best["ties"] += 1
+            return
+        if k >= len(vals) or len(pick) >= max_n or suffix[k] < left:
+            return
+        if best["cost"] is not None and cost > best["cost"]:
+            return
         if vals[k] <= left:
             pick.append(k)
-            if dfs(k + 1, left - vals[k]):
-                return True
+            dfs(k + 1, left - vals[k], cost + gaps[k])
             pick.pop()
-        return dfs(k + 1, left)
-    return [pool[k] for k in pick] if dfs(0, target) else None
+        dfs(k + 1, left, cost)
+    dfs(0, target, 0)
+    if best["pick"] is None or len(best["pick"]) < 2:
+        return None
+    return best["cost"], [cands[k][0] for k in best["pick"]], best["ties"]
 
 
-def receipt_groups(lines: list[dict], used: set[int], before: int = 3, after: int = 7) -> dict:
-    """For money paid out with no single bill: purchase receipts that add up to it exactly, share a name with the
-    line text (e.g. the driver) and are dated from a few days before to a week after the line (cash is often given
-    before the trip). Lines are taken in date order, so each receipt is offered once."""
+def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: int = 3) -> dict:
+    """Purchase receipts (e.g. toll tickets) that together make up one cash/bank payment.
+
+    A receipt can only go with a line that names the same person (driver) or the same container, dated from 1 day
+    before to 3 days after the line. Place and company words do not count. Tickets are shared out over all lines
+    together, the closest dates first, so an early line cannot take a later trip's tickets. Only a group tied by
+    the container number is ticked for you; the rest are marked 'check'."""
     if not lines:
         return {}
     pool = _receipt_pool(used)
     if not pool:
         return {}
-    taken: set[int] = set()
-    out = {}
-    for l in sorted(lines, key=lambda l: (l["date"], l["id"])):
+    # a word on most open receipts (e.g. a company name printed on every ticket) says nothing about the trip
+    freq = Counter(t for i in pool for t in i["tokens"])
+    generic = {t for t, n in freq.items() if len(pool) >= 6 and n > 0.6 * len(pool)}
+    info = {}
+    for l in lines:
         target = int(round(abs(l["amount"])))
-        if abs(abs(l["amount"]) - target) > 0.001 or target <= 0:
+        if target <= 0 or abs(abs(l["amount"]) - target) > 0.001:
             continue
         lt = name_tokens(l["payment_ref"] or "")
-        if not lt:
+        names, conts = _names(lt, generic), set(_CONT.findall(norm(l["payment_ref"] or "")))
+        if not names and not conts:
             continue
         ld = date.fromisoformat(l["date"])
         cands = []
         for i in pool:
-            if i["id"] in taken:
-                continue
             gap = (date.fromisoformat(i["rdate"]) - ld).days
-            shared = lt & i["tokens"]
-            if -before <= gap <= after and shared:
-                cands.append((i, gap, shared))
-        if len(cands) < 2:
-            continue
-        cands.sort(key=lambda c: (-len(c[2]), abs(c[1]), c[0]["rdate"], c[0]["id"]))
-        found = _exact_subset([c[0] for c in cands[:40]], target)
-        if not found or len(found) < 2:
-            continue
+            if not -before <= gap <= after:
+                continue
+            i_names = _names(i["tokens"], generic)
+            same_cont = bool(conts & i["tokens"])
+            same_name = bool(names & i_names)
+            if names and i_names and not same_name and not same_cont:
+                continue        # the ticket names another driver
+            if same_name or same_cont:
+                cands.append((i, gap, same_cont))
+        if len(cands) >= 2:
+            info[l["id"]] = {"line": l, "target": target, "cands": cands, "names": names, "conts": conts}
+    taken: set[int] = set()
+    out = {}
+    while info:
+        best_line, best = None, None
+        for lid, x in list(info.items()):
+            cands = [(i, g) for i, g, _ in x["cands"] if i["id"] not in taken]
+            r = _best_subset(cands, x["target"]) if len(cands) >= 2 else None
+            if not r:
+                del info[lid]
+                continue
+            key = (r[0] / len(r[1]), r[0], x["line"]["date"], lid)
+            if best is None or key < best[0]:
+                best_line, best = lid, (key, r)
+        if best_line is None:
+            break
+        x = info.pop(best_line)
+        _, (cost, found, ties) = best
         taken.update(i["id"] for i in found)
-        names = sorted(set().union(*(lt & i["tokens"] for i in found)))
+        by_cont = {i["id"] for i, _, c in x["cands"] if c}
+        all_cont = all(i["id"] in by_cont for i in found)
         d1, d2 = min(i["rdate"] for i in found), max(i["rdate"] for i in found)
-        why = (f"{len(found)} purchase receipts add up exactly, all mention {', '.join(names[:3])} and are dated "
-               f"{d1}{' to ' + d2 if d2 != d1 else ''}. A payment is made for each receipt from this line.")
-        sug = _mk(found, -target, "medium", why)
+        tie = set().union(*(x["names"] & _names(i["tokens"], generic) for i in found)) | (x["conts"] if all_cont else set())
+        why = (f"{len(found)} purchase receipts add up exactly: same {'container' if all_cont else 'driver'} "
+               f"({', '.join(sorted(tie)[:3])}), dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}).")
+        if ties > 1:
+            why += f" {ties} sets of tickets fit equally well: check which ones."
+        conf = "high" if all_cont and ties == 1 else "check"
+        if conf == "check":
+            why += " Rests on the name and the amount only: check before matching."
+        sug = _mk(found, -x["target"], conf, why + " A payment is made for each receipt from this line.")
         sug["receipts"] = True
-        out[l["id"]] = sug
+        out[best_line] = sug
     return out
 
 

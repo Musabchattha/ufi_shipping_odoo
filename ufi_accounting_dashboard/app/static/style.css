@@ -134,3 +134,4 @@ table.list tr:hover td{background-color:#f8fafd}table.list th{background:#f5f7fa
 .jp{font-size:.82em;margin-left:.25em}
 tr.rownovendor td{background:#fff4e5}tr.rownovendor td:first-child{box-shadow:inset 4px 0 0 #f59e0b}
 .tag.orange{background:#fde7c7;color:#9a4d00}
+tr.sug-check td{background:#fffcf2}
