@@ -559,6 +559,10 @@ def _name_in_text(text: str, partners: dict[int, str]):
     return None
 
 
+# trip costs paid in cash (tolls, fuel): a driver's name in the text is no customer or vendor
+TRIP_WORDS = re.compile(r"\b(TOLL|TOLLS|HIGHWAY|EXPRESSWAY|DIESEL|FUEL|GASOLINE|PETROL)\b|高速|軽油|ガソリン|燃料|ETC")
+
+
 def suggest(journal_id: int) -> list[dict]:
     """For each open bank line, the best set of open invoices/bills that it pays."""
     lines = open_bank_lines(journal_id)
@@ -587,13 +591,13 @@ def suggest(journal_id: int) -> list[dict]:
         hint = hints.get(l["payment_ref"] or "")
         text = l["payment_ref"] or ""
         # a trip line (container number or toll): a driver's name is no customer/vendor, only invoice numbers count
-        trip = amt < 0 and not l["partner_id"] and (bool(containers(text)) or "TOLL" in norm(text) or "高速" in text)
+        trip = amt < 0 and not l["partner_id"] and (bool(containers(text)) or bool(TRIP_WORDS.search(norm(text))))
         if trip:
             hint = None
         pid = l["partner_id"][0] if l["partner_id"] else (hint[0] if hint else None)
         conf_partner = "high" if l["partner_id"] else (hint[1] if hint else None)
         ldate = date.fromisoformat(l["date"])
-        age = lambda i: abs((ldate - date.fromisoformat(i.get("date_maturity") or i["date"])).days)
+        age = lambda i: abs((ldate - date.fromisoformat(i["date"])).days)
         sug = None
         pool = [i for i in (by_partner.get(pid, []) if pid else []) if i["id"] not in used and _same_side(i, amt)]
         refs = _refs_in(l["payment_ref"] or "", items)
