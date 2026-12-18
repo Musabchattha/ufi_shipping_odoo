@@ -448,6 +448,38 @@ def create_partner(doc_id: int, name: str = "") -> tuple[int, str]:
 
 
 
+def no_vendor(doc: dict, d: dict) -> bool:
+    """A vendor bill (not a shop receipt) whose vendor is not in Odoo yet."""
+    return (d.get("doc_type") in ("in_invoice", "in_refund") and not d.get("partner_id")
+            and doc.get("status") not in ("posted", "skipped"))
+
+
+def add_vendor(doc_id: int, name: str = "") -> tuple[str, int]:
+    """Create the missing vendor in Odoo (English name), pick it on this bill and on every other bill printed
+    with the same name, and update any Odoo drafts. Returns (name, number of bills that got it)."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    printed = store.jload(doc["data"]).get("partner_printed_name")
+    pid, name = create_partner(doc_id, name)
+    ids = [doc_id]
+    if printed:
+        for o in store.q("SELECT * FROM documents WHERE id!=? AND status NOT IN ('posted','skipped')", (doc_id,)):
+            od = store.jload(o["data"])
+            if not od.get("partner_id") and od.get("doc_type") in ("in_invoice", "in_refund") \
+                    and _norm(od.get("partner_printed_name") or "") == _norm(printed):
+                od["partner_id"] = pid
+                store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(od), o["id"]))
+                recheck(o["id"])
+                ids.append(o["id"])
+    for i in ids:
+        r = store.q1("SELECT odoo_id, status FROM documents WHERE id=?", (i,))
+        if r["odoo_id"] and r["status"] == "draft":
+            try:
+                update_draft(i)
+            except Exception as e:
+                store.log("draft not updated with new vendor", {"document": i, "error": str(e)})
+    return name, len(ids)
+
+
 def move_vals(d: dict) -> dict:
     vals = {
         "move_type": d["doc_type"],

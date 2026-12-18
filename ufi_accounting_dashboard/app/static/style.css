@@ -132,3 +132,5 @@ table.list tr:hover td{background-color:#f8fafd}table.list th{background:#f5f7fa
 .toast button{border:0;background:none;font-size:18px;line-height:1;color:var(--muted);cursor:pointer}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition:none!important}}
 .jp{font-size:.82em;margin-left:.25em}
+tr.rownovendor td{background:#fff4e5}tr.rownovendor td:first-child{box-shadow:inset 4px 0 0 #f59e0b}
+.tag.orange{background:#fde7c7;color:#9a4d00}

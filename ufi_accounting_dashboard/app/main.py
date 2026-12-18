@@ -288,7 +288,12 @@ def documents(request: Request, status: str = ""):
         r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
         r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
         r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_english") or r["d"].get("partner_printed_name")
-    return render(request, "documents.html", rows=rows, status=status)
+        r["no_vendor"] = bills.no_vendor(r, r["d"])
+    n_novendor = sum(1 for r in rows if r["no_vendor"])
+    if request.query_params.get("novendor"):
+        rows = [r for r in rows if r["no_vendor"]]
+    return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor,
+                  novendor=bool(request.query_params.get("novendor")))
 
 
 @app.get("/documents/{doc_id}", response_class=HTMLResponse)
@@ -451,6 +456,9 @@ async def documents_bulk(request: Request):
     ids = [int(i) for i in form.getlist("ids") if i.isdigit()]
     act = form.get("action")
     done, failed, paid_n = 0, [], 0
+    if (act or "").startswith("add_vendor_"):
+        ids, act = [int(act[11:])], "add_vendor"
+    added, named = 0, set()
     for i in ids:
         try:
             doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
@@ -469,9 +477,20 @@ async def documents_bulk(request: Request):
                 bills.set_type(i, "in_receipt" if act == "as_receipt" else "in_invoice")
             elif act == "recheck":
                 bills.recheck(i)
+            elif act == "add_vendor":
+                if not bills.no_vendor(doc, store.jload(doc["data"])):
+                    continue        # already got its vendor (e.g. same name added just before)
+                name, n = bills.add_vendor(i, (form.get(f"vn_{i}") or "").strip())
+                named.add(name)
+                added += n
+                continue
             done += 1
         except Exception as e:
             failed.append(f"#{i}: {e}")
+    if act == "add_vendor":
+        flash(request, (f"{len(named)} vendor(s) added to Odoo and picked on {added} bill(s): {', '.join(sorted(named))}" if named else "No bill needed a new vendor.")
+              + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
+        return RedirectResponse(form.get("back") or "/documents", 303)
     flash(request, f"{done} done." + (f" {paid_n} receipt(s) paid from their bank/cash line." if paid_n else "")
           + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
     return RedirectResponse(form.get("back") or "/documents", 303)

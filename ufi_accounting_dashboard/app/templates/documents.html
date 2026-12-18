@@ -5,17 +5,22 @@
 {% for key, label in [('needs_review','Needs your check'),('ready','Ready for Odoo'),('draft','Draft in Odoo'),('posted','Posted'),('skipped','Skipped'),('','All')] %}
 <a href="/documents?status={{ key }}" class="{{ 'on' if status == key }}">{{ label }}{% if key and counts.get(key) %} <b>{{ counts.get(key) }}</b>{% endif %}</a>
 {% endfor %}</div>
+{% if n_novendor %}<div class="flash warn novendor-note">⚠ <b>{{ n_novendor }} bill{{ 's' if n_novendor > 1 }} with a vendor that is not in Odoo yet</b>, highlighted in orange. Check the English name and press <b>Add to Odoo</b> on the row, or tick them and press <b>Add ticked vendors to Odoo</b>. Shop receipts don't need a vendor: use <b>Make ticked purchase receipts</b> for those.
+{% if novendor %}<a href="/documents?status={{ status }}">Show all</a>{% else %}<a href="/documents?status={{ status }}&novendor=1">Show only these</a>{% endif %}</div>{% endif %}
 <form method="post" action="/documents-bulk">
-<input type="hidden" name="back" value="/documents?status={{ status }}">
+<input type="hidden" name="back" value="/documents?status={{ status }}{{ '&novendor=1' if novendor }}">
 <table class="list">
 <tr><th><input type="checkbox" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=this.checked)"></th>
 <th>#</th><th>Type</th><th>Contact</th><th>Number</th><th>Date</th><th class="num">Total</th><th>Checks</th><th>Status</th><th>Odoo</th></tr>
 {% for r in rows %}
-<tr class="{{ 'rowred' if r.errors }}">
+<tr class="{{ 'rownovendor' if r.no_vendor else ('rowred' if r.errors) }}">
 <td><input type="checkbox" class="pick" name="ids" value="{{ r.id }}"></td>
 <td><a href="/documents/{{ r.id }}">{{ r.id }}</a></td>
 <td>{{ DOC_TYPES.get(r.d.doc_type, r.d.doc_type) }}</td>
-<td><a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a></td>
+<td>{% if r.no_vendor %}<span class="tag orange">Vendor not in Odoo</span>{% if r.d.partner_printed_name and r.d.partner_printed_name != (r.d.partner_english or '') %} <small class="muted jp">{{ r.d.partner_printed_name }}</small>{% endif %}
+<div class="row nowrap" style="gap:6px;margin-top:4px"><input name="vn_{{ r.id }}" value="{{ r.d.partner_english or r.d.partner_printed_name or '' }}" placeholder="Vendor name in English" style="min-width:220px">
+<button class="btn small" name="action" value="add_vendor_{{ r.id }}" data-busy="Adding vendor to Odoo…">Add to Odoo</button></div>
+{% else %}<a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a>{% endif %}</td>
 <td>{{ r.d.ref or '' }}</td><td class="nowrap">{{ r.d.invoice_date or '' }}</td>
 <td class="num">{{ r.d.printed_total|yen }}</td>
 <td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}
@@ -28,6 +33,7 @@
 {% if rows %}<div class="bar">
 <span class="muted">With the ticked ones:</span>
 <button name="action" value="recheck" class="btn">Check again</button>
+{% if n_novendor %}<button name="action" value="add_vendor" class="btn" data-need="input.pick" data-confirm="Each ticked bill whose vendor is not in Odoo gets a new vendor with the English name shown on its row. Bills printed with the same name get the same vendor." data-title="Add vendors to Odoo?" data-ok="Add to Odoo" data-busy="Adding vendors to Odoo…">Add ticked vendors to Odoo</button>{% endif %}
 <button name="action" value="as_receipt" class="btn" data-need="input.pick" data-busy="Changing to purchase receipts…" title="Shop or till receipts: no vendor in Odoo">Make ticked purchase receipts</button>
 <button name="action" value="as_bill" class="btn" data-need="input.pick" data-busy="Changing to vendor bills…">Make ticked vendor bills</button>
 <button name="action" value="draft" class="btn">Create drafts in Odoo</button>

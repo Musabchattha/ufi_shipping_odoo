@@ -184,3 +184,6 @@ them (`app/bank.py: reconcile`), which is what Odoo's own reconcile screen does.
 
 ## Contact names in English
 Contacts with Japanese names in Odoo are shown in English everywhere in the dashboard, with the Japanese in small text beside it (drop-downs show "English (Japanese)"). English names come from the AI once and are remembered; correct them on the **Contact names** page. That page can also rename ticked contacts in Odoo itself: Odoo gets the English name, the Japanese name is added to the contact's notes, and "Put Japanese name back" undoes it. Nothing changes in Odoo until you press Rename.
+
+## Vendors not in Odoo
+Vendor bills whose vendor is not in Odoo yet are highlighted in orange on the Bills list, with a note at the top and "Show only these". Check the English name on the row and press **Add to Odoo** (or tick several and press **Add ticked vendors to Odoo**). Bills printed with the same name get the same new vendor. Shop receipts don't need a vendor.
