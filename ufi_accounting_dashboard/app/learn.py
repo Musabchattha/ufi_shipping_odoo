@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
@@ -14,9 +15,28 @@ _cache: dict = {}
 TTL = 900
 
 
-def _cached(key, fn):
+_refreshing: set = set()
+
+
+def _cached(key, fn, ttl: float = TTL, stale: float = 0):
+    """Cached for ttl seconds; with stale > 0 an older copy is still returned (up to stale seconds) while a new one
+    is loaded in the background."""
     hit = _cache.get(key)
-    if hit and hit[0] > time.time() - TTL:
+    now = time.time()
+    if hit and hit[0] > now - ttl:
+        return hit[1]
+    if hit and stale and hit[0] > now - stale:
+        if key not in _refreshing:
+            _refreshing.add(key)
+
+            def run():
+                try:
+                    _cache[key] = (time.time(), fn())
+                except Exception:
+                    pass
+                finally:
+                    _refreshing.discard(key)
+            threading.Thread(target=run, daemon=True).start()
         return hit[1]
     val = fn()
     _cache[key] = (time.time(), val)
@@ -187,12 +207,60 @@ def bank_history(journal_id: int, limit: int = 800) -> list[dict]:
                                     for c in counter),
             })
         return out
-    return _cached(("bh", journal_id), load)
+    # past lines change slowly: fresh for an hour, then refreshed in the background (used for up to a day)
+    return _cached(("bh", journal_id), load, ttl=3600, stale=86400)
+
+
+_IDX: dict = {}
+
+
+def _grams(s: str) -> set[str]:
+    s = s.replace(" ", "")
+    return {s[i:i + 3] for i in range(max(1, len(s) - 2))}
+
+
+def _index(history: list[dict]):
+    """Trigram index of the past texts, so a new text is only compared with ones that look alike."""
+    hit = _IDX.get(id(history))
+    if hit and hit[0] is history:
+        return hit[1]
+    by_gram = defaultdict(list)
+    simple = []
+    for n, h in enumerate(history):
+        s = simplify(h["text"])
+        simple.append(s)
+        for g in _grams(s):
+            by_gram[g].append(n)
+    if len(_IDX) > 20:
+        _IDX.clear()
+    _IDX[id(history)] = (history, (by_gram, simple, {}))
+    return by_gram, simple, _IDX[id(history)][1][2]
+
+
+def _candidates(text: str, history: list[dict]) -> list[int]:
+    by_gram, simple, _ = _index(history)
+    g = _grams(simplify(text))
+    if not g:
+        return []
+    count = Counter()
+    for x in g:
+        for n in by_gram.get(x, ()):
+            count[n] += 1
+    need = max(1, int(0.5 * len(g)))       # a 0.8 match shares far more than half of its trigrams
+    return sorted(n for n, c in count.items() if c >= need)
 
 
 def bank_guess(text: str, amount: float, history: list[dict]) -> dict | None:
     """How lines like this one were booked before: account (for direct bookings) and contact."""
-    scored = [(similar(text, h["text"], 0.8), h) for h in history]
+    memo = _index(history)[2]
+    key = (text, amount > 0)
+    if key not in memo:
+        memo[key] = _bank_guess(text, amount, history)
+    return memo[key]
+
+
+def _bank_guess(text: str, amount: float, history: list[dict]) -> dict | None:
+    scored = [(similar(text, history[n]["text"], 0.8), history[n]) for n in _candidates(text, history)]
     scored = [(s, h) for s, h in scored if s >= 0.8 and (h["amount"] > 0) == (amount > 0)]
     if not scored:
         return None

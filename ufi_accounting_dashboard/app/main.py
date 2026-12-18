@@ -70,6 +70,13 @@ def startup():
             bank.purge_memory()
         except Exception as e:
             store.log("remembered accounts not cleaned", str(e))
+        # warm the caches so the first Match page does not wait for Odoo
+        try:
+            for j in ref_data()["bank_journals"]:
+                learn.bank_history(j["id"])
+            bank.open_items()
+        except Exception:
+            pass
     threading.Thread(target=clean_memory, daemon=True).start()
 
 

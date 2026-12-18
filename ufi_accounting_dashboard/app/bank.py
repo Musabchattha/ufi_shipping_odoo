@@ -1128,13 +1128,8 @@ def _transfer_account() -> dict | None:
     code = store.get_setting("transfer_account_code", "")
     if code and code in rd["acc_by_code"]:
         return rd["acc_by_code"][code]
-    try:
-        comp = odoo().read("res.company", [rd["me"]["company_id"]], ["transfer_account_id"])[0]
-        if comp["transfer_account_id"]:
-            return rd["acc_by_id"].get(comp["transfer_account_id"][0])
-    except Exception:
-        pass
-    return None
+    tid = rd.get("company_transfer_account_id")
+    return rd["acc_by_id"].get(tid) if tid else None
 
 
 def atm_fee(text: str, amount: float) -> float:

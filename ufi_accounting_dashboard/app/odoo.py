@@ -16,6 +16,17 @@ READ_METHODS = {"search_read", "read", "search", "search_count", "fields_get", "
 WRITE_HOOKS: list = []      # called after any call that may change data (so short caches are dropped)
 
 
+_clients: dict = {}
+
+
+def _client(timeout: float) -> httpx.Client:
+    """One keep-alive connection pool for the whole app: no new TLS handshake for every Odoo call."""
+    c = _clients.get(timeout)
+    if c is None:
+        c = _clients[timeout] = httpx.Client(timeout=timeout, limits=httpx.Limits(max_connections=20, max_keepalive_connections=10))
+    return c
+
+
 class Odoo:
     def __init__(self, url: str, db: str, api_key: str, timeout: float = 60):
         if not (url and api_key):
@@ -29,7 +40,7 @@ class Odoo:
         }
         if db:
             self.headers["X-Odoo-Database"] = db
-        self.client = httpx.Client(timeout=timeout)
+        self.client = _client(timeout)
 
     # -- low level -------------------------------------------------------
     def call(self, model: str, method: str, **kwargs):
