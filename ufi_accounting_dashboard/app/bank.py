@@ -924,8 +924,11 @@ def remember_alias(text: str, partner_id: int, name: str):
 
 
 FEE_WORDS = ("ﾃｽｳﾘﾖｳ", "ﾃｽｳﾘｮｳ", "手数料")    # kept for old callers; use is_bank_fee()
-_BANK_FEE_EN = re.compile(r"\b(BANK|TRANSFER|REMITTANCE|ATM|WIRE|SWIFT|ACCOUNT|MONTHLY|SERVICE)\s*(FEE|FEES|CHARGE|CHARGES)\b"
-                          r"|\bFEE\s*\(?(BANK|TRANSFER|ATM)\b|\bONLINE BANKING\b|\bINTERNET BANKING\b")
+_BANK_FEE_EN = re.compile(r"\b(BANK|TRANSFER|REMITTANCE|ATM|WIRE|SWIFT)\s*(FEE|FEES|CHARGE|CHARGES)\b"
+                          r"|\bFEE\s*\(?(BANK|TRANSFER|ATM)\b|\bONLINE BANKING\b|\bINTERNET BANKING\b"
+                          r"|\bBANK(ING)?\b.*\b(ACCOUNT|MONTHLY|SERVICE)\s*(FEE|FEES|CHARGE|CHARGES)\b"
+                          r"|\b(ACCOUNT|MONTHLY|SERVICE)\s*(FEE|FEES|CHARGE|CHARGES)\b.*\bBANK(ING)?\b")
+BANK_FEE_TICK_MAX = 5000      # a bank fee guess is only ticked for you up to this amount, on a bank journal
 _BANK_FEE_JP = re.compile(r"^(振込)?手数料[\s\d,¥]*$|振込手数料|送金手数料|ATM手数料|支払機.*手数料|^テスウリ[ヨョ]ウ[\s\d,]*$|フリコミテスウリ|ビジネスダイレクト")
 
 

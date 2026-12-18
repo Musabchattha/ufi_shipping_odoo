@@ -715,6 +715,7 @@ def match(request: Request, journal_id: int = 0):
         xacc = bank.transfer_account()
     except Exception:
         pass
+    jtype = next((j.get("type") for j in journals if j["id"] == journal_id), "")
     for r in results:
         if not r["suggestion"] and not r.get("transfer") and xacc and bank.looks_like_transfer(r["line"]["payment_ref"] or ""):
             r["xfer_hint"] = True  # looks like a transfer, other side not in Odoo yet
@@ -722,10 +723,16 @@ def match(request: Request, journal_id: int = 0):
             lr = r.get("learned") or {}
             if lr.get("account_id") and not bank.bookable(lr["account_id"], r["line"]["payment_ref"] or "", rd):
                 lr = r["learned"] = {k: v for k, v in lr.items() if k not in ("account_id", "account")}
-            mine = bank.account_guess(r["line"]["payment_ref"] or "", rd)
+            text = r["line"]["payment_ref"] or ""
+            mine = bank.account_guess(text, rd)
             r["acc_guess"] = mine or lr.get("account_id")
-            # tick it for you only for your own earlier choice or 3+ consistent earlier lines in Odoo
-            r["acc_tick"] = bool(mine) or (bool(lr.get("account_id")) and lr.get("examples", 0) >= 3)
+            # tick it for you only for your own earlier choice or 3+ consistent earlier lines in Odoo, and never on
+            # the cash book, on trip/container lines, or for a bank-fee guess that is not small
+            fee_acc_ = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+            trip = bool(bank.containers(text)) or bool(bank.TRIP_WORDS.search(bank.norm(text)))
+            r["acc_tick"] = (bool(mine) or (bool(lr.get("account_id")) and lr.get("examples", 0) >= 3)) \
+                and jtype != "cash" and not trip \
+                and not (fee_acc_ and r["acc_guess"] == fee_acc_["id"] and abs(r["line"]["amount"]) > bank.BANK_FEE_TICK_MAX)
             if r.get("xfer_hint") and not r["acc_guess"]:
                 r["acc_guess"] = xacc["id"]
     fee_code = store.get_setting("fee_account_code", "620000")
