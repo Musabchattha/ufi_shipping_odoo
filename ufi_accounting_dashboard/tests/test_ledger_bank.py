@@ -100,3 +100,8 @@ def test_contact_name_sanity():
     rd = {"partner_by_id": {6: {"name": "Tokyo Investments"}, 28: {"name": "Mayo Japan Co., Ltd."}}}
     assert ledgers.contact_fit({"partner_id": 6, "party_printed_name": "Mayo Japan"}, rd)
     assert ledgers.contact_fit({"partner_id": 28, "party_printed_name": "MAYO JAPAN"}, rd) is None
+
+
+def test_spaces_inside_a_name_are_fine():
+    rd = {"partner_by_id": {4: {"name": "Alphinity Corporation"}}}
+    assert ledgers.contact_fit({"partner_id": 4, "party_printed_name": "Al Phinity"}, rd) is None

@@ -291,7 +291,12 @@ def contact_fit(lg: dict, rd: dict) -> str | None:
     except Exception:
         eng = ""
     a, b = _words(printed, lg.get("party_english") or ""), _words(p["name"], eng)
-    if a and b and not (a & b):
+    flat = lambda *n: re.sub(r"[^A-Z]", "", unicodedata.normalize("NFKC", " ".join(x or "" for x in n)).upper())
+    flat_a, flat_b = flat(printed, lg.get("party_english")), flat(p["name"], eng)
+    # 'Al Phinity' = 'Alphinity Corporation': the same letters with the spaces removed also count
+    spaced = (len("".join(sorted(a, key=printed.upper().find))) >= 5 and "".join(sorted(a, key=printed.upper().find)) in flat_b) \
+        or any(len(w) >= 5 and w in flat_a for w in b) or any(len(w) >= 5 and w in flat_b for w in a)
+    if a and b and not (a & b) and not spaced:
         return (f"The ledger is for “{printed}”, but it is linked to the Odoo contact “{eng or p['name']}”. "
                 "If that is wrong, pick the right contact above and press Save.")
     return None
