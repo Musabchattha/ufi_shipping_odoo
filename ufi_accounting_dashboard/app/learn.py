@@ -122,21 +122,60 @@ def bank_history(journal_id: int, limit: int = 800) -> list[dict]:
         j = o.read("account.journal", [journal_id], ["default_account_id"])[0]
         liq = j["default_account_id"][0] if j["default_account_id"] else None
         amls = o.search_read("account.move.line", [["move_id", "in", [l["move_id"][0] for l in lines]]],
-                             ["move_id", "account_id", "account_type", "partner_id"])
+                             ["move_id", "account_id", "account_type", "partner_id", "full_reconcile_id"])
         by_move = defaultdict(list)
         for a in amls:
             if a["account_id"] and a["account_id"][0] != liq:
                 by_move[a["move_id"][0]].append(a)
+        # lines matched with a payment (outstanding payments/receipts account): follow the payment to the bill or
+        # invoice it paid and learn that bill's cost/income account instead
+        open_acc = {a["id"] for a in o.search_read("account.account", [["reconcile", "=", True],
+                    ["account_type", "not in", ["asset_receivable", "liability_payable"]]], ["id"])}
+        via_pay = {}
+        try:
+            pay_lines = [c for cs in by_move.values() for c in cs if c["account_id"][0] in open_acc and c.get("full_reconcile_id")]
+            fr = {c["full_reconcile_id"][0]: c["move_id"][0] for c in pay_lines}
+            if fr:
+                others = o.search_read("account.move.line", [["full_reconcile_id", "in", list(fr)], ["move_id.origin_payment_id", "!=", False]],
+                                       ["full_reconcile_id", "move_id"])
+                pmoves = {x["move_id"][0]: fr[x["full_reconcile_id"][0]] for x in others if x["move_id"][0] != fr[x["full_reconcile_id"][0]]}
+                if pmoves:
+                    pms = o.read("account.move", list(pmoves), ["origin_payment_id"])
+                    pay_of = {m["origin_payment_id"][0]: pmoves[m["id"]] for m in pms if m["origin_payment_id"]}
+                    pays = o.read("account.payment", list(pay_of), ["reconciled_bill_ids", "reconciled_invoice_ids"])
+                    bill_of = {}
+                    for p in pays:
+                        docs = (p.get("reconciled_bill_ids") or []) + (p.get("reconciled_invoice_ids") or [])
+                        if len(docs) == 1:
+                            bill_of[docs[0]] = pay_of[p["id"]]
+                    if bill_of:
+                        prods = o.search_read("account.move.line", [["move_id", "in", list(bill_of)], ["display_type", "=", "product"]],
+                                              ["move_id", "account_id"])
+                        accs = defaultdict(Counter)
+                        for x in prods:
+                            if x["account_id"]:
+                                accs[x["move_id"][0]][tuple(x["account_id"])] += 1
+                        for bill, st_move in bill_of.items():
+                            if accs[bill]:
+                                via_pay[st_move] = accs[bill].most_common(1)[0][0]
+        except Exception:
+            pass
         out = []
         for l in lines:
             counter = by_move.get(l["move_id"][0], [])
-            direct = [c for c in counter if c["account_type"] not in ("asset_receivable", "liability_payable")]
+            direct = [c for c in counter if c["account_type"] not in ("asset_receivable", "liability_payable")
+                      and c["account_id"][0] not in open_acc]
+            acc = (direct[0]["account_id"][0], direct[0]["account_id"][1]) if len(direct) == 1 and len(counter) == 1 else None
+            if not acc and l["move_id"][0] in via_pay:
+                acc = via_pay[l["move_id"][0]]
             out.append({
-                "text": l["payment_ref"] or "", "date": l["date"], "amount": l["amount"],
+                "text": l["payment_ref"] or "", "date": l["date"], "amount": l["amount"], "move_id": l["move_id"][0],
                 "partner": l["partner_id"],
-                "account_id": direct[0]["account_id"][0] if len(direct) == 1 and len(counter) == 1 else None,
-                "account": direct[0]["account_id"][1] if len(direct) == 1 and len(counter) == 1 else None,
-                "paid_invoice": any(c["account_type"] in ("asset_receivable", "liability_payable") for c in counter),
+                "account_id": acc[0] if acc else None,
+                "account": acc[1] if acc else None,
+                "via_payment": bool(acc) and l["move_id"][0] in via_pay,
+                "paid_invoice": any(c["account_type"] in ("asset_receivable", "liability_payable") or c["account_id"][0] in open_acc
+                                    for c in counter),
             })
         return out
     return _cached(("bh", journal_id), load)

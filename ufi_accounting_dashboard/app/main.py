@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, contacts, jpbank, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, jpbank, repair, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -64,6 +64,13 @@ def startup():
     for _ in range(int(os.environ.get("WORKERS", "2"))):
         threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=mailbox.loop, args=(add_file,), daemon=True).start()
+
+    def clean_memory():
+        try:
+            bank.purge_memory()
+        except Exception as e:
+            store.log("remembered accounts not cleaned", str(e))
+    threading.Thread(target=clean_memory, daemon=True).start()
 
 
 # -- auth and CSRF -------------------------------------------------------------
@@ -700,6 +707,8 @@ def match(request: Request, journal_id: int = 0):
             r["xfer_hint"] = True  # looks like a transfer, other side not in Odoo yet
         if not r["suggestion"]:
             lr = r.get("learned") or {}
+            if lr.get("account_id") and not bank.bookable(lr["account_id"], r["line"]["payment_ref"] or "", rd):
+                lr = r["learned"] = {k: v for k, v in lr.items() if k not in ("account_id", "account")}
             mine = bank.account_guess(r["line"]["payment_ref"] or "", rd)
             r["acc_guess"] = mine or lr.get("account_id")
             # tick it for you only for your own earlier choice or 3+ consistent earlier lines in Odoo
@@ -709,7 +718,9 @@ def match(request: Request, journal_id: int = 0):
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
     return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
-                  fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"), accounts=rd["accounts"],
+                  fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"),
+                  accounts=[a for a in rd["accounts"] if a["account_type"] not in bank.BLOCKED_TYPES and a["id"] not in bank.blocked_ids(rd)
+                            and (not a.get("reconcile") or (xacc and a["id"] == xacc["id"]))],
                   n_sug=sum(1 for r in results if r["suggestion"] or r.get("transfer")), n_open=len(results), xacc=xacc)
 
 
@@ -742,7 +753,9 @@ async def match_do(request: Request):
             continue
         if form.get(f"rcpt_{line_id}") == "1":
             try:
-                bank.pay_receipts_with_line(line_id, items)
+                rest = form.get(f"rest_{line_id}") or ""
+                racc = form.get(f"rest_acc_{line_id}") or ""
+                bank.pay_receipts_with_line(line_id, items, float(rest) if rest else 0, int(racc) if racc.isdigit() else None)
                 done += 1
             except Exception as e:
                 failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
@@ -810,6 +823,41 @@ async def chaser_save(request: Request):
             flash(request, f"{len(ids)} payment(s) marked as {'asked' if act == 'asked' else 'not asked yet'}.")
     chaser.save_notes({k: v for k, v in notes.items() if k not in ids or act == "save"})
     return RedirectResponse("/chaser?" + (form.get("qs") or ""), 303)
+
+
+@app.get("/repair", response_class=HTMLResponse)
+def repair_page(request: Request):
+    rows, error, accounts = [], None, []
+    try:
+        rd = ref_data()
+        rows = repair.wrong_lines()
+        accounts = [a for a in rd["accounts"] if a["account_type"] not in bank.BLOCKED_TYPES and not a.get("reconcile")
+                    and a["id"] not in bank.blocked_ids(rd)]
+    except Exception as e:
+        error = str(e)
+    return render(request, "repair.html", rows=rows, error=error, accounts=accounts,
+                  odoo_url=store.get_setting("odoo_url", "").rstrip("/"))
+
+
+@app.post("/repair")
+async def repair_do(request: Request):
+    form = await request.form(max_fields=50000)
+    done, failed = 0, []
+    for key in form.getlist("pick"):
+        if not key.isdigit():
+            continue
+        lid = int(key)
+        acc, aml = form.get(f"acc_{lid}") or "", form.get(f"aml_{lid}") or ""
+        try:
+            if not acc.isdigit():
+                raise ValueError("pick the right account first")
+            repair.fix(lid, int(aml), int(acc))
+            done += 1
+        except Exception as e:
+            failed.append(f"{form.get(f'text_{lid}') or lid}: {e}")
+    flash(request, f"{done} line(s) corrected in Odoo." + (" Not done: " + " | ".join(failed) if failed else ""),
+          "warn" if failed else "ok")
+    return RedirectResponse("/repair", 303)
 
 
 @app.get("/contacts", response_class=HTMLResponse)

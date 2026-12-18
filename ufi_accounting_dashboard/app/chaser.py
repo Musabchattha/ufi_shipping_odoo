@@ -62,7 +62,7 @@ def missing(date_from: str | None = None, date_to: str | None = None, journal_id
         susp = j["suspense_account_id"][0] if j["suspense_account_id"] else None
         other = [a for a in by_move[l["move_id"][0]] if a["account_id"][0] != liq]
         text = l["payment_ref"] or ""
-        if bank.looks_like_transfer(text) or any(bank.norm(w) in bank.norm(text) for w in bank.FEE_WORDS):
+        if bank.looks_like_transfer(text) or bank.is_bank_fee(text):
             continue
         # matched to a bill, a payment (outstanding payments account) or anything else in Odoo: it has its paperwork
         if any(a["reconciled"] for a in other):

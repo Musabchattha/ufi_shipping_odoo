@@ -723,7 +723,8 @@ def _mk(items, amt, conf, why):
     return {"items": items, "total": total, "difference": rnd(total - amt, 2), "confidence": conf, "why": why}
 
 
-def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None, parts: dict | None = None) -> dict:
+def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None, parts: dict | None = None,
+              rest: dict | None = None) -> dict:
     """Match one bank line with open invoices/bills, the same way Odoo's reconcile screen does.
 
     The bank line's suspense line is replaced by one line per invoice (on the receivable/payable account),
@@ -749,7 +750,11 @@ def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None =
     if any((i["amount_residual"] > 0) != (amt > 0) for i in items):
         raise ValueError("Money received can only pay customer invoices, and money paid out only vendor bills.")
     limit = float(store.get_setting("fee_tolerance", "1000") or 0)
-    if abs(diff) >= 0.5:
+    if rest:
+        # a known part without a paper (e.g. a toll leg with no ticket) goes to its own cost account
+        if abs(diff - rest["amount"]) >= 0.5 or amt >= 0:
+            raise ValueError("The part without a ticket no longer fits this line. Refresh the page.")
+        fee_account_id, limit = rest["account_id"], abs(amt)
         if not fee_account_id:
             raise ValueError(f"The amounts differ by {yen(diff)} and no account for the difference was chosen.")
         if abs(diff) > limit:
@@ -770,8 +775,8 @@ def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None =
         cmds.append([0, 0, {"account_id": i["account_id"][0], "partner_id": i["partner_id"][0] if i["partner_id"] else False,
                             "name": f"Payment {i['move_name']}", "balance": -i["amount_residual"]}])
     if abs(diff) >= 0.5:
-        cmds.append([0, 0, {"account_id": fee_account_id, "name": f"Difference on {st['payment_ref'] or 'bank line'}",
-                            "balance": diff}])
+        cmds.append([0, 0, {"account_id": fee_account_id, "balance": diff,
+                            "name": rest["label"] if rest else f"Difference on {st['payment_ref'] or 'bank line'}"}])
     o.call("account.move", "button_draft", ids=[move_id])
     try:
         o.write("account.move", [move_id], {"line_ids": cmds})
@@ -802,19 +807,80 @@ def remember_alias(text: str, partner_id: int, name: str):
     store.ex("INSERT OR REPLACE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)", (norm(text), partner_id, name, "you"))
 
 
-FEE_WORDS = ("ﾃｽｳﾘﾖｳ", "ﾃｽｳﾘｮｳ", "手数料", "FEE")
+FEE_WORDS = ("ﾃｽｳﾘﾖｳ", "ﾃｽｳﾘｮｳ", "手数料")    # kept for old callers; use is_bank_fee()
+_BANK_FEE_EN = re.compile(r"\b(BANK|TRANSFER|REMITTANCE|ATM|WIRE|SWIFT|ACCOUNT|MONTHLY|SERVICE)\s*(FEE|FEES|CHARGE|CHARGES)\b"
+                          r"|\bFEE\s*\(?(BANK|TRANSFER|ATM)\b|\bONLINE BANKING\b|\bINTERNET BANKING\b")
+_BANK_FEE_JP = re.compile(r"^(振込)?手数料[\s\d,¥]*$|振込手数料|送金手数料|ATM手数料|支払機.*手数料|^テスウリ[ヨョ]ウ[\s\d,]*$|フリコミテスウリ|ビジネスダイレクト")
+
+
+def is_bank_fee(text: str) -> bool:
+    """Only real bank and ATM charges: 'Bank transfer fee', 振込手数料, 手数料 alone, online banking fee.
+    Not every text with the word 'fee' (a registration fee or a penalty is a cost of its own)."""
+    t = norm(text)
+    return bool(_BANK_FEE_EN.search(t) or _BANK_FEE_JP.search(t.replace(" ", "")))
+
+
+BLOCKED_TYPES = ("asset_receivable", "liability_payable", "asset_cash", "liability_credit_card", "off_balance")
+
+
+def bookable(account_id: int | None, text: str, rd: dict | None = None) -> bool:
+    """Can a bank/cash line be booked straight to this account? Never to receivable/payable, bank/cash, suspense or
+    outstanding payment/receipt accounts (those need a real payment or invoice). The internal transfer account only
+    for lines that say transfer/ATM."""
+    if not account_id:
+        return False
+    rd = rd or ref_data()
+    acc = rd["acc_by_id"].get(account_id)
+    if not acc or acc["account_type"] in BLOCKED_TYPES:
+        return False
+    if account_id in blocked_ids(rd):
+        return False
+    xacc = None
+    try:
+        xacc = transfer_account()
+    except Exception:
+        pass
+    if xacc and xacc["id"] == account_id:
+        return looks_like_transfer(text)
+    if acc.get("reconcile"):
+        return False        # outstanding payments/receipts and other open-item accounts
+    return True
+
+
+def blocked_ids(rd: dict) -> set[int]:
+    out = set()
+    for j in rd["bank_journals"]:
+        for k in ("suspense_account_id", "default_account_id"):
+            if j.get(k):
+                out.add(j[k][0])
+    return out
 
 
 def account_guess(text: str, rd: dict):
     """Account to offer for a bank line with no invoice: what you chose last time for the same text, or bank fees."""
     row = store.q1("SELECT account_id FROM account_memory WHERE text=?", (norm(text),))
-    if row and row["account_id"] in rd["acc_by_id"]:
+    if row and row["account_id"] in rd["acc_by_id"] and bookable(row["account_id"], text, rd):
         return row["account_id"]
-    t = norm(text)
-    if any(norm(w) in t for w in FEE_WORDS) and not looks_like_transfer(text):  # ATM line with its fee is a transfer
+    if is_bank_fee(text) and not looks_like_transfer(text):  # ATM line with its fee is a transfer
         acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
         return acc["id"] if acc else None
     return None
+
+
+def purge_memory() -> int:
+    """Forget remembered accounts that a bank line must never be booked to, and 'bank fee' for texts that are no
+    bank fee. Returns how many were removed."""
+    rd = ref_data()
+    fee = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+    n = 0
+    for r in store.q("SELECT text, account_id FROM account_memory"):
+        bad = not bookable(r["account_id"], r["text"], rd) or (fee and r["account_id"] == fee["id"] and not is_bank_fee(r["text"]))
+        if bad:
+            store.ex("DELETE FROM account_memory WHERE text=?", (r["text"],))
+            n += 1
+    if n:
+        store.log("remembered accounts cleaned", {"removed": n})
+    return n
 
 
 def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> None:
@@ -823,6 +889,10 @@ def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> 
     st = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled", "amount", "move_id", "journal_id", "payment_ref"])[0]
     if st["is_reconciled"]:
         raise ValueError("This bank line is already matched in Odoo.")
+    if not bookable(account_id, st["payment_ref"] or ""):
+        acc = ref_data()["acc_by_id"].get(account_id, {})
+        raise ValueError(f"A bank/cash line cannot be booked straight to {acc.get('code', '')} {acc.get('name', '')}: "
+                         "that account needs a real payment, invoice or transfer. Pick the cost or income account.")
     journal = o.read("account.journal", [st["journal_id"][0]], ["suspense_account_id"])[0]
     move_id = st["move_id"][0]
     mlines = o.search_read("account.move.line", [["move_id", "=", move_id]], ["account_id", "balance"])
@@ -1289,6 +1359,11 @@ def containers(text: str) -> set[str]:
     return {a + b + c for a, b, c in _CONT_LOOSE.findall(norm(text))}
 
 
+def one_off(a: str, b: str) -> bool:
+    """Two container numbers that differ in exactly one character (an OCR slip: TILU/TLLU, ...7434/...7437)."""
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) == 1
+
+
 def name_tokens(text: str) -> set[str]:
     """Words that can tie a receipt to a cash line: people's names, places, container numbers."""
     t = norm(text)
@@ -1309,10 +1384,13 @@ def _receipt_pool(used: set[int]) -> list[dict]:
         return []
     mids = sorted({i["move_id"][0] for i in items})
     moves = {m["id"]: m for m in o.read("account.move", mids, ["invoice_date", "ref", "date"])}
-    texts = defaultdict(list)
-    for l in o.search_read("account.move.line", [["move_id", "in", mids], ["display_type", "=", "product"]], ["move_id", "name"]):
+    texts, accs = defaultdict(list), defaultdict(list)
+    for l in o.search_read("account.move.line", [["move_id", "in", mids], ["display_type", "=", "product"]], ["move_id", "name", "account_id"]):
         texts[l["move_id"][0]].append(l["name"] or "")
+        if l["account_id"]:
+            accs[l["move_id"][0]].append(tuple(l["account_id"]))
     for i in items:
+        i["cost_account"] = Counter(accs[i["move_id"][0]]).most_common(1)[0][0] if accs[i["move_id"][0]] else None
         m = moves.get(i["move_id"][0], {})
         i["rdate"] = m.get("invoice_date") or m.get("date") or i["date"]
         i["text"] = " ".join([m.get("ref") or "", *texts[i["move_id"][0]]])
@@ -1400,6 +1478,7 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
         i["conts"] = containers(i["text"])
         i["names"] = _names(i["tokens"], generic)
     info = {}
+    line_conts = set().union(*(containers(l["payment_ref"] or "") for l in lines)) if lines else set()
     for l in lines:
         target = int(round(abs(l["amount"])))
         if target <= 0 or abs(abs(l["amount"]) - target) > 0.001:
@@ -1415,6 +1494,10 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
             if i["conts"]:
                 if conts & i["conts"] and -cont_before <= gap <= cont_after:
                     by_cont.append((i, gap))
+                elif (-before <= gap <= after and names & i["names"] and not (i["conts"] & line_conts)
+                      and any(one_off(a, b) for a in conts for b in i["conts"])):
+                    i.setdefault("ocr_slip", {})[l["id"]] = True    # container misread by one character
+                    by_cont.append((i, gap))
                 continue        # a ticket with a container only goes to a line for that container
             if -before <= gap <= after and names & i["names"]:
                 by_name.append((i, gap))
@@ -1427,14 +1510,18 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
         total_c = sum(int(round(abs(i["amount_residual"]))) for i, _ in bc)
         if bc and total_c > x["target"]:
             r = _best_subset(bc, x["target"], min_n=1)       # more container tickets than money: the best of them
-            return (r[0], r[1], r[2], len(r[1])) if r else None
+            return (r[0], r[1], r[2], len(r[1]), 0) if r else None
         rest = x["target"] - total_c
+        cost_c = sum(abs(g) for _, g in bc)
         if rest == 0 and bc:
-            return sum(abs(g) for _, g in bc), [i for i, _ in bc], [], len(bc)
+            return cost_c, [i for i, _ in bc], [], len(bc), 0
         r = _best_subset(bn, rest, min_n=1 if bc else 2)
-        if not r:
-            return None
-        return sum(abs(g) for _, g in bc) + r[0], [i for i, _ in bc] + r[1], [[i for i, _ in bc] + a for a in r[2]], len(bc)
+        if r:
+            return cost_c + r[0], [i for i, _ in bc] + r[1], [[i for i, _ in bc] + a for a in r[2]], len(bc), 0
+        if bc and 0 < rest <= x["target"] / 2:
+            # one leg without a paper ticket (ETC or lost): pay the container tickets, the rest goes to the toll account
+            return cost_c, [i for i, _ in bc], [], len(bc), rest
+        return None
 
     taken: set[int] = set()
     out = {}
@@ -1445,37 +1532,51 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
             if not r:
                 del info[lid]
                 continue
-            cost, found, alts, n_cont = r
-            key = (0 if n_cont else 1, cost / len(found), cost, x["line"]["date"], lid)
+            cost, found, alts, n_cont, rest = r
+            key = (0 if n_cont else 1, 1 if rest else 0, cost / len(found), cost, x["line"]["date"], lid)
             if best is None or key < best[0]:
                 best_line, best = lid, (key, r)
         if best_line is None:
             break
         x = info.pop(best_line)
-        cost, found, alts, n_cont = best[1]
+        cost, found, alts, n_cont, rest = best[1]
         taken.update(i["id"] for i in found)
         d1, d2 = min(i["rdate"] for i in found), max(i["rdate"] for i in found)
         tie_names = sorted(set().union(*(x["names"] & i["names"] for i in found)))
         parts = []
+        slips = [i for i in found if best_line in i.get("ocr_slip", {})]
         if n_cont:
-            parts.append(f"{n_cont} with container {', '.join(sorted(x['conts']))}")
+            parts.append(f"{n_cont} with container {', '.join(sorted(x['conts']))}"
+                         + (f", {len(slips)} of them read as {', '.join(sorted(set().union(*(i['conts'] for i in slips))))} (one character off, same driver and day)" if slips else ""))
         if len(found) > n_cont:
             parts.append(f"{len(found) - n_cont} with driver {', '.join(tie_names[:3])}")
-        why = (f"{len(found)} purchase receipt{'s' if len(found) > 1 else ''} add up exactly ({'; '.join(parts)}), "
-               f"dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}).")
+        if rest:
+            why = (f"{len(found)} purchase receipt{'s' if len(found) > 1 else ''} ({'; '.join(parts)}) cover "
+                   f"{yen(x['target'] - rest)}, dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}). "
+                   f"No ticket for {yen(rest)} (e.g. ETC or a lost ticket): it is booked to the toll account.")
+        else:
+            why = (f"{len(found)} purchase receipt{'s' if len(found) > 1 else ''} add up exactly ({'; '.join(parts)}), "
+                   f"dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}).")
         if alts:
             why += " Other sets that fit as well: " + " | ".join(" + ".join(f"{i['move_name']} {i['rdate']}" for i in a) for a in alts[:3]) + "."
-        conf = "high" if n_cont == len(found) and not alts else "check"
+        conf = "high" if n_cont == len(found) and not alts and not rest and not slips else "check"
         if conf == "check":
             why += " Check before matching."
         sug = _mk(found, -x["target"], conf, why + " A payment is made for each receipt from this line.")
         sug["receipts"] = True
         sug["alts"] = alts
+        if rest:
+            acc = Counter(i["cost_account"] for i in found if i.get("cost_account")).most_common(1)
+            sug["rest"] = rest
+            sug["rest_account"] = list(acc[0][0]) if acc else None
+            if not acc:
+                sug["why"] += " The toll account is unknown: match it in Odoo."
+                continue
         out[best_line] = sug
     return out
 
 
-def pay_receipts_with_line(line_id: int, item_ids: list[int]) -> dict:
+def pay_receipts_with_line(line_id: int, item_ids: list[int], rest: float = 0, rest_account_id: int | None = None) -> dict:
     """Pay several purchase receipts from one cash/bank line: a payment for each one in that line's journal on the
     line's date, then the line is matched with all of those payments together."""
     o = odoo()
@@ -1485,8 +1586,13 @@ def pay_receipts_with_line(line_id: int, item_ids: list[int]) -> dict:
     items = o.read("account.move.line", item_ids, ["amount_residual", "reconciled", "move_id", "parent_state", "move_name"])
     if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
         raise ValueError("One of the receipts was already paid or changed in Odoo. Refresh the page.")
-    if abs(rnd(sum(i["amount_residual"] for i in items), 2) - rnd(st["amount"], 2)) >= 0.5:
-        raise ValueError("The receipts no longer add up to this line exactly. Refresh the page.")
+    rest = abs(float(rest or 0))
+    if rest and not rest_account_id:
+        raise ValueError("No account for the part without a ticket.")
+    if rest and rest > abs(st["amount"]) / 2:
+        raise ValueError("The part without a ticket is more than half of the line; match it in Odoo.")
+    if abs(rnd(sum(i["amount_residual"] for i in items) - rest, 2) - rnd(st["amount"], 2)) >= 0.5:
+        raise ValueError("The receipts no longer add up to this line. Refresh the page.")
     outs, made = [], []
     try:
         for i in items:
@@ -1496,11 +1602,12 @@ def pay_receipts_with_line(line_id: int, item_ids: list[int]) -> dict:
     except Exception as e:
         raise ValueError(f"Stopped after {len(made)} payment(s) ({', '.join(made) or 'none'}): {e}. "
                          "Those payments wait in Odoo and can be matched later.")
-    r = reconcile(line_id, outs, None)
+    r = reconcile(line_id, outs, None, rest={"account_id": rest_account_id, "amount": rest,
+                                              "label": f"No ticket for {yen(rest)}: {st['payment_ref'] or ''}"} if rest else None)
     mids = [i["move_id"][0] for i in items]
     store.ex(f"UPDATE documents SET paid_line=? WHERE odoo_id IN ({','.join('?' * len(mids))})", (line_id, *mids))
     store.log("receipts paid from one line", {"line": line_id, "text": st["payment_ref"], "receipts": [i["move_name"] for i in items],
-                                              "payments": made})
+                                              "payments": made, "no_ticket": rest or None})
     return {"reconciled": r["reconciled"], "n": len(items)}
 
 
