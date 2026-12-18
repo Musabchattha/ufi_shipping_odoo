@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, contacts, jpbank, repair, reread, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, finish, jpbank, repair, reread, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -286,6 +286,37 @@ def status_json():
 
 
 # -- documents -------------------------------------------------------------------
+# -- finish an upload: draft, post, payment and match in one press --------------------------------------
+@app.get("/finish", response_class=HTMLResponse)
+def finish_page(request: Request, file: int = 0):
+    rows, error = [], None
+    f = store.q1("SELECT * FROM files WHERE id=?", (file,)) if file else None
+    try:
+        rows = finish.plan(file or None)
+    except Exception as e:
+        error = str(e)
+    return render(request, "finish.html", rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES,
+                  reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
+
+
+@app.post("/finish")
+async def finish_do(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    picks = {}
+    for k in form.getlist("pick"):
+        if k.isdigit():
+            line = form.get(f"line_{k}") or ""
+            picks[int(k)] = int(line) if line.isdigit() else None
+    file = form.get("file") or ""
+    if not picks:
+        flash(request, "Nothing was ticked.", "warn")
+    else:
+        res = finish.run(picks)
+        bad = [r for r in res if "stopped" in r or "not paid" in r]
+        flash(request, " | ".join(res), "warn" if bad else "ok")
+    return RedirectResponse("/finish" + (f"?file={file}" if file.isdigit() else ""), 303)
+
+
 @app.get("/documents", response_class=HTMLResponse)
 def documents(request: Request, status: str = ""):
     sql = "SELECT d.*, f.filename FROM documents d JOIN files f ON f.id=d.file_id"

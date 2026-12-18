@@ -9,6 +9,7 @@
   <a href="/documents?status=needs_review" class="{{ 'on' if request.url.path.startswith('/documents') }}"><i class="ic">🧾</i>Bills &amp; invoices
     {% if counts.get('needs_review') %}<b class="pill red">{{ counts.needs_review }}</b>{% endif %}
     {% if counts.get('ready') or counts.get('draft') %}<b class="pill blue">{{ (counts.get('ready') or 0) + (counts.get('draft') or 0) }}</b>{% endif %}</a>
+  <a href="/finish" class="{{ 'on' if request.url.path.startswith('/finish') }}"><i class="ic">✔</i>Finish uploads</a>
   <a href="/statements" class="{{ 'on' if request.url.path.startswith('/statements') }}"><i class="ic">🏦</i>Bank &amp; cash
     {% if counts.statements_open %}<b class="pill red">{{ counts.statements_open }}</b>{% endif %}</a>
   <a href="/match" class="{{ 'on' if request.url.path.startswith('/match') }}"><i class="ic">⇄</i>Match bank &amp; cash</a>
