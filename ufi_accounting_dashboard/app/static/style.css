@@ -131,3 +131,4 @@ table.list tr:hover td{background-color:#f8fafd}table.list th{background:#f5f7fa
 .toast.warn{border-left-color:#d79b00}.toast.warn span:before{content:"! ";color:#d79b00}.toast.error{border-left-color:var(--red)}.toast.error span:before{content:"✗ ";color:var(--red)}
 .toast button{border:0;background:none;font-size:18px;line-height:1;color:var(--muted);cursor:pointer}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition:none!important}}
+.jp{font-size:.82em;margin-left:.25em}

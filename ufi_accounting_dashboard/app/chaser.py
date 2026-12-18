@@ -12,6 +12,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from . import bank, store
+from . import contacts
 from .core import odoo, ref_data, rnd
 
 COST_TYPES = {"expense", "expense_direct_cost", "expense_depreciation", "asset_prepayments"}
@@ -125,7 +126,7 @@ def to_xlsx(rows: list[dict], date_from: str, date_to: str) -> bytes:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="1557B0")
     for r in rows:
-        ws.append([r["date"], r["journal"], r["text"], r["amount"], r["partner"] or "", r["why"], r["asked"] or "", r["note"] or ""])
+        ws.append([r["date"], r["journal"], r["text"], r["amount"], contacts.plain(r["partner"] or ""), r["why"], r["asked"] or "", r["note"] or ""])
         ws.cell(ws.max_row, 4).number_format = "#,##0"
     ws.append([])
     ws.append(["Total", "", "", sum(r["amount"] for r in rows)])

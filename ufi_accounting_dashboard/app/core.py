@@ -34,6 +34,11 @@ def ref_data(force: bool = False) -> dict:
     data["partner_by_name"] = {p["name"]: p for p in data["partners"]}
     data["partner_by_id"] = {p["id"]: p for p in data["partners"]}
     _cache.update(at=time.time(), data=data)
+    try:
+        from .contacts import translate_in_background
+        translate_in_background([p["name"] for p in data["partners"]])
+    except Exception:
+        pass
     return data
 
 

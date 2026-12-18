@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block title %}Contact names{% endblock %}
+{% block body %}
+<div class="head"><h1>Contacts with Japanese names</h1>
+{% if n_missing and has_key %}<form method="post"><button class="btn" name="action" value="translate" data-busy="Translating {{ n_missing }} names…">Suggest English for {{ n_missing }} more</button></form>{% endif %}</div>
+<p class="muted">The dashboard already shows these contacts in English, with the Japanese beside it in small text. Odoo itself still has the Japanese names. Check the English below, correct any that are wrong, and press <b>Save English names</b> to keep them in the dashboard only. When you are happy, tick contacts and press <b>Rename ticked in Odoo</b>: Odoo gets the English name, the Japanese name is added to the contact's notes, and you can put it back below.</p>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% if not has_key %}<div class="flash warn">No OpenAI key in Settings, so English names are not suggested. You can type them yourself.</div>{% endif %}
+<form method="post">
+<table class="list">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)"></th><th>Name in Odoo now</th><th>Type</th><th>English name</th></tr>
+{% for r in rows %}
+<tr><td><input type="checkbox" name="pick" value="{{ r.id }}"></td>
+<td>{% if odoo_url %}<a href="{{ odoo_url.rstrip('/') }}/odoo/res.partner/{{ r.id }}" target="_blank">{{ r.name }}</a>{% else %}{{ r.name }}{% endif %}{% if r.parent_id %}<br><small class="muted">at {{ r.parent_id|en }}</small>{% endif %}</td>
+<td class="small">{{ r.kind }}</td>
+<td><input type="hidden" name="old_{{ r.id }}" value="{{ r.name }}"><input name="en_{{ r.id }}" value="{{ r.english }}" placeholder="Type the English name" style="min-width:320px"></td></tr>
+{% else %}<tr><td colspan="4" class="muted">No contact in Odoo has a Japanese name.</td></tr>{% endfor %}
+</table>
+{% if rows %}<div class="bar sticky"><button class="btn" name="action" value="save" data-busy="Saving…">Save English names</button>
+<button class="btn primary" name="action" value="rename" data-need="input[name=pick]" data-confirm="Odoo gets the English name for each ticked contact. The Japanese name is added to the contact's notes and can be put back from this page." data-title="Rename ticked contacts in Odoo?" data-ok="Rename in Odoo" data-busy="Renaming in Odoo…">Rename ticked in Odoo</button></div>{% endif %}
+</form>
+{% if done %}<h2>Renamed in Odoo</h2>
+<table class="list"><tr><th>When</th><th>Japanese name</th><th>English name</th><th></th></tr>
+{% for d in done %}<tr><td class="small nowrap">{{ d.at }}</td><td>{{ d.old_name }}</td><td>{{ d.new_name }}</td>
+<td>{% if d.undone %}<span class="tag">put back</span>{% else %}<form method="post" style="display:inline"><input type="hidden" name="rename_id" value="{{ d.id }}"><button class="btn ghost small" name="action" value="undo" data-confirm="Odoo gets the Japanese name {{ d.old_name }} back." data-title="Put the Japanese name back?" data-busy="Putting back…">Put Japanese name back</button></form>{% endif %}</td></tr>{% endfor %}
+</table>{% endif %}
+{% endblock %}

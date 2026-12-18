@@ -6,7 +6,7 @@
 <form method="post" class="card">
 <div class="row">
 <label class="grow">Contact in Odoo<select name="partner_id"><option value="">— pick —</option>
-{% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if lg.partner_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
+{% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if lg.partner_id == p.id }}>{{ p.name|en_plain }}</option>{% endfor %}</select></label>
 <label>Side<select name="side"><option value="customer" {{ 'selected' if lg.side=='customer' }}>Customer (owes UFI)</option><option value="vendor" {{ 'selected' if lg.side=='vendor' }}>Supplier (UFI owes)</option></select></label>
 <label>From<input type="date" name="period_start" value="{{ lg.period_start or '' }}"></label>
 <label>To<input type="date" name="period_end" value="{{ lg.period_end or '' }}"></label>

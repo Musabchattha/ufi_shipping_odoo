@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, jpbank, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, jpbank, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -27,6 +27,8 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, max_body_size=400
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 tpl = Jinja2Templates(directory=os.path.join(HERE, "templates"))
 tpl.env.filters["yen"] = yen
+tpl.env.filters["en"] = contacts.show
+tpl.env.filters["en_plain"] = contacts.plain
 tpl.env.globals.update(DOC_TYPES=bills.DOC_TYPES, STATUS=bills.STATUS_LABELS)
 
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
@@ -285,7 +287,7 @@ def documents(request: Request, status: str = ""):
         r["d"] = store.jload(r["data"], {})
         r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
         r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
-        r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_printed_name")
+        r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_english") or r["d"].get("partner_printed_name")
     return render(request, "documents.html", rows=rows, status=status)
 
 
@@ -773,6 +775,55 @@ async def chaser_save(request: Request):
             flash(request, f"{len(ids)} payment(s) marked as {'asked' if act == 'asked' else 'not asked yet'}.")
     chaser.save_notes({k: v for k, v in notes.items() if k not in ids or act == "save"})
     return RedirectResponse("/chaser?" + (form.get("qs") or ""), 303)
+
+
+@app.get("/contacts", response_class=HTMLResponse)
+def contacts_page(request: Request):
+    from .core import odoo
+    rows, error = [], None
+    try:
+        rows = contacts.japanese_contacts(odoo())
+    except Exception as e:
+        error = str(e)
+    return render(request, "contacts.html", rows=rows, error=error, done=contacts.renamed(),
+                  n_missing=sum(1 for r in rows if not r["english"]), has_key=bool(store.get_setting("openai_api_key")),
+                  odoo_url=store.get_setting("odoo_url", ""))
+
+
+@app.post("/contacts")
+async def contacts_save(request: Request):
+    from .core import odoo
+    form = await request.form(max_fields=50000)
+    ids = [int(x) for x in form.getlist("pick") if x.isdigit()]
+    names = {int(k[3:]): (v or "").strip() for k, v in form.items() if k.startswith("en_") and k[3:].isdigit()}
+    olds = {int(k[4:]): v for k, v in form.items() if k.startswith("old_") and k[4:].isdigit()}
+    act = form.get("action")
+    try:
+        if act == "translate":
+            rows = contacts.japanese_contacts(odoo())
+            got = contacts.translate_names([r["name"] for r in rows if not r["english"]])
+            flash(request, f"English suggested for {len(got)} contact(s). Check them before renaming anything in Odoo.")
+        elif act == "undo":
+            old = contacts.undo(odoo(), int(form.get("rename_id") or 0))
+            clear_cache()
+            flash(request, f"Name put back to {old}.")
+        else:
+            for pid, eng in names.items():      # remember every English name typed, renamed or not
+                if eng and olds.get(pid) and eng != contacts.english(olds[pid]):
+                    contacts.remember(olds[pid], eng, "you")
+            if act == "rename":
+                if not ids:
+                    flash(request, "Tick at least one contact first.", "warn")
+                else:
+                    n, problems = contacts.rename(odoo(), {i: names.get(i, "") for i in ids})
+                    clear_cache()
+                    flash(request, f"{n} contact(s) renamed to English in Odoo. The Japanese name is in each contact's notes."
+                          + (" " + " ".join(problems) if problems else ""), "warn" if problems else "ok")
+            else:
+                flash(request, "English names saved. The dashboard shows them now; Odoo is unchanged.")
+    except Exception as e:
+        flash(request, f"Could not finish: {e}", "error")
+    return RedirectResponse("/contacts", 303)
 
 
 @app.get("/chaser/excel")

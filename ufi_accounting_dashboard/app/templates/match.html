@@ -21,10 +21,10 @@ Every match is checked again in Odoo just before it is saved.</p>
 {% if s %}<input type="hidden" name="items_{{ l.id }}" value="{{ s['items']|map(attribute='id')|join(',') }}">{% if s.parts %}<input type="hidden" name="parts_{{ l.id }}" value="{% for k, v in s.parts.items() %}{{ k }}:{{ v }}{{ ',' if not loop.last }}{% endfor %}">{% endif %}
 {% set p = s['items'][0].partner_id %}{% if p %}<input type="hidden" name="pid_{{ l.id }}" value="{{ p[0] }}"><input type="hidden" name="pname_{{ l.id }}" value="{{ p[1] }}">{% endif %}{% endif %}</td>
 <td class="nowrap">{{ l.date }}</td>
-<td>{{ l.payment_ref }}{% if r.partner_hint %}<br><small class="muted">= {{ r.partner_hint }}</small>{% endif %}</td>
+<td>{{ l.payment_ref }}{% if r.partner_hint %}<br><small class="muted">= {{ r.partner_hint|en }}</small>{% endif %}</td>
 <td class="num {{ 'in' if l.amount > 0 else 'out' }}">{{ l.amount|yen }}</td>
 {% if s %}
-<td>{% for i in s['items'] %}<div>{{ i.move_name }}{% if i.ref %} <small class="muted">({{ i.ref }})</small>{% endif %} · {{ i.partner_id[1] if i.partner_id else '' }}</div>{% endfor %}</td>
+<td>{% for i in s['items'] %}<div>{{ i.move_name }}{% if i.ref %} <small class="muted">({{ i.ref }})</small>{% endif %} · {{ i.partner_id|en if i.partner_id else '' }}</div>{% endfor %}</td>
 <td class="num">{% for i in s['items'] %}<div>{{ i.amount_residual|yen }}{% if s.parts and i.id in s.parts %}<br><small class="tag yellow">pays {{ s.parts[i.id]|yen }} now</small>{% endif %}</div>{% endfor %}</td>
 <td class="num">{{ s.difference|yen if s.difference else '' }}</td>
 <td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence=='medium' else 'red' }}">{{ s.confidence }}</span> <small>{{ s.why }}</small></td>
@@ -39,7 +39,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 <select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
 {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>
 {% if r.learned and r.learned.account_id %}<small class="learned">↺ Booked like {{ r.learned.examples }} earlier line(s) in Odoo such as “{{ r.learned.sample }}” ({{ r.learned.date }}) → {{ r.learned.account }}</small>{% endif %}
-{% if r.candidates %}<details><summary>Open items of {{ r.partner_hint }}</summary>
+{% if r.candidates %}<details><summary>Open items of {{ r.partner_hint|en }}</summary>
 {% for i in r.candidates %}<div class="small">{{ i.move_name }} · {{ i.date }} · {{ i.amount_residual|yen }}</div>{% endfor %}</details>{% endif %}
 <small class="muted">For fees, interest or transfers pick an account. For a customer or vendor payment, put the invoice in Odoo first.</small></td>
 {% endif %}</tr>

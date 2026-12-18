@@ -7,7 +7,7 @@
 {% for r in rows %}
 <tr><td><a href="/ledgers/{{ r.id }}">{{ r.id }}</a></td><td>{{ r.filename }}</td><td>{{ r.d.sheet or '' }}</td>
 <td><a href="/ledgers/{{ r.id }}">{{ r.d.party_printed_name or '—' }}</a></td>
-<td>{% if r.partner %}{{ r.partner }}{% else %}<span class="tag red">pick contact</span>{% endif %}</td>
+<td>{% if r.partner %}{{ r.partner|en }}{% else %}<span class="tag red">pick contact</span>{% endif %}</td>
 <td>{{ r.d.side }}</td><td class="nowrap">{{ r.d.period_start or '' }} → {{ r.d.period_end or '' }}</td>
 <td class="num">{{ r.d.lines|length }}</td><td class="num">{{ r.d.closing_balance|yen }}</td></tr>
 {% else %}<tr><td colspan="9" class="muted">No ledgers yet.</td></tr>{% endfor %}

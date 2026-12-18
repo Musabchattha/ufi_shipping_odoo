@@ -24,7 +24,7 @@
       <label>Type<select name="doc_type">{% for k, v in DOC_TYPES.items() %}<option value="{{ k }}" {{ 'selected' if d.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
       <label class="grow">Contact in Odoo {% if d.partner_printed_name %}<small class="muted">(printed: {{ d.partner_printed_name }})</small>{% endif %}
         <select name="partner_id" class="searchable"><option value="">— none —</option>
-        {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
+        {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name|en_plain }}</option>{% endfor %}</select></label>
     </div>
     {% if d.doc_type == 'in_receipt' and not d.partner_id %}<p class="small muted">Purchase receipt: no vendor in Odoo. Reference in Odoo: <b>{{ receipt_ref(d) }}</b></p>
     {% elif not d.partner_id and (d.partner_english or d.partner_printed_name) %}

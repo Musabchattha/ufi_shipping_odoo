@@ -19,7 +19,7 @@
 {% for r in rows %}
 <tr><td><input type="checkbox" name="pick" value="{{ r.id }}"></td><td class="nowrap">{{ r.date }}</td><td>{{ r.journal }}</td>
 <td>{% if odoo_url %}<a href="{{ odoo_url.rstrip('/') }}/odoo/account.move/{{ r.move_id }}" target="_blank">{{ r.text }}</a>{% else %}{{ r.text }}{% endif %}</td>
-<td class="num">{{ r.amount|yen }}</td><td>{{ r.partner or '' }}</td>
+<td class="num">{{ r.amount|yen }}</td><td>{{ (r.partner or '')|en }}</td>
 <td><span class="tag {{ 'red' if 'Not matched' in r.why else 'yellow' }}">{{ r.why }}</span></td>
 <td class="small nowrap">{{ r.asked or '' }}</td><td><input name="note_{{ r.id }}" value="{{ r.note or '' }}" placeholder="e.g. asked Kenji by email"></td></tr>
 {% else %}<tr><td colspan="9" class="muted">Nothing missing in this period. Every payment has its bill.</td></tr>{% endfor %}

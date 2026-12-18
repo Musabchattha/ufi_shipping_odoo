@@ -15,7 +15,7 @@
 <td><input type="checkbox" class="pick" name="ids" value="{{ r.id }}"></td>
 <td><a href="/documents/{{ r.id }}">{{ r.id }}</a></td>
 <td>{{ DOC_TYPES.get(r.d.doc_type, r.d.doc_type) }}</td>
-<td><a href="/documents/{{ r.id }}">{{ r.partner or (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a></td>
+<td><a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a></td>
 <td>{{ r.d.ref or '' }}</td><td class="nowrap">{{ r.d.invoice_date or '' }}</td>
 <td class="num">{{ r.d.printed_total|yen }}</td>
 <td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}

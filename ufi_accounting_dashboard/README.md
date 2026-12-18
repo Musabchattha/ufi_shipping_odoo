@@ -181,3 +181,6 @@ Python 3.13, FastAPI, SQLite, no other services. Odoo is reached with the JSON-2
 bearer API key). OpenAI is reached with the Responses API with strict JSON schemas (`app/ai.py`); the model is set in
 Settings. Bank matching replaces the statement line's suspense line with receivable/payable lines and reconciles
 them (`app/bank.py: reconcile`), which is what Odoo's own reconcile screen does.
+
+## Contact names in English
+Contacts with Japanese names in Odoo are shown in English everywhere in the dashboard, with the Japanese in small text beside it (drop-downs show "English (Japanese)"). English names come from the AI once and are remembered; correct them on the **Contact names** page. That page can also rename ticked contacts in Odoo itself: Odoo gets the English name, the Japanese name is added to the contact's notes, and "Put Japanese name back" undoes it. Nothing changes in Odoo until you press Rename.

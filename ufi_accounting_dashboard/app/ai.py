@@ -269,6 +269,24 @@ def translate(api_key, model, texts: list[str]) -> dict:
     return {i["text"]: i["english"] for i in out.get("items", [])}
 
 
+def translate_names(api_key, model, names: list[str]) -> dict:
+    """English names for Japanese company and person names (Odoo contacts), copied back with the exact input."""
+    system = (
+        "You give the English name of Japanese companies and people, as it would appear on an English invoice or "
+        "business card. If the company has a well-known English name, use it (トヨタ自動車株式会社 = Toyota Motor "
+        "Corporation). Otherwise romanise in Hepburn with normal capitals and translate the legal form: 株式会社 / "
+        "（株） / カ） = Co., Ltd.; 有限会社 / （有） = Ltd.; 合同会社 = LLC; 一般社団法人 = General Incorporated "
+        "Association; written after the name. Translate plain words that describe the business (運輸 = Transport, "
+        "自動車 = Motors, 商事 = Trading, 工業 = Industries, 整備 = Service) and branch words (支店 = branch, 営業所 = "
+        "office). People: family name last in English (大塚 拓海 = Takumi Otsuka). Keep any Latin letters or numbers "
+        "already in the name. Never invent a different name. Return one item per input line, with 'text' copied "
+        "exactly as given."
+    )
+    content = [{"type": "input_text", "text": "\n".join(names)}]
+    out = _call(api_key, model, system, content, TRANSLATE_SCHEMA, "names")
+    return {i["text"]: i["english"] for i in out.get("items", [])}
+
+
 def guess_partners(api_key, model, texts: list[str], partners: list[str]) -> dict:
     system = (
         "Japanese bank statement descriptions show the payer or payee name, often in half-width katakana "
