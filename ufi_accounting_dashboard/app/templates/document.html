@@ -26,7 +26,8 @@
         <select name="partner_id" class="searchable"><option value="">— none —</option>
         {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
     </div>
-    {% if not d.partner_id and (d.partner_english or d.partner_printed_name) %}
+    {% if d.doc_type == 'in_receipt' and not d.partner_id %}<p class="small muted">Purchase receipt: no vendor in Odoo. Reference in Odoo: <b>{{ receipt_ref(d) }}</b></p>
+    {% elif not d.partner_id and (d.partner_english or d.partner_printed_name) %}
     <div class="row tight newpartner"><span class="muted small">Not in Odoo yet?</span>
       <input name="new_partner_name" value="{{ d.partner_english or d.partner_printed_name }}" style="max-width:320px" title="Name in English for Odoo">
       <button name="action" value="new_partner" class="btn small" data-busy="Creating the contact in Odoo…">Create this contact in Odoo</button></div>{% endif %}
@@ -83,7 +84,15 @@
         <td><form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match this bank line with {{ doc.odoo_name }}? The bill will show as paid in Odoo." data-title="Pay from bank line" data-ok="Match and pay" data-busy="Matching in Odoo…">
           <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Pay with this line</button></form></td></tr>{% endfor %}
       </table>
-    {% else %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount yet. Upload the statement or cash book that holds the payment, then come back, or use <a href="/match">Match bank &amp; cash</a>.</p>{% endif %}
+    {% endif %}
+    {% if pay.open_item %}
+      {% if not pay.candidates %}<p class="muted small">No unmatched bank or cash line in Odoo has this amount{{ ' within the dates' }}. If the bank statement or cash book with this payment is not uploaded yet, upload it and come back. Otherwise say where it was paid from:</p>
+      {% else %}<p class="muted small">None of these? Say where it was paid from:</p>{% endif %}
+      <form method="post" action="/documents/{{ doc.id }}/pay" class="row tight" data-confirm="Add this payment as a new line in the chosen bank or cash journal and match it? If you later upload the statement or cash book that holds it, that line is found in Odoo and left out." data-title="Record the payment" data-ok="Record and match" data-busy="Recording the payment in Odoo…">
+        <select name="record_journal" style="max-width:220px">{% for j in rd.bank_journals %}<option value="{{ j.id }}" {{ 'selected' if j.type == 'cash' and d.doc_type == 'in_receipt' }}>Paid from {{ j.name }}</option>{% endfor %}</select>
+        <input type="date" name="record_date" value="{{ d.invoice_date or '' }}" style="max-width:160px" title="Date it was paid">
+        <button class="btn small">Record payment</button></form>
+    {% endif %}
   </div>
   {% endif %}
   </div>

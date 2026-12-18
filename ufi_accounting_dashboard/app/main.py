@@ -101,6 +101,7 @@ def render(request: Request, name: str, **ctx):
     ctx["csrf"] = request.session.get("csrf", "")
     ctx["request"] = request
     ctx["counts"] = counts()
+    ctx["receipt_ref"] = bills.receipt_ref
     return tpl.TemplateResponse(request, name, ctx)
 
 
@@ -383,7 +384,14 @@ async def document_action(request: Request, doc_id: int):
             else:
                 bills.create_draft(doc_id)
             bills.post(doc_id)
-            flash(request, "Posted in Odoo.")
+            paid = ""
+            try:
+                paid = bank.auto_pay_receipt(doc_id)
+            except Exception as e:
+                paid = f" It could not be paid by itself: {e}"
+            flash(request, "Posted in Odoo." + paid, "ok" if not paid or paid.startswith(" Paid") else "warn")
+            if paid:
+                return RedirectResponse(f"/documents/{doc_id}", 303)
             try:
                 if bank.lines_for_document(store.q1("SELECT odoo_id FROM documents WHERE id=?", (doc_id,))["odoo_id"])["candidates"]:
                     flash(request, "Posted in Odoo. A bank or cash line that looks like its payment is shown below: press “Pay with this line” to match it.")
@@ -419,23 +427,16 @@ async def document_action(request: Request, doc_id: int):
 @app.post("/documents/{doc_id}/pay")
 async def document_pay(request: Request, doc_id: int):
     form = await request.form(max_fields=50000, max_files=300)
-    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
     line_id = form.get("line_id") or ""
     try:
-        info = bank.lines_for_document(doc["odoo_id"])
-        if not info["open_item"]:
-            raise ValueError("This entry is already paid in Odoo.")
-        cand = [c for c in info["candidates"] if str(c["id"]) == line_id]
-        if not cand:
-            raise ValueError("That bank line is no longer available. Refresh the page.")
-        rd = ref_data()
-        fee = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
-        r = bank.reconcile(int(line_id), [info["open_item"]["id"]], fee["id"] if fee else None)
-        c = cand[0]
-        if c["payment_ref"] and info["move"]["partner_id"]:
-            bank.remember_alias(c["payment_ref"], info["move"]["partner_id"][0], info["move"]["partner_id"][1])
-        store.ex("UPDATE documents SET paid_line=? WHERE id=?", (int(line_id), doc_id))
-        flash(request, "Paid: matched with the bank line " + (c["payment_ref"] or "") + f" of {c['date']}."
+        if form.get("record_journal"):
+            r = bank.record_payment(doc_id, int(form.get("record_journal")), (form.get("record_date") or "").strip() or None)
+        else:
+            if not line_id.isdigit():
+                raise ValueError("Pick a bank or cash line.")
+            r = bank.pay_document(doc_id, int(line_id))
+        c = r["line"]
+        flash(request, f"Paid from {c['journal_id'][1]}: matched with “{c['payment_ref'] or ''}” of {c['date']}."
               + (f" Difference {yen(abs(r['difference']))} booked to the bank fee account." if abs(r["difference"]) >= 0.5 else ""))
     except Exception as e:
         flash(request, str(e), "error")
@@ -447,7 +448,7 @@ async def documents_bulk(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     ids = [int(i) for i in form.getlist("ids") if i.isdigit()]
     act = form.get("action")
-    done, failed = 0, []
+    done, failed, paid_n = 0, [], 0
     for i in ids:
         try:
             doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
@@ -457,12 +458,20 @@ async def documents_bulk(request: Request):
                 if not doc["odoo_id"]:
                     bills.create_draft(i)
                 bills.post(i)
+                try:
+                    if bank.auto_pay_receipt(i).startswith(" Paid"):
+                        paid_n += 1
+                except Exception as e:
+                    failed.append(f"#{i} posted but not paid: {e}")
+            elif act in ("as_receipt", "as_bill"):
+                bills.set_type(i, "in_receipt" if act == "as_receipt" else "in_invoice")
             elif act == "recheck":
                 bills.recheck(i)
             done += 1
         except Exception as e:
             failed.append(f"#{i}: {e}")
-    flash(request, f"{done} done." + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
+    flash(request, f"{done} done." + (f" {paid_n} receipt(s) paid from their bank/cash line." if paid_n else "")
+          + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
     return RedirectResponse(form.get("back") or "/documents", 303)
 
 

@@ -74,7 +74,9 @@ def process_file(file_id: int) -> None:
 def normalise(raw: dict, rd: dict) -> dict:
     """Turn the AI answer into the form the review screen edits, with Odoo ids."""
     partner = rd["partner_by_name"].get(raw.get("partner_match") or "")
-    if not partner and raw.get("partner_printed_name"):  # a contact you picked before for the same printed name
+    if raw.get("doc_type") == "in_receipt":
+        partner = None  # purchase receipts have no vendor in Odoo; the shop name goes into the reference
+    elif not partner and raw.get("partner_printed_name"):  # a contact you picked before for the same printed name
         row = store.q1("SELECT partner_id FROM aliases WHERE text=?", (_norm(raw["partner_printed_name"]),))
         partner = rd["partner_by_id"].get(row["partner_id"]) if row else None
     lines = []
@@ -387,6 +389,37 @@ def can_post(doc: dict) -> tuple[bool, str]:
 
 
 # -- Odoo ------------------------------------------------------------------
+def receipt_ref(d: dict) -> str:
+    """Odoo reference: the printed number; for a purchase receipt with no vendor, the shop name in front of it."""
+    ref = (d.get("ref") or "").strip()
+    if d.get("doc_type") == "in_receipt" and not d.get("partner_id"):
+        shop = (d.get("partner_english") or d.get("partner_printed_name") or "").strip()
+        if shop and shop.lower() not in ref.lower():
+            return f"{shop} {ref}".strip()
+    return ref
+
+
+def set_type(doc_id: int, doc_type: str) -> str:
+    """Re-sort a document as a vendor bill or a purchase receipt (no vendor), also on its Odoo draft."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    if doc["status"] == "posted":
+        raise ValueError("already posted in Odoo")
+    d = store.jload(doc["data"])
+    d["doc_type"] = doc_type
+    if doc_type == "in_receipt":
+        d["partner_id"] = None
+    elif not d.get("partner_id") and d.get("partner_printed_name"):
+        row = store.q1("SELECT partner_id FROM aliases WHERE text=?", (_norm(d["partner_printed_name"]),))
+        d["partner_id"] = row["partner_id"] if row else None
+    store.ex("UPDATE documents SET data=?, updated_at=? WHERE id=?", (store.jdump(d), store.now(), doc_id))
+    if doc["odoo_id"]:
+        update_draft(doc_id)  # same Odoo draft, new type and contact; nothing is deleted
+    else:
+        recheck(doc_id)
+    return "receipt" if doc_type == "in_receipt" else "bill"
+
+
+
 def create_partner(doc_id: int, name: str = "") -> tuple[int, str]:
     """A vendor that is not in Odoo yet: create it with the English name (the printed name goes in its notes)."""
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
@@ -420,7 +453,7 @@ def move_vals(d: dict) -> dict:
         "move_type": d["doc_type"],
         "invoice_date": d["invoice_date"],
         "date": d.get("date") or d["invoice_date"],
-        "ref": d.get("ref") or False,
+        "ref": receipt_ref(d) or False,
         "partner_id": d.get("partner_id") or False,
         "invoice_line_ids": [[0, 0, {
             "name": jpbank.odoo_text(l.get("english") or "", l["description"] or "", "bill_text") or "/",

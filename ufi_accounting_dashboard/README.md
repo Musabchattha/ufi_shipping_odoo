@@ -38,6 +38,17 @@ so it works the same on the test copy and on the live Odoo.
 - Settings → Bill line text in Odoo: English | Japanese (default), English only, or Japanese only.
 - The original PDF is attached to the bill in Odoo, named date_contact_number.pdf.
 
+## Vendor bills and purchase receipts
+- Vendor bills (請求書 from a company) are entered with the vendor. Purchase receipts (shop, petrol, parking, toll,
+  restaurant receipts, already paid) are entered with no vendor; the shop name goes in front of the receipt number
+  in Odoo's reference. Wrongly sorted ones: tick them on Bills & invoices and press "Make ticked purchase receipts"
+  or "Make ticked vendor bills"; their Odoo drafts are changed in place, nothing is deleted.
+- Paying: the payment is created first (Odoo's Register Payment) in the bank or cash journal, then matched with the
+  statement or cash book line. When a receipt is posted and exactly one bank/cash line fits (same amount within
+  7 days, and the shop named or no other line with that amount), this happens by itself and says whether it was
+  bank or cash. Otherwise pick the line, or choose "Paid from Cash/Bank" to create the payment now; it is offered
+  on the Match page when the statement or cash book line arrives.
+
 ## Customer receipts and part payments
 - Money received is matched to the customer's open invoices by name and amount: one invoice, two to four invoices
   that add up, or the oldest invoices first. When the money is less than what is open, the oldest invoices are paid

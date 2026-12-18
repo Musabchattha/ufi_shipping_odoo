@@ -489,12 +489,26 @@ def open_bank_lines(journal_id: int) -> list[dict]:
 
 
 def open_items() -> list[dict]:
-    return odoo().search_read("account.move.line", [
+    """Open invoices/bills, plus payments made already that still wait for their bank/cash line."""
+    o = odoo()
+    fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"]
+    items = o.search_read("account.move.line", [
         ["parent_state", "=", "posted"], ["reconciled", "=", False], ["amount_residual", "!=", 0],
         ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]],
         ["account_id.reconcile", "=", True],
-    ], ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"],
-        order="date,id")
+    ], fields, order="date,id")
+    try:
+        pays = o.search_read("account.move.line", [
+            ["parent_state", "=", "posted"], ["reconciled", "=", False], ["amount_residual", "!=", 0],
+            ["move_id.origin_payment_id", "!=", False], ["account_id.reconcile", "=", True],
+            ["account_id.account_type", "not in", ["asset_receivable", "liability_payable"]],
+        ], fields, order="date,id")
+        for p in pays:
+            p["is_payment"] = True
+        items += pays
+    except Exception as e:
+        store.log("payment lines not loaded", str(e))
+    return items
 
 
 def partner_hints(texts: list[str], partners: dict[int, str], history: list[dict] | None = None) -> dict:
@@ -818,13 +832,26 @@ def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> 
 def lines_for_document(move_id: int) -> dict:
     """Unmatched bank/cash lines that could be the payment of this posted bill or invoice."""
     o = odoo()
-    mv = o.read("account.move", [move_id], ["state", "payment_state", "amount_residual", "move_type", "partner_id", "invoice_date", "ref", "name"])[0]
-    out = {"move": mv, "candidates": [], "open_item": None}
-    if mv["state"] != "posted" or mv["payment_state"] in ("paid", "in_payment", "reversed") or not mv["amount_residual"]:
+    mv = o.read("account.move", [move_id], ["state", "payment_state", "amount_residual", "move_type", "partner_id", "invoice_date", "ref",
+                                            "name", "matched_payment_ids"])[0]
+    out = {"move": mv, "candidates": [], "open_item": None, "mode": "bill", "payments": []}
+    if mv["state"] != "posted" or mv["payment_state"] == "reversed":
         return out
-    items = o.search_read("account.move.line", [["move_id", "=", move_id], ["reconciled", "=", False],
-                                                 ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]]],
-                          ["id", "amount_residual"])
+    items = []
+    if mv["amount_residual"] and mv["payment_state"] not in ("paid", "in_payment"):
+        items = o.search_read("account.move.line", [["move_id", "=", move_id], ["reconciled", "=", False],
+                                                     ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]]],
+                              ["id", "amount_residual"])
+    if not items and mv.get("matched_payment_ids"):
+        # paid by a payment that is not matched to its bank/cash line yet: offer the lines for the payment
+        pays = o.read("account.payment", mv["matched_payment_ids"], ["name", "journal_id", "date", "move_id"])
+        out["payments"] = pays
+        pmoves = [p["move_id"][0] for p in pays if p["move_id"]]
+        if pmoves:
+            items = o.search_read("account.move.line", [["move_id", "in", pmoves], ["reconciled", "=", False], ["account_id.reconcile", "=", True],
+                                                         ["account_id.account_type", "not in", ["asset_receivable", "liability_payable"]],
+                                                         ["amount_residual", "!=", 0]], ["id", "amount_residual", "move_id"])
+            out["mode"] = "payment"
     if not items:
         return out
     out["open_item"] = items[0]
@@ -1115,3 +1142,94 @@ def fill_gap(journal_id: int, key: str, name: str = "Statement") -> dict:
         res["next_valid"] = bool(nxt and nxt[0]["is_valid"])
     store.log("statement gap grouped", {"journal": journal_id, **res})
     return res
+
+
+# -- purchase receipts: paid already, settle them from the bank or cash book ----------------------
+def clear_payment(info: dict) -> dict | None:
+    """The one bank/cash line that is clearly this receipt's payment: exact amount, within 7 days, and either the
+    contact is named in the line or no other line has that amount in the window."""
+    exact = [c for c in info.get("candidates", []) if abs(c["difference"]) < 0.5 and -7 <= c["days"] <= 7]
+    named = [c for c in exact if c["same_partner"]]
+    if len(named) == 1:
+        return named[0]
+    if len(exact) == 1 and not named:
+        return exact[0]
+    return None
+
+
+def pay_document(doc_id: int, line_id: int) -> dict:
+    """Match a posted bill/receipt with one bank or cash line (a bank fee difference goes to the fee account)."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    info = lines_for_document(doc["odoo_id"])
+    if not info["open_item"]:
+        raise ValueError("This entry is already paid in Odoo.")
+    cand = [c for c in info["candidates"] if c["id"] == line_id]
+    if not cand:
+        raise ValueError("That bank line is no longer available. Refresh the page.")
+    rd = ref_data()
+    fee = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+    c = cand[0]
+    item = info["open_item"]["id"]
+    if info["mode"] == "bill":
+        # the payment first (in the journal of that line, on its date), then the line is matched with the payment
+        item = create_payment(doc["odoo_id"], c["journal_id"][0], c["date"])["item"]
+    r = reconcile(line_id, [item], fee["id"] if fee else None)
+    if c["payment_ref"] and info["move"]["partner_id"]:
+        remember_alias(c["payment_ref"], info["move"]["partner_id"][0], info["move"]["partner_id"][1])
+    store.ex("UPDATE documents SET paid_line=? WHERE id=?", (line_id, doc_id))
+    return {"line": c, "difference": r["difference"]}
+
+
+def create_payment(move_id: int, journal_id: int, pay_date: str | None = None) -> dict:
+    """Register the payment of a posted bill/receipt in a bank or cash journal (Odoo's Register Payment).
+    Returns the payment and its open line on the outstanding account, which the bank/cash line is matched with."""
+    o = odoo()
+    ctx = {"active_model": "account.move", "active_ids": [move_id]}
+    vals = {"journal_id": journal_id}
+    if pay_date:
+        vals["payment_date"] = pay_date
+    wid = o.call("account.payment.register", "create", vals_list=[vals], context=ctx)
+    o.call("account.payment.register", "action_create_payments", ids=wid, context=ctx)
+    mv = o.read("account.move", [move_id], ["matched_payment_ids", "name"])[0]
+    pays = o.read("account.payment", mv["matched_payment_ids"], ["name", "journal_id", "move_id", "date"]) if mv["matched_payment_ids"] else []
+    pay = next((p for p in sorted(pays, key=lambda p: -p["id"]) if p["journal_id"][0] == journal_id), None)
+    if not pay or not pay["move_id"]:
+        raise ValueError("Odoo made the payment without an entry; match it in Odoo's bank reconciliation.")
+    item = o.search_read("account.move.line", [["move_id", "=", pay["move_id"][0]], ["reconciled", "=", False], ["account_id.reconcile", "=", True],
+                                                ["account_id.account_type", "not in", ["asset_receivable", "liability_payable"]]], ["id"])
+    if not item:
+        raise ValueError(f"Payment {pay['name']} has no open line to match with the bank/cash line.")
+    store.log("payment created", {"move": mv["name"], "payment": pay["name"], "journal": pay["journal_id"][1], "date": pay["date"]})
+    return {"payment": pay, "item": item[0]["id"]}
+
+
+def auto_pay_receipt(doc_id: int) -> str:
+    """After a purchase receipt is posted: settle it with its bank/cash line when one clearly fits.
+    Returns a sentence for the user."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    d = store.jload(doc["data"], {})
+    if d.get("doc_type") != "in_receipt" or not doc["odoo_id"] or store.get_setting("auto_pay_receipts", "1") != "1":
+        return ""
+    info = lines_for_document(doc["odoo_id"])
+    if not info["open_item"]:
+        return ""
+    c = clear_payment(info)
+    if not c:
+        n = len(info["candidates"])
+        return (f" {n} bank/cash line(s) could be its payment: pick one on the receipt." if n else
+                " No bank or cash line has this amount yet: say on the receipt whether it was paid in cash or from the bank.")
+    pay_document(doc_id, c["id"])
+    return f" Paid from {c['journal_id'][1]}: matched with “{c['payment_ref']}” of {c['date']}."
+
+
+def record_payment(doc_id: int, journal_id: int, pay_date: str | None = None) -> dict:
+    """No bank/cash line for it yet: create the payment now in the chosen journal. It waits on Odoo's outstanding
+    account and is matched when the statement or cash book line arrives (the Match page offers it)."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    rd = ref_data()
+    if journal_id not in {j["id"] for j in rd["bank_journals"]}:
+        raise ValueError("Pick a bank or cash journal.")
+    info = lines_for_document(doc["odoo_id"])
+    if not info["open_item"] or info["mode"] != "bill":
+        raise ValueError("This entry already has its payment in Odoo.")
+    return create_payment(doc["odoo_id"], journal_id, pay_date)
