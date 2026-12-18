@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, contacts, jpbank, repair, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, jpbank, repair, reread, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -292,7 +292,10 @@ def documents(request: Request, status: str = ""):
     if status:
         sql += " WHERE d.status=?"
         args = (status,)
-    rows = store.q(sql + " ORDER BY d.id DESC LIMIT 500", args)
+    qp = request.query_params
+    f = {k: (qp.get(k) or "").strip() for k in ("q", "spent_by", "doc_type", "date_from", "date_to")}
+    filtering = any(f.values())
+    rows = store.q(sql + f" ORDER BY d.id DESC LIMIT {5000 if filtering else 500}", args)
     try:
         rd = ref_data()
     except Exception:
@@ -303,11 +306,38 @@ def documents(request: Request, status: str = ""):
         r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
         r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_english") or r["d"].get("partner_printed_name")
         r["no_vendor"] = bills.no_vendor(r, r["d"])
+    people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
+    if filtering:
+        rows = [r for r in rows if _doc_matches(r, f)]
     n_novendor = sum(1 for r in rows if r["no_vendor"])
     if request.query_params.get("novendor"):
         rows = [r for r in rows if r["no_vendor"]]
     return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor,
-                  novendor=bool(request.query_params.get("novendor")))
+                  novendor=bool(request.query_params.get("novendor")), f=f, people=people, filtering=filtering,
+                  total=sum(r["d"].get("printed_total") or 0 for r in rows))
+
+
+def _doc_matches(r: dict, f: dict) -> bool:
+    d = r["d"]
+    if f["spent_by"] and (d.get("spent_by") or "").strip().lower() != f["spent_by"].lower():
+        return False
+    if f["doc_type"] and d.get("doc_type") != f["doc_type"]:
+        return False
+    when = d.get("invoice_date") or ""
+    if f["date_from"] and (not when or when < f["date_from"]):
+        return False
+    if f["date_to"] and (not when or when > f["date_to"]):
+        return False
+    if f["q"]:
+        hay = " ".join(str(x) for x in (
+            r.get("partner"), d.get("partner_printed_name"), d.get("partner_english"), d.get("ref"), d.get("spent_by"),
+            r.get("odoo_name"), r.get("filename"), d.get("printed_total"), d.get("invoice_date"),
+            *(f"{l.get('description', '')} {l.get('english', '')}" for l in d.get("lines") or []))).lower()
+        hay += " " + hay.replace(",", "").replace(".0 ", " ")
+        for w in f["q"].lower().split():
+            if w.replace(",", "").replace("¥", "") not in hay:
+                return False
+    return True
 
 
 @app.get("/documents/{doc_id}", response_class=HTMLResponse)
@@ -485,6 +515,10 @@ async def documents_bulk(request: Request):
     ids = [int(i) for i in form.getlist("ids") if i.isdigit()]
     act = form.get("action")
     done, failed, paid_n = 0, [], 0
+    if act == "reread":
+        n = reread.start(ids)
+        flash(request, f"Reading {n} document(s) again. Nothing is changed until you look at the changes and apply them.")
+        return RedirectResponse("/rereads", 303)
     if (act or "").startswith("add_vendor_"):
         ids, act = [int(act[11:])], "add_vendor"
     added, named = 0, set()
@@ -888,6 +922,33 @@ async def repair_do(request: Request):
     flash(request, f"{done} line(s) corrected in Odoo." + (" Not done: " + " | ".join(failed) if failed else ""),
           "warn" if failed else "ok")
     return RedirectResponse("/repair", 303)
+
+
+@app.get("/rereads", response_class=HTMLResponse)
+def rereads_page(request: Request):
+    rows = reread.listing()
+    return render(request, "rereads.html", rows=rows, busy=any(r["status"] == "reading" for r in rows))
+
+
+@app.post("/rereads")
+async def rereads_do(request: Request):
+    form = await request.form(max_fields=50000)
+    ids = [int(x) for x in form.getlist("pick") if x.isdigit()]
+    act = form.get("action")
+    done, failed = [], []
+    for i in ids:
+        try:
+            if act == "apply":
+                done.append(f"#{i} {reread.apply(i)}")
+            elif act == "drop":
+                reread.drop(i)
+                done.append(f"#{i} kept as it was")
+        except Exception as e:
+            failed.append(f"#{i}: {e}")
+    clear_cache()
+    flash(request, ("; ".join(done) or ("" if failed else "Nothing ticked.")) + (". Not done: " + " | ".join(failed) if failed else ""),
+          "warn" if failed else "ok")
+    return RedirectResponse("/rereads", 303)
 
 
 @app.get("/contacts", response_class=HTMLResponse)

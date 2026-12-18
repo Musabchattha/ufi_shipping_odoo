@@ -214,3 +214,12 @@ Nothing is paid or matched by itself (automatic receipt payment is off). On the 
 
 ## Receipts with the spender's name
 One PDF with several receipts is split into one entry per receipt. The name of the UFI person who spent the money (written or handwritten on the receipt) is read as "Spent by" (editable on the receipt page) and goes into the Odoo reference ("FamilyMart 4411 · spent by Nasir"). On the Match page, cash/bank lines naming that person are matched with their receipts: one receipt or several that add up exactly, dated up to a week before or after the line (reimbursed later or advanced). Still the two asked steps: create payments, then match.
+
+## Search and read again (Bills & invoices)
+The search bar on **Bills & invoices** finds documents by any word or amount (shop or vendor, number, line text, total, date, Odoo name). Narrow it with **Spent by** (the person written on the receipt), type, status and dates; the total of what is shown is at the bottom.
+
+**Read ticked again** has the AI read the ticked documents once more, for example to pick up spent-by names on older receipts. Nothing changes until you open **Read again** and tick the readings that are right:
+- not in Odoo yet or a draft: updated;
+- posted and not paid: reset to draft, updated and posted again;
+- paid: only the shop, number and spent-by in the reference can change; anything else is refused and must be done in Odoo.
+A name, number or date the AI misses on the second reading is kept as it was, not wiped.

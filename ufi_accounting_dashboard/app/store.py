@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS ledgers (id INTEGER PRIMARY KEY, file_id INTEGER, par
 CREATE TABLE IF NOT EXISTS translations (text TEXT PRIMARY KEY, english TEXT, source TEXT);
 CREATE TABLE IF NOT EXISTS chaser (line_id INTEGER PRIMARY KEY, asked_at TEXT, note TEXT);
 CREATE TABLE IF NOT EXISTS mail_seen (msg_key TEXT PRIMARY KEY, at TEXT, subject TEXT, sender TEXT, files INTEGER);
+CREATE TABLE IF NOT EXISTS rereads (doc_id INTEGER PRIMARY KEY, proposed TEXT, note TEXT, status TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS pending_pay (line_id INTEGER PRIMARY KEY, items TEXT, payments TEXT, rest REAL, rest_account INTEGER, fee INTEGER, at TEXT);
 CREATE TABLE IF NOT EXISTS contact_renames (id INTEGER PRIMARY KEY, partner_id INTEGER, old_name TEXT, new_name TEXT, at TEXT, undone INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at TEXT, action TEXT, detail TEXT);
