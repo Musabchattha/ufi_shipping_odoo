@@ -30,6 +30,14 @@ so it works the same on the test copy and on the live Odoo.
   or Japanese only.
 - ATM withdrawals with 手数料２２０: the ¥220 goes to Bank fees and the rest is the transfer to the cash book.
 
+## Japanese bills in English
+- Each bill line gets an English description next to the Japanese as printed (car names, chassis and container
+  numbers are kept as they are). Edit the English on the bill page; your wording is remembered for that text.
+- A vendor that is not in Odoo yet can be created from the bill page with its English name (the printed Japanese
+  name goes into the contact's notes, and the dashboard remembers which contact that printed name means).
+- Settings → Bill line text in Odoo: English | Japanese (default), English only, or Japanese only.
+- The original PDF is attached to the bill in Odoo, named date_contact_number.pdf.
+
 ## Customer receipts and part payments
 - Money received is matched to the customer's open invoices by name and amount: one invoice, two to four invoices
   that add up, or the oldest invoices first. When the money is less than what is open, the oldest invoices are paid

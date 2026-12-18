@@ -33,6 +33,7 @@ BILL_SCHEMA = _obj({
     "documents": {"type": "array", "items": _obj({
         "doc_type": {"type": "string", "enum": ["in_invoice", "in_refund", "in_receipt", "out_invoice", "out_refund", "not_accounting"]},
         "partner_printed_name": _s(True),
+        "partner_english": _s(True),
         "partner_match": _s(True),
         "ref": _s(True),
         "invoice_date": _s(True),
@@ -40,6 +41,7 @@ BILL_SCHEMA = _obj({
         "currency": _s(True),
         "lines": {"type": "array", "items": _obj({
             "description": _s(),
+            "english": _s(),
             "quantity": _n(),
             "unit_price": _n(),
             "price_includes_tax": {"type": "boolean"},
@@ -202,7 +204,13 @@ def read_bills(api_key, model, rules, accounts, taxes, partners, data, filename,
         "account_code must come from the ACCOUNTS list. tax_name must be copied exactly from the TAXES list, or null "
         "for no tax. Set price_includes_tax true when the line amount printed already includes consumption tax. "
         "quantity * unit_price must equal the printed line amount. Put anything unclear in warnings, and lower "
-        "the confidence.\n\nACCOUNTING RULES:\n" + rules +
+        "the confidence. "
+        "description = the line text exactly as printed (Japanese stays Japanese). english = the same line in short, "
+        "plain English for Odoo (e.g. 輸出前検査 = Pre-export inspection, 陸送費 = Inland transport, 保管料 = Storage fee, "
+        "消費税 = Consumption tax); keep car names, chassis/frame numbers, plate numbers and container numbers exactly. "
+        "partner_printed_name = the issuer's name as printed; partner_english = that name in English or Hepburn romaji "
+        "with 株式会社 = Co., Ltd. and 有限会社 = Ltd. after the name (e.g. 株式会社オートネットワーク = Auto Network Co., Ltd.)."
+        "\n\nACCOUNTING RULES:\n" + rules +
         "\n\nACCOUNTS:\n" + acc_txt + "\n\nTAXES:\n" + tax_txt + "\n\nCONTACTS:\n" + partner_txt
     )
     content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Read this document and return the entries."}]

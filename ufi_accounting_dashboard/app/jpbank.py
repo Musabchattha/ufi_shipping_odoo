@@ -129,15 +129,24 @@ def english_for(texts: list[str], translate) -> dict[str, str]:
     return out
 
 
+def remembered(text: str) -> str | None:
+    if not text:
+        return None
+    row = store.q1("SELECT english FROM translations WHERE text=?", (_n(text),))
+    return row["english"] if row else None
+
+
 def remember(text: str, english: str) -> None:
     """Your own wording wins next time the same bank text appears."""
     if text and english:
         store.ex("INSERT OR REPLACE INTO translations(text, english, source) VALUES(?,?,?)", (_n(text), english.strip(), "you"))
 
 
-def odoo_text(english: str, original: str) -> str:
+def odoo_text(english: str, original: str, setting: str = "statement_text") -> str:
     """What goes into Odoo's label, by the Settings choice."""
-    mode = store.get_setting("statement_text", "both")
+    mode = store.get_setting(setting, "both")
+    if not original:
+        return english
     if not english or _n(english) == _n(original):
         return original
     if mode == "english":

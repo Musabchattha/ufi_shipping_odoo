@@ -26,6 +26,10 @@
         <select name="partner_id" class="searchable"><option value="">— none —</option>
         {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name }}</option>{% endfor %}</select></label>
     </div>
+    {% if not d.partner_id and (d.partner_english or d.partner_printed_name) %}
+    <div class="row tight newpartner"><span class="muted small">Not in Odoo yet?</span>
+      <input name="new_partner_name" value="{{ d.partner_english or d.partner_printed_name }}" style="max-width:320px" title="Name in English for Odoo">
+      <button name="action" value="new_partner" class="btn small" data-busy="Creating the contact in Odoo…">Create this contact in Odoo</button></div>{% endif %}
     <div class="row">
       <label>Number on document<input name="ref" value="{{ d.ref or '' }}"></label>
       <label>Bill date<input type="date" name="invoice_date" value="{{ d.invoice_date or '' }}"></label>

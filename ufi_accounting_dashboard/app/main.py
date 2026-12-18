@@ -329,7 +329,7 @@ async def document_action(request: Request, doc_id: int):
     if not doc:
         return RedirectResponse("/documents", 303)
     d = store.jload(doc["data"], {})
-    if doc["status"] != "posted" and act in ("save", "draft", "update_draft", "post"):
+    if doc["status"] != "posted" and act in ("save", "draft", "update_draft", "post", "new_partner"):
         d["doc_type"] = form.get("doc_type") or d.get("doc_type")
         d["partner_id"] = int(form.get("partner_id")) if (form.get("partner_id") or "").isdigit() else None
         for k in ("ref", "invoice_date", "date", "due_date"):
@@ -338,16 +338,17 @@ async def document_action(request: Request, doc_id: int):
         d["checked_warnings"] = form.get("checked_warnings") == "1"
         # the warnings you saw when you ticked the box; a duplicate found later still stops posting
         d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"] if d["checked_warnings"] else []
-        desc, qty, price, acc, tax = (form.getlist(k) for k in ("l_description", "l_quantity", "l_unit_price", "l_account_id", "l_tax_id"))
+        desc, qty, price, acc, tax, eng = (form.getlist(k) for k in ("l_description", "l_quantity", "l_unit_price", "l_account_id", "l_tax_id", "l_english"))
         old = d.get("lines", [])
         lines = []
         for i in range(len(desc)):
-            if not desc[i].strip() and not price[i].strip():
+            e = eng[i].strip() if i < len(eng) else ""
+            if not desc[i].strip() and not e and not price[i].strip():
                 continue
             prev = old[i] if i < len(old) else {}
             new_price = _num(price[i])
             lines.append({
-                "description": desc[i].strip(), "quantity": _num(qty[i], 1), "unit_price": new_price,
+                "description": desc[i].strip(), "english": e, "quantity": _num(qty[i], 1), "unit_price": new_price,
                 "account_id": int(acc[i]) if acc[i].isdigit() else None,
                 "tax_id": int(tax[i]) if tax[i].isdigit() else None,
                 "why": prev.get("why", ""),
@@ -357,9 +358,13 @@ async def document_action(request: Request, doc_id: int):
                 "analytic_distribution": prev.get("analytic_distribution") if prev.get("account_id") == (int(acc[i]) if acc[i].isdigit() else None) else None,
                 "analytic_label": prev.get("analytic_label") if prev.get("account_id") == (int(acc[i]) if acc[i].isdigit() else None) else "",
             })
+        for l, p in zip(lines, old):
+            if l["description"] and l["english"] and l["english"] != (p.get("english") or ""):
+                jpbank.remember(l["description"], l["english"])  # your English is used next time
         d["lines"] = lines
-        if d["partner_id"] and d.get("partner_printed_name"):
-            pass
+        if d["partner_id"] and d.get("partner_printed_name"):  # this printed name means this contact from now on
+            pname = ref_data()["partner_by_id"].get(d["partner_id"], {}).get("name", "")
+            bank.remember_alias(d["partner_printed_name"], d["partner_id"], pname)
         store.ex("UPDATE documents SET data=?, updated_at=? WHERE id=?", (store.jdump(d), store.now(), doc_id))
     try:
         if act == "save":
@@ -388,6 +393,9 @@ async def document_action(request: Request, doc_id: int):
             nxt = store.q1("SELECT id FROM documents WHERE status IN ('needs_review','ready','draft') AND id!=? ORDER BY id LIMIT 1", (doc_id,))
             if nxt and form.get("go_next") == "1":
                 return RedirectResponse(f"/documents/{nxt['id']}", 303)
+        elif act == "new_partner":
+            pid, name = bills.create_partner(doc_id, (form.get("new_partner_name") or "").strip())
+            flash(request, f"Contact “{name}” created in Odoo and picked for this bill.")
         elif act == "skip":
             store.ex("UPDATE documents SET status='skipped' WHERE id=?", (doc_id,))
             flash(request, "Marked as skipped. Nothing was sent to Odoo.")
@@ -852,7 +860,7 @@ def ledger_xlsx(lid: int):
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request):
     s = {k: store.get_setting(k) for k in ("odoo_url", "odoo_db", "openai_model", "rules", "auto_draft", "auto_post",
-                                           "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text",
+                                           "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text", "bill_text",
                                            "chaser_skip_codes", "mail_enabled", "mail_host", "mail_port", "mail_user", "mail_folder",
                                            "mail_allow", "mail_minutes", "mail_last", "mail_error")}
     s.setdefault("openai_model", ai.DEFAULT_MODEL)
@@ -867,7 +875,7 @@ async def settings_save(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action", "save")
     if act in ("save", "mail_check"):
-        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text",
+        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text", "bill_text",
                   "chaser_skip_codes", "mail_host", "mail_port", "mail_user", "mail_folder", "mail_allow", "mail_minutes"):
             store.set_setting(k, (form.get(k) or "").strip())
         store.set_setting("mail_enabled", "1" if form.get("mail_enabled") else "0")

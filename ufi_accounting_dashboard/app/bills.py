@@ -7,7 +7,8 @@ import re
 from collections import Counter
 from datetime import date, datetime, timedelta
 
-from . import ai, learn, store
+from . import ai, jpbank, learn, store
+from .bank import norm as _norm
 from .core import odoo, ref_data, rnd, yen
 
 DOC_TYPES = {
@@ -73,6 +74,9 @@ def process_file(file_id: int) -> None:
 def normalise(raw: dict, rd: dict) -> dict:
     """Turn the AI answer into the form the review screen edits, with Odoo ids."""
     partner = rd["partner_by_name"].get(raw.get("partner_match") or "")
+    if not partner and raw.get("partner_printed_name"):  # a contact you picked before for the same printed name
+        row = store.q1("SELECT partner_id FROM aliases WHERE text=?", (_norm(raw["partner_printed_name"]),))
+        partner = rd["partner_by_id"].get(row["partner_id"]) if row else None
     lines = []
     for l in raw.get("lines") or []:
         acc = rd["acc_by_code"].get((l.get("account_code") or "").strip())
@@ -85,6 +89,7 @@ def normalise(raw: dict, rd: dict) -> dict:
             converted = True
         lines.append({
             "description": l.get("description") or "",
+            "english": jpbank.remembered(l.get("description") or "") or l.get("english") or "",
             "quantity": qty,
             "unit_price": price,
             "printed_price": l.get("unit_price"),
@@ -98,6 +103,7 @@ def normalise(raw: dict, rd: dict) -> dict:
         "doc_type": raw.get("doc_type") or "in_invoice",
         "partner_id": partner["id"] if partner else None,
         "partner_printed_name": raw.get("partner_printed_name") or "",
+        "partner_english": raw.get("partner_english") or "",
         "ref": raw.get("ref") or "",
         "invoice_date": inv_date,
         "date": inv_date,
@@ -175,7 +181,7 @@ def apply_history(d: dict, rd: dict) -> None:
         rows = learn.label_history("in_receipt")
         hits = 0
         for l in d["lines"]:
-            best, score = learn.best_label_match(l["description"], rows)
+            best, score = learn.best_label_match(l.get("english") or l["description"], rows)
             if best and best["account_id"]:
                 l["account_id"] = best["account_id"][0]
                 l["learned"] = f"Like the earlier receipt line “{best['name']}” ({best['date']})."
@@ -381,6 +387,34 @@ def can_post(doc: dict) -> tuple[bool, str]:
 
 
 # -- Odoo ------------------------------------------------------------------
+def create_partner(doc_id: int, name: str = "") -> tuple[int, str]:
+    """A vendor that is not in Odoo yet: create it with the English name (the printed name goes in its notes)."""
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    d = store.jload(doc["data"])
+    name = name or d.get("partner_english") or d.get("partner_printed_name")
+    if not name:
+        raise ValueError("Type the contact's name first.")
+    rd = ref_data()
+    if name in rd["partner_by_name"]:
+        pid = rd["partner_by_name"][name]["id"]
+    else:
+        out = d["doc_type"] in ("out_invoice", "out_refund")
+        pid = odoo().create("res.partner", [{"name": name, "is_company": True,
+                                              **({"customer_rank": 1} if out else {"supplier_rank": 1}),
+                                              **({"comment": f"Name as printed: {d['partner_printed_name']}"} if d.get("partner_printed_name") and d["partner_printed_name"] != name else {})}])[0]
+        store.log("contact created", {"document": doc_id, "name": name, "partner_id": pid})
+        from .core import clear_cache
+        clear_cache()
+    d["partner_id"] = pid
+    if d.get("partner_printed_name"):
+        store.ex("INSERT OR REPLACE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)",
+                 (_norm(d["partner_printed_name"]), pid, name, "you"))
+    store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), doc_id))
+    recheck(doc_id)
+    return pid, name
+
+
+
 def move_vals(d: dict) -> dict:
     vals = {
         "move_type": d["doc_type"],
@@ -389,7 +423,7 @@ def move_vals(d: dict) -> dict:
         "ref": d.get("ref") or False,
         "partner_id": d.get("partner_id") or False,
         "invoice_line_ids": [[0, 0, {
-            "name": l["description"] or "/",
+            "name": jpbank.odoo_text(l.get("english") or "", l["description"] or "", "bill_text") or "/",
             "quantity": l["quantity"],
             "price_unit": l["unit_price"],
             "account_id": l["account_id"],
@@ -495,7 +529,7 @@ def file_neatly(file_id: int, d: dict | None) -> None:
         return
     f = store.q1("SELECT * FROM files WHERE id=?", (file_id,))
     rd = ref_data()
-    who = rd["partner_by_id"].get(d.get("partner_id"), {}).get("name") or d.get("partner_printed_name") or "no-contact"
+    who = rd["partner_by_id"].get(d.get("partner_id"), {}).get("name") or d.get("partner_english") or d.get("partner_printed_name") or "no-contact"
     month = (d.get("invoice_date") or "undated")[:7]
     folder = os.path.join(store.FILES_DIR, month, DOC_TYPES.get(d.get("doc_type"), "other").replace(" ", "_"))
     os.makedirs(folder, exist_ok=True)

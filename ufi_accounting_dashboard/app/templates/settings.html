@@ -22,6 +22,8 @@
 <label>Largest difference to book as a fee (¥)<input name="fee_tolerance" class="num" value="{{ s.fee_tolerance or '1000' }}"></label>
 <label>Account for differences<input name="fee_account_code" value="{{ s.fee_account_code or '620000' }}"></label>
 <label>Internal transfer account <small class="muted">(empty = Odoo's own)</small><input name="transfer_account_code" value="{{ s.transfer_account_code or '' }}"></label>
+<label>Bill line text in Odoo<select name="bill_text">
+{% for v, t in [('both', 'English | Japanese as printed'), ('english', 'English only'), ('original', 'Japanese as printed only')] %}<option value="{{ v }}" {{ 'selected' if (s.bill_text or 'both') == v }}>{{ t }}</option>{% endfor %}</select></label>
 <label>Bank text in Odoo<select name="statement_text">
 {% for v, t in [('both', 'English | Japanese as printed (best for matching)'), ('english', 'English only'), ('original', 'Japanese as printed only')] %}<option value="{{ v }}" {{ 'selected' if (s.statement_text or 'both') == v }}>{{ t }}</option>{% endfor %}</select></label>
 </div>
