@@ -585,8 +585,15 @@ def suggest(journal_id: int) -> list[dict]:
     for l in order:
         amt = rnd(l["amount"], 2)
         hint = hints.get(l["payment_ref"] or "")
+        text = l["payment_ref"] or ""
+        # a trip line (container number or toll): a driver's name is no customer/vendor, only invoice numbers count
+        trip = amt < 0 and not l["partner_id"] and (bool(containers(text)) or "TOLL" in norm(text) or "高速" in text)
+        if trip:
+            hint = None
         pid = l["partner_id"][0] if l["partner_id"] else (hint[0] if hint else None)
         conf_partner = "high" if l["partner_id"] else (hint[1] if hint else None)
+        ldate = date.fromisoformat(l["date"])
+        age = lambda i: abs((ldate - date.fromisoformat(i.get("date_maturity") or i["date"])).days)
         sug = None
         pool = [i for i in (by_partner.get(pid, []) if pid else []) if i["id"] not in used and _same_side(i, amt)]
         refs = _refs_in(l["payment_ref"] or "", items)
@@ -600,27 +607,42 @@ def suggest(journal_id: int) -> list[dict]:
             if exact:
                 sug = _mk([exact[0]], amt, "high" if conf_partner == "high" else "medium",
                           "Same contact and exact amount" + (" (oldest of several)" if len(exact) > 1 else "") + ".")
-        # 3. two to four invoices of that partner add up exactly
+        # 3. several invoices of that partner add up exactly (2-4 quickly, then up to 12 oldest first)
         if not sug and pool and len(pool) <= 25:
             combo = _combo(pool, amt, 0.5)
             if combo:
                 sug = _mk(combo, amt, "high" if conf_partner == "high" else "medium",
                           f"{len(combo)} open items of this contact add up exactly.")
-        # 4. exact amount, any partner, only one candidate
-        if not sug:
-            exact_any = [i for i in items if i["id"] not in used and _same_side(i, amt) and abs(i["amount_residual"] - amt) < 0.5]
+        if not sug and pool and len(pool) >= 2:
+            srt = sorted(pool, key=lambda i: (i.get("date_maturity") or i["date"], i["id"]))[:40]
+            for i in srt:
+                i["rdate"] = i.get("rdate") or i["date"]
+            combo = _exact_subset_items(srt, amt)
+            if combo and len(combo) >= 2:
+                sug = _mk(combo, amt, "medium", f"{len(combo)} open items of this contact add up exactly.")
+        # 4. exact amount, any partner, only one candidate, and not months away: weak, check it
+        if not sug and not trip:
+            exact_any = [i for i in items if i["id"] not in used and _same_side(i, amt) and abs(i["amount_residual"] - amt) < 0.5
+                         and age(i) <= 60]
             if len(exact_any) == 1:
-                sug = _mk(exact_any, amt, "medium", "Only one open item in Odoo has exactly this amount (contact not recognised).")
+                sug = _mk(exact_any, amt, "low", "Weak: only the amount fits (no contact or reference in the text). Check it.")
         # 5. received less than invoiced (bank fee deducted by the customer)
-        if not sug and pool and max_diff > 0 and amt > 0:
+        if not sug and pool and max_diff > 0 and amt > 0 and conf_partner == "high":
             near = [i for i in pool if 0 < i["amount_residual"] - amt <= max_diff]
             combo = None if near else _combo(pool, amt, max_diff, short_only=True)
             pick = [min(near, key=lambda i: i["amount_residual"] - amt)] if near else combo
             if pick:
                 sug = _mk(pick, amt, "low", "Customer paid a little less (probably the bank transfer fee).")
         # 6. part payment: the contact is known, the money covers the oldest open items in full and part of the next
-        if not sug and pool and conf_partner:
-            sug = _part_payment(pool, amt)
+        if not sug and pool and conf_partner == "high" and not trip:
+            recent = [i for i in pool if age(i) <= 180]
+            sug = _part_payment(recent, amt) if recent else None
+            if sug:
+                sug["confidence"] = "check"
+        # anything months away from the line is weak
+        if sug and any(age(i) > 180 for i in sug["items"]) and sug["confidence"] != "low":
+            sug["confidence"] = "low"
+            sug["why"] = "Weak: the open item is months older than this line. " + sug["why"]
         res = {"line": l, "partner_hint": partners.get(pid) if pid else None, "partner_conf": conf_partner, "suggestion": sug}
         if not sug and history:
             res["learned"] = learn.bank_guess(l["payment_ref"] or "", amt, history)
@@ -690,6 +712,37 @@ def _combo(pool, amt, tol, short_only=False):
     return None
 
 
+def _exact_subset(pool: list[dict], target: int, max_n: int = 12, budget: int = 200000):
+    """First set of items (in pool order) whose amounts add up to target exactly, or None."""
+    vals = [int(round(abs(i["amount_residual"]))) for i in pool]
+    suffix = [0] * (len(vals) + 1)
+    for k in range(len(vals) - 1, -1, -1):
+        suffix[k] = suffix[k + 1] + vals[k]
+    steps, pick = [0], []
+
+    def dfs(k, left):
+        steps[0] += 1
+        if left == 0:
+            return True
+        if k >= len(vals) or len(pick) >= max_n or suffix[k] < left or steps[0] > budget:
+            return False
+        if vals[k] <= left:
+            pick.append(k)
+            if dfs(k + 1, left - vals[k]):
+                return True
+            pick.pop()
+        return dfs(k + 1, left)
+    return [pool[k] for k in pick] if dfs(0, target) else None
+
+
+def _exact_subset_items(pool, amt):
+    """Open items (same side) that add up to amt exactly, oldest first, up to 12 of them."""
+    target = int(round(abs(amt)))
+    if abs(abs(amt) - target) > 0.001:
+        return None
+    return _exact_subset([i for i in pool if abs(i["amount_residual"] - round(i["amount_residual"])) < 0.001], target)
+
+
 def _part_payment(pool, amt):
     """Oldest first: whole items while the money lasts, the rest as a part payment of the next one."""
     left, pick, parts = abs(amt), [], {}
@@ -709,8 +762,8 @@ def _part_payment(pool, amt):
         return _mk(pick, amt, "medium", f"Pays the {len(pick)} oldest open items of this contact exactly.") if len(pick) > 1 else None
     full = [i["move_name"] for i in pick if i["id"] not in parts]
     part = [i for i in pick if i["id"] in parts][0]
-    why = (f"Part payment, oldest first: pays {', '.join(full)} in full and {yen(parts[part['id']])} of {part['move_name']}."
-           if full else f"Part payment: {yen(parts[part['id']])} of {part['move_name']} ({yen(abs(part['amount_residual']))} open).")
+    why = (f"PART PAYMENT, oldest first: pays {', '.join(full)} in full and {yen(parts[part['id']])} of {part['move_name']}."
+           if full else f"PART PAYMENT: {yen(parts[part['id']])} of {part['move_name']} ({yen(abs(part['amount_residual']))} open).")
     s = _mk(pick, amt, "medium", why)
     s["parts"] = parts
     s["total"] = rnd(sum(i["amount_residual"] for i in pick if i["id"] not in parts) + (1 if amt > 0 else -1) * parts[part["id"]], 2)
@@ -1020,7 +1073,7 @@ def set_sheets(d: dict, on: set[str]) -> bool:
 
 
 # -- internal transfers (bank <-> cash, bank <-> bank) -------------------------------
-XFER_WORDS = ("支払機", "ｼﾊﾗｲｷ", "ATM", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ", "ﾋｷﾀﾞｼ", "ﾌﾘｶｴ", "振替", "引出", "現金", "預入", "ﾖﾃﾞﾝ", "ｱｽﾞｹｲﾚ", "TRANSFER", "DEPOSIT", "WITHDRAW")
+XFER_WORDS = ("支払機", "ｼﾊﾗｲｷ", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ", "ﾋｷﾀﾞｼ", "ﾌﾘｶｴ", "振替", "引出", "現金", "預入", "ﾖﾃﾞﾝ", "ｱｽﾞｹｲﾚ")
 
 
 def transfer_account() -> dict | None:
@@ -1059,9 +1112,29 @@ def _xfer_gap(a_amt: float, a_text: str, b_amt: float, b_text: str) -> float | N
     return None
 
 
+_XFER_EN = re.compile(r"\b(INTERNAL TRANSFER|TRANSFER BETWEEN|OWN ACCOUNT|BANK TO CASH|CASH TO BANK|CASH FROM BANK|FROM BANK|TO BANK|"
+                      r"WITHDRAWAL|WITHDRAWN|CASH WITHDRAW|CASH DEPOSIT|DEPOSITED TO|ATM)\b")
+
+
 def looks_like_transfer(text: str) -> bool:
+    """ATM, withdrawal, deposit or transfer between own accounts. Not 'Transfer to NAME' (a payment to someone)."""
     t = norm(text)
+    if _XFER_EN.search(t):
+        return True
     return any(norm(w) in t for w in XFER_WORDS)
+
+
+def _xfer_text(text: str, rd: dict) -> bool:
+    """Transfer wording, or the name of one of our banks (e.g. 'Cash from Musashino')."""
+    if looks_like_transfer(text):
+        return True
+    t = norm(text)
+    for j in rd["bank_journals"]:
+        if j.get("type") == "bank":
+            words = [w for w in re.findall(r"[A-Z]{5,}", norm(j["name"])) if w not in ("BANK", "ACCOUNT")]
+            if any(w in t for w in words):
+                return True
+    return False
 
 
 def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
@@ -1093,6 +1166,8 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
             key = ("line", c["id"])
             if key in used or _xfer_gap(l["amount"], l["payment_ref"], c["amount"], c["payment_ref"]) is None:
                 continue
+            if not (_xfer_text(l["payment_ref"] or "", rd) and _xfer_text(c["payment_ref"] or "", rd)):
+                continue        # both sides must say ATM / transfer / withdrawal; an amount alone proves nothing
             gap = abs((date.fromisoformat(c["date"]) - d0).days)
             if gap > 3:
                 continue
@@ -1105,7 +1180,7 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
             key = ("aml", a["id"])
             # bank line booked to the transfer account has balance = -amount of the money that moved in that journal
             fee = atm_fee(l["payment_ref"], l["amount"])
-            if key in used or abs(a["balance"] - (l["amount"] + fee)) >= 0.5:
+            if key in used or abs(a["balance"] - (l["amount"] + fee)) >= 0.5 or not looks_like_transfer(l["payment_ref"] or ""):
                 continue
             gap = abs((date.fromisoformat(a["date"]) - d0).days)
             if gap > 3:

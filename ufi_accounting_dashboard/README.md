@@ -197,3 +197,9 @@ When the tickets carrying a line's container add up to less than the line (often
 
 ## Fix bookings
 Bank and cash lines are never booked straight to Outstanding Payments/Receipts, receivable/payable, bank/cash, suspense, or the transfer account (that one only for lines that say ATM/transfer). What was learned from older lines matched with payments now follows the payment to the bill it paid and uses that bill's cost account. "Bank fees" is only guessed for real bank/ATM charges. Wrong remembered accounts are cleaned at start. The **Fix bookings** page lists lines already booked to a payment account with no payment behind them, or to bank fees for something that is no bank fee, with a suggested account; ticked lines are reset to draft, moved to the chosen account and posted again, only when you press Fix.
+
+## How sure the Match page is
+- Toll/trip lines (container number or "toll"): a driver's name is never taken as a customer or vendor; only receipts (by container/driver) or an invoice number in the text count.
+- An amount that fits only by chance (no contact, no reference) is offered only within 60 days and marked **weak**. Anything months older than the line is marked weak too.
+- Several invoices of the contact that add up exactly are tried before a part payment. Part payments need a sure contact and invoices from the last 6 months, and are labelled PART PAYMENT and "check".
+- Internal transfers need ATM/withdrawal/transfer wording, or the name of one of your banks, on both sides; "Transfer to NAME" is a payment, not a transfer.
