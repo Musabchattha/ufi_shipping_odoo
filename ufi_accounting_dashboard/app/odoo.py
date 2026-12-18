@@ -12,6 +12,10 @@ class OdooError(Exception):
     pass
 
 
+READ_METHODS = {"search_read", "read", "search", "search_count", "fields_get", "name_search", "read_group", "web_read"}
+WRITE_HOOKS: list = []      # called after any call that may change data (so short caches are dropped)
+
+
 class Odoo:
     def __init__(self, url: str, db: str, api_key: str, timeout: float = 60):
         if not (url and api_key):
@@ -33,6 +37,12 @@ class Odoo:
             r = self.client.post(f"{self.url}/json/2/{model}/{method}", json=kwargs, headers=self.headers)
         except httpx.HTTPError as e:
             raise OdooError(f"Cannot reach Odoo at {self.url}: {e}") from e
+        if method not in READ_METHODS:
+            for h in WRITE_HOOKS:
+                try:
+                    h()
+                except Exception:
+                    pass
         if r.status_code == 200:
             return r.json()
         try:

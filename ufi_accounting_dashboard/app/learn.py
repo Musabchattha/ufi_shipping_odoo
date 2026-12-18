@@ -27,6 +27,10 @@ def clear():
     _cache.clear()
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=20000)
 def simplify(text: str) -> str:
     """Text without numbers, dates and punctuation, so 'ﾃｽｳﾘﾖｳ 11/24' and 'ﾃｽｳﾘﾖｳ 12/02' look the same."""
     t = unicodedata.normalize("NFKC", text or "").upper()
@@ -35,13 +39,18 @@ def simplify(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def similar(a: str, b: str) -> float:
+def similar(a: str, b: str, floor: float = 0.0) -> float:
     a, b = simplify(a), simplify(b)
     if not a or not b:
         return 0.0
     if a == b:
         return 1.0
-    return SequenceMatcher(None, a, b).ratio()
+    if floor and 2 * min(len(a), len(b)) / (len(a) + len(b)) < floor:
+        return 0.0          # lengths alone rule it out: no need for the slow comparison
+    m = SequenceMatcher(None, a, b)
+    if floor and m.quick_ratio() < floor:
+        return 0.0
+    return m.ratio()
 
 
 # -- bills and invoices ------------------------------------------------------
@@ -183,7 +192,7 @@ def bank_history(journal_id: int, limit: int = 800) -> list[dict]:
 
 def bank_guess(text: str, amount: float, history: list[dict]) -> dict | None:
     """How lines like this one were booked before: account (for direct bookings) and contact."""
-    scored = [(similar(text, h["text"]), h) for h in history]
+    scored = [(similar(text, h["text"], 0.8), h) for h in history]
     scored = [(s, h) for s, h in scored if s >= 0.8 and (h["amount"] > 0) == (amount > 0)]
     if not scored:
         return None

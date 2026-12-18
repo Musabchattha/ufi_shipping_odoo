@@ -203,3 +203,8 @@ Bank and cash lines are never booked straight to Outstanding Payments/Receipts, 
 - An amount that fits only by chance (no contact, no reference) is offered only within 60 days and marked **weak**. Anything months older than the line is marked weak too.
 - Several invoices of the contact that add up exactly are tried before a part payment. Part payments need a sure contact and invoices from the last 6 months, and are labelled PART PAYMENT and "check".
 - Internal transfers need ATM/withdrawal/transfer wording, or the name of one of your banks, on both sides; "Transfer to NAME" is a payment, not a transfer.
+
+## Japan's ledgers on the Match page
+When customer or vendor ledgers from Japan are uploaded on Ledger check (and tied to an Odoo contact), every payment written in them is used as evidence: a bank/cash line with the same amount within 5 days gets "📒 ledger" and "Supported by Japan's ledger". If the ledger line names invoice numbers, those invoices are picked (exact, or a part payment oldest first); a weak amount-only guess on another line gives way. A line with no match gets one from that contact's open items. Only when exactly one ledger contact fits.
+
+The Match page also loads faster: open items, receipts and the transfer account are kept for 90 seconds (dropped at once after any change in Odoo), and texts the AI found no contact for are not asked again.

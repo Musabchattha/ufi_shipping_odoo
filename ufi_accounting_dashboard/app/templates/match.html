@@ -27,7 +27,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 <td>{% if s.receipts %}<span class="tag blue">{{ s['items']|length }} receipts</span>{% endif %}{% for i in s['items'] %}<div>{{ i.move_name }}{% if i.rdate %} <small class="muted">{{ i.rdate }}</small>{% endif %}{% if i.ref %} <small class="muted">({{ i.ref }})</small>{% endif %} · {{ i.partner_id|en if i.partner_id else '' }}</div>{% endfor %}</td>
 <td class="num">{% for i in s['items'] %}<div>{{ i.amount_residual|yen }}{% if s.parts and i.id in s.parts %}<br><small class="tag yellow">pays {{ s.parts[i.id]|yen }} now</small>{% endif %}</div>{% endfor %}</td>
 <td class="num">{% if s.rest %}<span class="tag yellow" title="Booked to {{ s.rest_account[1] }}">no ticket for {{ s.rest|yen }}</span><br><small class="muted">→ {{ s.rest_account[1] }}</small>{% else %}{{ s.difference|yen if s.difference else '' }}{% endif %}</td>
-<td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence in ('medium','check') else 'red' }}">{{ 'weak' if s.confidence == 'low' else s.confidence }}</span> <small>{{ s.why }}</small></td>
+<td><span class="tag {{ 'green' if s.confidence=='high' else 'yellow' if s.confidence in ('medium','check') else 'red' }}">{{ 'weak' if s.confidence == 'low' else s.confidence }}</span>{% if s.ledger %} <span class="tag blue" title="{{ s.ledger.who }} {{ s.ledger.date }}">📒 ledger</span>{% endif %} <small>{{ s.why }}</small></td>
 {% elif r.transfer %}{% set x = r.transfer %}
 <td colspan="3"><b>Internal transfer</b> ↔ {{ x.journal }}: {{ x.date }} “{{ x.text }}” {{ x.amount|yen }}
 <input type="hidden" name="xfer_{{ l.id }}" value="{{ x.kind }}:{{ x.id }}">

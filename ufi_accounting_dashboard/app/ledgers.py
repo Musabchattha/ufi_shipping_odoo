@@ -212,3 +212,25 @@ def to_xlsx(lg: dict, res: dict, partner_name: str) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def payment_evidence() -> list[dict]:
+    """Payments and receipts written in Japan's manual ledgers, from the bank's side: a customer paying UFI is money
+    in (+), UFI paying a vendor is money out (-). Only ledgers tied to an Odoo contact."""
+    out = []
+    for r in store.q("SELECT id, data FROM ledgers"):
+        lg = store.jload(r["data"], {})
+        if not lg.get("partner_id"):
+            continue
+        side = lg.get("side") or "customer"
+        name = lg.get("party_printed_name") or lg.get("party_match") or ""
+        for l in lg.get("lines") or []:
+            pay = l.get("payment") or 0
+            if not pay or not _d(l.get("date")):
+                continue
+            amt = abs(pay) if side == "customer" else -abs(pay)
+            if pay < 0:          # a negative 'payment' is a refund the other way
+                amt = -amt
+            out.append({"ledger_id": r["id"], "partner_id": lg["partner_id"], "side": side, "who": name,
+                        "date": l["date"][:10], "amount": amt, "ref": l.get("ref") or "", "text": l.get("description") or ""})
+    return out

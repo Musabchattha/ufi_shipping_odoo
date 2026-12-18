@@ -11,6 +11,30 @@ from . import ai, jpbank, learn, store
 from .core import odoo, ref_data, rnd, yen
 
 
+# -- short cache: the Match page reads the same open items for every journal; any write to Odoo drops it --------
+import time as _time
+from .odoo import WRITE_HOOKS
+
+_short: dict = {}
+SHORT_TTL = 90
+
+
+def _short_cached(key, fn):
+    hit = _short.get(key)
+    if hit and hit[0] > _time.time() - SHORT_TTL:
+        return hit[1]
+    val = fn()
+    _short[key] = (_time.time(), val)
+    return val
+
+
+def clear_short():
+    _short.clear()
+
+
+WRITE_HOOKS.append(clear_short)
+
+
 # -- reading -------------------------------------------------------------
 def process_file(file_id: int) -> None:
     f = store.q1("SELECT * FROM files WHERE id=?", (file_id,))
@@ -490,6 +514,10 @@ def open_bank_lines(journal_id: int) -> list[dict]:
 
 def open_items() -> list[dict]:
     """Open invoices/bills, plus payments made already that still wait for their bank/cash line."""
+    return [dict(i) for i in _short_cached("open_items", _open_items)]
+
+
+def _open_items() -> list[dict]:
     o = odoo()
     fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name", "move_type"]
     items = o.search_read("account.move.line", [
@@ -519,6 +547,8 @@ def partner_hints(texts: list[str], partners: dict[int, str], history: list[dict
     for t in set(texts):
         row = store.q1("SELECT * FROM aliases WHERE text=?", (norm(t),))
         g = None
+        if row and not row["partner_id"]:
+            continue            # asked before: no contact in this text
         if not row and history:
             g = learn.bank_guess(t, 1, history) or learn.bank_guess(t, -1, history)
         if row:
@@ -545,6 +575,9 @@ def partner_hints(texts: list[str], partners: dict[int, str], history: list[dict
                 hints[t] = (by_name[m["partner"]], m["confidence"])
                 store.ex("INSERT OR REPLACE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)",
                          (norm(t), by_name[m["partner"]], m["partner"], "ai"))
+            elif got:   # the AI answered and found no contact: don't ask again on every page load
+                store.ex("INSERT OR IGNORE INTO aliases(text,partner_id,partner_name,source) VALUES(?,?,?,?)",
+                         (norm(t), None, None, "ai-none"))
     return hints
 
 
@@ -654,6 +687,11 @@ def suggest(journal_id: int) -> list[dict]:
             used.update(i["id"] for i in sug["items"])
         res["candidates"] = sorted(pool, key=lambda i: abs(i["amount_residual"] - amt))[:8]
         results.append(res)
+    # Japan's manual ledgers: a payment written there on the same day and amount backs the match up
+    try:
+        apply_ledgers(results, items, used)
+    except Exception as e:
+        store.log("ledger check on match failed", str(e))
     # several purchase receipts (e.g. highway toll tickets) paid together by one cash/bank line
     try:
         groups = receipt_groups([r["line"] for r in results if not r["suggestion"] and r["line"]["amount"] < 0], used)
@@ -1082,6 +1120,10 @@ XFER_WORDS = ("支払機", "ｼﾊﾗｲｷ", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ",
 
 def transfer_account() -> dict | None:
     """The company's internal (liquidity) transfer account, or the one set in Settings."""
+    return _short_cached(("xacc", store.get_setting("transfer_account_code", "")), _transfer_account)
+
+
+def _transfer_account() -> dict | None:
     rd = ref_data()
     code = store.get_setting("transfer_account_code", "")
     if code and code in rd["acc_by_code"]:
@@ -1109,6 +1151,8 @@ def _xfer_gap(a_amt: float, a_text: str, b_amt: float, b_text: str) -> float | N
     s = rnd(a_amt + b_amt, 2)
     if abs(s) < 0.5:
         return 0.0
+    if (a_amt > 0) == (b_amt > 0) or abs(s) > 5000:
+        return None         # same direction, or too far apart for any ATM fee: no need to read the texts
     for amt, text in ((a_amt, a_text), (b_amt, b_text)):
         fee = atm_fee(text, amt)
         if fee and abs(s + fee) < 0.5:
@@ -1452,6 +1496,11 @@ def name_tokens(text: str) -> set[str]:
 
 def _receipt_pool(used: set[int]) -> list[dict]:
     """Open purchase receipts in Odoo, each with its date and the words on it (reference and line texts)."""
+    return [dict(i) for i in _short_cached("receipts", _receipt_pool_all) if i["id"] not in used]
+
+
+def _receipt_pool_all() -> list[dict]:
+    used: set[int] = set()
     o = odoo()
     fields = ["partner_id", "move_id", "move_name", "ref", "date", "date_maturity", "amount_residual", "account_id", "name"]
     items = o.search_read("account.move.line", [
@@ -1718,3 +1767,92 @@ def booked_lines_for(move_id: int, before: int = 10, after: int = 3) -> list[dic
 
 def booked_text(booked: list[dict]) -> str:
     return "; ".join(f"{l['date']} {l['journal_id'][1]} “{l['payment_ref']}” {yen(abs(l['amount']))} booked to {l['account']}" for l in booked[:4])
+
+
+# -- Japan's manual ledgers as evidence ---------------------------------------------------------------
+def apply_ledgers(results: list[dict], items: list[dict], used: set[int], days: int = 5) -> None:
+    """For each bank/cash line, look for the same payment in an uploaded customer/vendor ledger (same amount, within
+    5 days). If found: the match is 'supported by ledger', the invoice numbers on that ledger line pick the invoices
+    (also for part payments and one payment for several invoices), and a line with no match gets one from that
+    contact's open items."""
+    from . import ledgers
+    ev = ledgers.payment_evidence()
+    if not ev:
+        return
+    by_partner = defaultdict(list)
+    for it in items:
+        if it["partner_id"]:
+            by_partner[it["partner_id"][0]].append(it)
+    taken: set[tuple] = set()
+    for r in results:
+        l = r["line"]
+        amt = rnd(l["amount"], 2)
+        ld = date.fromisoformat(l["date"])
+        hits = [e for e in ev if abs(e["amount"] - amt) < 0.5 and abs((date.fromisoformat(e["date"]) - ld).days) <= days
+                and (e["ledger_id"], e["date"], e["amount"], e["ref"]) not in taken]
+        s_ = r["suggestion"]
+        if s_ and not s_.get("receipts"):
+            pids = {i["partner_id"][0] for i in s_["items"] if i.get("partner_id")}
+            hits = [e for e in hits if e["partner_id"] in pids] or ([] if pids else hits)
+        if len({e["partner_id"] for e in hits}) != 1:
+            continue            # none, or several contacts paid this amount around then: no evidence
+        e = min(hits, key=lambda e: abs((date.fromisoformat(e["date"]) - ld).days))
+        taken.add((e["ledger_id"], e["date"], e["amount"], e["ref"]))
+        note = f"Supported by Japan's ledger ({e['who']}: {e['date']} {yen(abs(e['amount']))}{' ' + e['ref'] if e['ref'] else ''})."
+        # a weak (amount-only) guess on another line gives way to what the ledger says
+        weak = {i["id"]: o for o in results if o is not r and o["suggestion"] and o["suggestion"]["confidence"] == "low"
+                and not o["suggestion"].get("ledger") for i in o["suggestion"]["items"]}
+        mine = [i for i in by_partner.get(e["partner_id"], []) if _same_side(i, amt)
+                and (i["id"] not in used or (s_ and i in s_["items"]) or i["id"] in weak)]
+        named = _refs_in(f"{e['ref']} {e['text']}", mine)
+        new = None
+        if named:
+            tot = rnd(sum(i["amount_residual"] for i in named), 2)
+            if abs(tot - amt) < 0.5:
+                new = _mk(named, amt, "high", f"The ledger names {', '.join(i['move_name'] for i in named)}, which add up exactly.")
+            elif abs(tot) > abs(amt):
+                new = _part_payment(named, amt)
+                if new:
+                    new["confidence"] = "medium"
+                    new["why"] = "The ledger names these invoices. " + new["why"]
+        if new:
+            for i in new["items"]:
+                o = weak.get(i["id"])
+                if o and o["suggestion"]:
+                    used.difference_update(x["id"] for x in o["suggestion"]["items"])
+                    o["suggestion"] = None
+            if s_:
+                used.difference_update(i["id"] for i in s_["items"])
+            used.update(i["id"] for i in new["items"])
+            new["why"] += " " + note
+            new["ledger"] = e
+            r["suggestion"] = new
+            continue
+        if s_ and not s_.get("receipts"):
+            if s_["confidence"] in ("medium", "check") and not s_.get("parts") and abs(s_["difference"]) < 0.5:
+                s_["confidence"] = "high"
+            elif s_["confidence"] == "low":
+                s_["confidence"] = "medium"
+            s_["why"] += " " + note
+            s_["ledger"] = e
+            continue
+        if not s_:
+            pool = [i for i in mine if i["id"] not in used]
+            exact = [i for i in pool if abs(i["amount_residual"] - amt) < 0.5]
+            pick = None
+            if len(exact) == 1:
+                pick = _mk(exact, amt, "high", "Exact amount for the contact in the ledger.")
+            elif pool:
+                combo = _combo(pool, amt, 0.5) if len(pool) <= 25 else None
+                if combo:
+                    pick = _mk(combo, amt, "medium", f"{len(combo)} open items of the contact in the ledger add up exactly.")
+                else:
+                    pick = _part_payment([i for i in pool if i.get("move_type") != "entry"], amt)
+                    if pick:
+                        pick["confidence"] = "check"
+            if pick:
+                pick["why"] += " " + note
+                pick["ledger"] = e
+                used.update(i["id"] for i in pick["items"])
+                r["suggestion"] = pick
+                r["partner_hint"] = r.get("partner_hint") or e["who"]
