@@ -197,7 +197,7 @@ def bank_check(lg: dict, only_ledger: list[dict]) -> dict:
         return {"rows": []}
     counter = o.search_read("account.move.line", [["move_id", "in", [l["move_id"][0] for l in lines]],
                                                   ["account_id.account_type", "not in", list(LIQUID)]],
-                            ["move_id", "account_id", "partner_id", "balance"])
+                            ["id", "move_id", "account_id", "partner_id", "balance"])
     by_move: dict = {}
     for c in counter:
         by_move.setdefault(c["move_id"][0], []).append(c)
@@ -224,6 +224,13 @@ def bank_check(lg: dict, only_ledger: list[dict]) -> dict:
             kind, where = "open", "Not matched yet in Odoo"
         else:
             real = [c for c in cps if c["account_id"][0] not in susp]
+            split = _payments_behind(o, rd, real)
+            if split and all(p in mine for p in split["partners"]):
+                rows.append({"ledger": l, "line": b, "kind": "split", "others": len(cands) - 1,
+                             "where": f"On this contact in Odoo, split over {split['n']} payment(s) ({', '.join(split['names'][:4])})"})
+                continue
+            if split:
+                real = [{**c, "partner_id": [pid, split["partner_names"].get(pid, "?")]} for c in real for pid in split["partners"]]
             other = [c for c in real if c["partner_id"] and c["partner_id"][0] not in mine]
             if other:
                 kind = "other_contact"
@@ -236,6 +243,58 @@ def bank_check(lg: dict, only_ledger: list[dict]) -> dict:
                 where = "Booked straight to " + ", ".join(sorted({c["account_id"][1] for c in real})) + " instead of this contact"
         rows.append({"ledger": l, "line": b, "kind": kind, "where": where, "others": len(cands) - 1})
     return {"rows": rows}
+
+
+def _payments_behind(o, rd, real: list[dict]) -> dict | None:
+    """The bank line was matched with payments (outstanding payments/receipts account, e.g. 101403/101404): follow the
+    matching to those payments and return their contacts. None when the line is not matched that way."""
+    outs = [c for c in real if rd["acc_by_id"].get(c["account_id"][0], {}).get("reconcile")
+            and rd["acc_by_id"].get(c["account_id"][0], {}).get("account_type") not in ("asset_receivable", "liability_payable")]
+    if not outs or len(outs) != len(real):
+        return None
+    mine = o.read("account.move.line", [c["id"] for c in outs], ["matching_number"])
+    nums = sorted({m["matching_number"] for m in mine if m.get("matching_number")})
+    if not nums:
+        return None
+    other = o.search_read("account.move.line", [["matching_number", "in", nums], ["id", "not in", [c["id"] for c in outs]]],
+                          ["move_id", "partner_id"])
+    if not other:
+        return None
+    partners = {x["partner_id"][0] for x in other if x["partner_id"]}
+    return {"partners": partners, "n": len({x["move_id"][0] for x in other}),
+            "names": sorted({x["move_id"][1] for x in other}),
+            "partner_names": {x["partner_id"][0]: x["partner_id"][1] for x in other if x["partner_id"]}}
+
+
+GENERIC_NAME = {"CO", "LTD", "INC", "CORP", "KK", "JAPAN", "TRADING", "TRD", "THE", "AND", "COMPANY", "INTERNATIONAL",
+                "GROUP", "MOTORS", "MOTOR", "AUTO", "LIMITED"}
+
+
+def _words(*names) -> set[str]:
+    out = set()
+    for n in names:
+        t = unicodedata.normalize("NFKC", str(n or "")).upper()
+        out |= {w for w in re.findall(r"[A-Z]{3,}", t) if w not in GENERIC_NAME}
+    return out
+
+
+def contact_fit(lg: dict, rd: dict) -> str | None:
+    """Warn when the ledger's printed name and the linked Odoo contact share no word (e.g. 'Mayo Japan' linked to
+    Tokyo Investments). Only when both names have Latin letters to compare."""
+    p = rd["partner_by_id"].get(lg.get("partner_id"))
+    printed = lg.get("party_printed_name") or ""
+    if not p or not printed:
+        return None
+    try:
+        from .contacts import english
+        eng = english(p["name"]) or ""
+    except Exception:
+        eng = ""
+    a, b = _words(printed, lg.get("party_english") or ""), _words(p["name"], eng)
+    if a and b and not (a & b):
+        return (f"The ledger is for “{printed}”, but it is linked to the Odoo contact “{eng or p['name']}”. "
+                "If that is wrong, pick the right contact above and press Save.")
+    return None
 
 
 def to_xlsx(lg: dict, res: dict, partner_name: str) -> bytes:

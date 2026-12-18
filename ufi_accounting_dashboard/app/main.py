@@ -1088,7 +1088,7 @@ def ledger_page(request: Request, lid: int):
             error = str(e)
     f = store.q1("SELECT * FROM files WHERE id=?", (row["file_id"],))
     return render(request, "ledger.html", row=row, lg=lg, rd=rd, res=res, error=error, f=f,
-                  own=ledgers.own_checks(lg), odoo_url=store.get_setting("odoo_url").rstrip("/"))
+                  own=ledgers.own_checks(lg), fit=ledgers.contact_fit(lg, rd) if rd else None, odoo_url=store.get_setting("odoo_url").rstrip("/"))
 
 
 @app.post("/ledgers/{lid}")
