@@ -106,6 +106,7 @@ def normalise(raw: dict, rd: dict) -> dict:
         "partner_id": partner["id"] if partner else None,
         "partner_printed_name": raw.get("partner_printed_name") or "",
         "partner_english": raw.get("partner_english") or "",
+        "spent_by": (raw.get("spent_by") or "").strip(),
         "ref": raw.get("ref") or "",
         "invoice_date": inv_date,
         "date": inv_date,
@@ -395,7 +396,10 @@ def receipt_ref(d: dict) -> str:
     if d.get("doc_type") == "in_receipt" and not d.get("partner_id"):
         shop = (d.get("partner_english") or d.get("partner_printed_name") or "").strip()
         if shop and shop.lower() not in ref.lower():
-            return f"{shop} {ref}".strip()
+            ref = f"{shop} {ref}".strip()
+    who = (d.get("spent_by") or "").strip()
+    if who and d.get("doc_type") == "in_receipt" and f"spent by {who}".lower() not in ref.lower():
+        ref = f"{ref} · spent by {who}".strip(" ·")     # the person's name in Odoo, so the cash line can be found
     return ref
 
 

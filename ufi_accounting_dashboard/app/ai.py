@@ -35,6 +35,7 @@ BILL_SCHEMA = _obj({
         "partner_printed_name": _s(True),
         "partner_english": _s(True),
         "partner_match": _s(True),
+        "spent_by": _s(True),
         "ref": _s(True),
         "invoice_date": _s(True),
         "due_date": _s(True),
@@ -198,7 +199,11 @@ def read_bills(api_key, model, rules, accounts, taxes, partners, data, filename,
     system = (
         "You are a careful Japanese bookkeeper entering documents into Odoo for UFI Shipping. "
         "Read every page (and every tab of an Excel file, marked '# sheet NAME'). One file may hold several separate "
-        "invoices or receipts: return each as its own entry in 'documents' and say which pages or tab it is on. Copy every amount exactly as printed; never invent numbers. "
+        "invoices or receipts, often several receipts scanned on one page: return EACH receipt as its own entry in "
+        "'documents' (never add two receipts together) and say which pages or tab it is on. "
+        "spent_by = the name of the UFI person who spent the money, when it is written or handwritten on or next to "
+        "the receipt (a driver or staff name, e.g. 'Nasir', 'Abdullah', ナシル); romanise it in Latin letters as written; "
+        "null if no such name. It is not the shop's name. Copy every amount exactly as printed; never invent numbers. "
         "Dates must be YYYY-MM-DD (convert Japanese era dates, e.g. 令和8年 = 2026). "
         "partner_match must be copied exactly from the CONTACTS list, or null if no contact clearly matches. "
         "account_code must come from the ACCOUNTS list. tax_name must be copied exactly from the TAXES list, or null "

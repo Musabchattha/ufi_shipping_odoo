@@ -26,6 +26,7 @@
         <select name="partner_id" class="searchable"><option value="">— none —</option>
         {% for p in rd.partners %}<option value="{{ p.id }}" {{ 'selected' if d.partner_id == p.id }}>{{ p.name|en_plain }}</option>{% endfor %}</select></label>
     </div>
+    {% if d.doc_type == 'in_receipt' %}<div class="row"><label>Spent by (person)<input name="spent_by" value="{{ d.spent_by or '' }}" placeholder="e.g. Nasir" title="The UFI person who paid; used to find the cash book line"></label></div>{% endif %}
     {% if d.doc_type == 'in_receipt' and not d.partner_id %}<p class="small muted">Purchase receipt: no vendor in Odoo. Reference in Odoo: <b>{{ receipt_ref(d) }}</b></p>
     {% elif not d.partner_id and (d.partner_english or d.partner_printed_name) %}
     <div class="row tight newpartner"><span class="muted small">Not in Odoo yet?</span>
@@ -80,7 +81,7 @@
       <table class="list compact"><tr><th>Date</th><th>Journal</th><th>Bank text</th><th class="num">Amount</th><th>Fits</th><th></th></tr>
       {% for c in pay.candidates %}<tr class="{{ 'sug-high' if loop.first and c.same_partner and not c.difference else '' }}">
         <td class="nowrap">{{ c.date }}</td><td>{{ c.journal_id[1] }}</td><td>{{ c.payment_ref }}</td><td class="num">{{ c.amount|yen }}</td>
-        <td class="small">{{ 'Same contact. ' if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
+        <td class="small">{{ ('Same person. ' if d.doc_type == 'in_receipt' and d.spent_by else 'Same contact. ') if c.same_partner }}{{ 'Exact amount.' if not c.difference else 'Short by ' ~ (c.difference|abs|yen) ~ ' (bank fee).' }}</td>
         <td>{% if pay.mode == 'payment' %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Match payment {{ pay.payments|map(attribute='name')|join(', ') }} with this {{ c.journal_id[1] }} line of {{ c.date }}? The bill then shows as paid and the line as matched." data-title="2. Match with this line?" data-ok="Match now" data-busy="Matching in Odoo…">
           <input type="hidden" name="line_id" value="{{ c.id }}"><button class="btn small {{ 'primary' if loop.first }}">Match with this line</button></form>
           {% else %}<form method="post" action="/documents/{{ doc.id }}/pay" data-confirm="Create a payment of {{ (pay.open_item.amount_residual)|abs|yen }} for {{ doc.odoo_name or 'this bill' }} in {{ c.journal_id[1] }} on {{ c.date }}? Nothing is matched yet: you match it with the line in the next step." data-title="1. Create the payment?" data-ok="Create payment" data-busy="Creating the payment in Odoo…">

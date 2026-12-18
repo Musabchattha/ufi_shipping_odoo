@@ -20,7 +20,7 @@
 <td>{% if r.no_vendor %}<span class="tag orange">Vendor not in Odoo</span>{% if r.d.partner_printed_name and r.d.partner_printed_name != (r.d.partner_english or '') %} <small class="muted jp">{{ r.d.partner_printed_name }}</small>{% endif %}
 <div class="row nowrap" style="gap:6px;margin-top:4px"><input name="vn_{{ r.id }}" value="{{ r.d.partner_english or r.d.partner_printed_name or '' }}" placeholder="Vendor name in English" style="min-width:220px">
 <button class="btn small" name="action" value="add_vendor_{{ r.id }}" data-busy="Adding vendor to Odoo…">Add to Odoo</button></div>
-{% else %}<a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a>{% endif %}</td>
+{% else %}<a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a>{% if r.d.spent_by %} <small class="tag blue">👤 {{ r.d.spent_by }}</small>{% endif %}{% endif %}</td>
 <td>{{ r.d.ref or '' }}</td><td class="nowrap">{{ r.d.invoice_date or '' }}</td>
 <td class="num">{{ r.d.printed_total|yen }}</td>
 <td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}

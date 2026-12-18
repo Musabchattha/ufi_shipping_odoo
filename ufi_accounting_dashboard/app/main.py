@@ -361,6 +361,8 @@ async def document_action(request: Request, doc_id: int):
         d["partner_id"] = int(form.get("partner_id")) if (form.get("partner_id") or "").isdigit() else None
         for k in ("ref", "invoice_date", "date", "due_date"):
             d[k] = (form.get(k) or "").strip()
+        if "spent_by" in form:
+            d["spent_by"] = (form.get("spent_by") or "").strip()
         d["printed_total"] = _num(form.get("printed_total"), None) if form.get("printed_total") not in (None, "") else None
         d["checked_warnings"] = form.get("checked_warnings") == "1"
         # the warnings you saw when you ticked the box; a duplicate found later still stops posting

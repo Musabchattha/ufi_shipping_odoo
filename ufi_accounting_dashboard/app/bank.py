@@ -714,15 +714,23 @@ def suggest(journal_id: int) -> list[dict]:
     except Exception as e:
         store.log("ledger check on match failed", str(e))
     # several purchase receipts (e.g. highway toll tickets) paid together by one cash/bank line
+    # (a weak amount-only guess gives way: its items are free for the receipt search)
+    weak = [r for r in results if r["suggestion"] and r["suggestion"]["confidence"] == "low" and not r["suggestion"].get("ledger")]
+    free = used - {i["id"] for r in weak for i in r["suggestion"]["items"]}
     try:
-        groups = receipt_groups([r["line"] for r in results if not r["suggestion"] and r["line"]["amount"] < 0], used)
+        groups = receipt_groups([r["line"] for r in results if (not r["suggestion"] or r in weak) and r["line"]["amount"] < 0], free)
     except Exception as e:
         store.log("receipt groups not searched", str(e))
         groups = {}
+    taken = {i["id"] for g in groups.values() for i in g["items"]}
     for r in results:
-        if not r["suggestion"] and r["line"]["id"] in groups:
+        if r["line"]["id"] in groups and (not r["suggestion"] or r in weak):
+            if r["suggestion"]:
+                used.difference_update(i["id"] for i in r["suggestion"]["items"])
             r["suggestion"] = groups[r["line"]["id"]]
             used.update(i["id"] for i in r["suggestion"]["items"])
+        elif r in weak and any(i["id"] in taken for i in r["suggestion"]["items"]):
+            r["suggestion"] = None      # its receipt went to the line of the person who spent it
     # a single purchase receipt found another way (e.g. its number in the text) is also paid payment-first
     try:
         rids = {x["id"] for x in odoo().search_read("account.move.line", [["parent_state", "=", "posted"], ["reconciled", "=", False],
@@ -1079,9 +1087,11 @@ def lines_for_document(move_id: int) -> dict:
     hints = partner_hints([l["payment_ref"] or "" for l in lines], {pid: pname}) if (lines and pid) else {}
     from datetime import date
     d0 = date.fromisoformat(mv["invoice_date"]) if mv["invoice_date"] else None
+    sp = spender(mv.get("ref") or "")
     for l in lines:
         diff = rnd(residual - l["amount"], 2)
-        same_partner = (l["partner_id"] and l["partner_id"][0] == pid) or (hints.get(l["payment_ref"] or "", (None,))[0] == pid)
+        same_partner = (l["partner_id"] and l["partner_id"][0] == pid) or (hints.get(l["payment_ref"] or "", (None,))[0] == pid) \
+            or bool(sp and sp & name_tokens(l["payment_ref"] or ""))     # the person who spent it is named in the cash line
         days = (date.fromisoformat(l["date"]) - d0).days if d0 else 0
         score = (3 if same_partner else 0) + (2 if abs(diff) < 0.5 else 0) + (1 if -15 <= days <= 90 else 0)
         if abs(diff) >= 0.5 and not same_partner:
@@ -1495,7 +1505,15 @@ NAME_STOP = {
     "HIGHWAY", "EXPRESSWAY", "ROAD", "NEXCO", "ETC", "RECEIPT", "TICKET", "TRIP", "ROUND", "ONE", "WAY", "RETURN",
     "CONTAINER", "TRUCK", "TRAILER", "FUEL", "PARKING", "TRANSPORT", "DRIVER", "LTD", "INC", "CORP", "YEN", "JPY",
     "EAST", "WEST", "CENTRAL", "JAPAN", "COMPANY", "TOTAL", "TAX", "INCL", "IC", "JCT", "TO", "VIA", "AT", "IN", "OF",
+    "SPENT",
 }
+_SPENT = re.compile(r"SPENT BY ([A-Z][A-Z .'-]{1,40})")
+
+
+def spender(text: str) -> set[str]:
+    """Name words of the person who spent the money ('spent by NASIR' in a receipt's Odoo reference)."""
+    m = _SPENT.search(norm(text))
+    return {w for w in re.findall(r"[A-Z]{3,}", m.group(1))} if m else set()
 _CONT = re.compile(r"\b[A-Z]{4}\d{7}\b")
 
 
@@ -1548,6 +1566,7 @@ def _receipt_pool_all() -> list[dict]:
         i["rdate"] = m.get("invoice_date") or m.get("date") or i["date"]
         i["text"] = " ".join([m.get("ref") or "", *texts[i["move_id"][0]]])
         i["tokens"] = name_tokens(i["text"])
+        i["spender"] = spender(m.get("ref") or "")
     return items
 
 
@@ -1652,9 +1671,13 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
                     i.setdefault("ocr_slip", {})[l["id"]] = True    # container misread by one character
                     by_cont.append((i, gap))
                 continue        # a ticket with a container only goes to a line for that container
-            if -before <= gap <= after and names & i["names"]:
+            if i.get("spender"):
+                # a receipt with the spender's name: paid back or advanced in cash, up to a week either way
+                if -7 <= gap <= 7 and names & i["spender"]:
+                    by_name.append((i, gap))
+            elif -before <= gap <= after and names & i["names"]:
                 by_name.append((i, gap))
-        if by_cont or len(by_name) >= 2:
+        if by_cont or len(by_name) >= 2 or any(i.get("spender") for i, _ in by_name):
             info[l["id"]] = {"line": l, "target": target, "by_cont": by_cont, "by_name": by_name, "names": names, "conts": conts}
 
     def plan(x, taken):
@@ -1668,7 +1691,9 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
         cost_c = sum(abs(g) for _, g in bc)
         if rest == 0 and bc:
             return cost_c, [i for i, _ in bc], [], len(bc), 0
-        r = _best_subset(bn, rest, min_n=1 if bc else 2)
+        r = _best_subset(bn, rest, min_n=1 if bc or any(i.get("spender") for i, _ in bn) else 2)
+        if r and len(r[1]) == 1 and not bc and not r[1][0].get("spender"):
+            r = None        # one ticket alone by a name is too weak; a receipt marked 'spent by' is not
         if r:
             return cost_c + r[0], [i for i, _ in bc] + r[1], [[i for i, _ in bc] + a for a in r[2]], len(bc), 0
         if bc and 0 < rest <= x["target"] / 2:
@@ -1702,7 +1727,7 @@ def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: in
             parts.append(f"{n_cont} with container {', '.join(sorted(x['conts']))}"
                          + (f", {len(slips)} of them read as {', '.join(sorted(set().union(*(i['conts'] for i in slips))))} (one character off, same driver and day)" if slips else ""))
         if len(found) > n_cont:
-            parts.append(f"{len(found) - n_cont} with driver {', '.join(tie_names[:3])}")
+            parts.append(f"{len(found) - n_cont} {'spent by' if any(i.get('spender') for i in found) else 'with driver'} {', '.join(tie_names[:3])}")
         if rest:
             why = (f"{len(found)} purchase receipt{'s' if len(found) > 1 else ''} ({'; '.join(parts)}) cover "
                    f"{yen(x['target'] - rest)}, dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}). "
