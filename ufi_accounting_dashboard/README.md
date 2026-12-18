@@ -30,6 +30,26 @@ so it works the same on the test copy and on the live Odoo.
   or Japanese only.
 - ATM withdrawals with 手数料２２０: the ¥220 goes to Bank fees and the rest is the transfer to the cash book.
 
+## Customer receipts and part payments
+- Money received is matched to the customer's open invoices by name and amount: one invoice, two to four invoices
+  that add up, or the oldest invoices first. When the money is less than what is open, the oldest invoices are paid
+  in full and the next one in part (it stays open in Odoo for the rest). The same works for paying vendor bills.
+
+## Duplicate guard
+- Red (blocks): the same contact and bill number, or the same contact, date and total, is already in Odoo or uploaded.
+- Yellow (must be ticked): the same number from another vendor, or the same contact and amount within 60 days.
+- A possible duplicate found after you ticked the warnings stops posting until you tick again.
+
+## Missing bills
+- The Missing bills page lists money paid out of bank or cash with no bill in Odoo: not matched yet, booked straight
+  to a cost account with nothing attached, or paid to a vendor on account. Bank fees and internal transfers are left
+  out (and any accounts you list in Settings). Download the Excel list for Japan and mark payments as asked.
+
+## Email inbox
+- Settings → Email inbox: IMAP server, address and app password (stored encrypted). Every PDF or photo attached to new
+  mail is read like an upload, within a few minutes. Mail is never deleted or moved. "statement", "cash" or "ledger"
+  in the subject sends the file to that reader instead. Optionally accept mail only from listed senders.
+
 ## What it checks before anything goes to Odoo
 
 **Bills, receipts and invoices**

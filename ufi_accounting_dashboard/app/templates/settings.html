@@ -25,6 +25,22 @@
 <label>Bank text in Odoo<select name="statement_text">
 {% for v, t in [('both', 'English | Japanese as printed (best for matching)'), ('english', 'English only'), ('original', 'Japanese as printed only')] %}<option value="{{ v }}" {{ 'selected' if (s.statement_text or 'both') == v }}>{{ t }}</option>{% endfor %}</select></label>
 </div>
+<label>Missing bills: also leave out these account codes <small class="muted">(comma separated, e.g. salaries, taxes)</small><input name="chaser_skip_codes" value="{{ s.chaser_skip_codes or '' }}" placeholder="e.g. 640000, 151001"></label>
+<h2 id="mail">Email inbox</h2>
+<p class="muted">Forward bills to one mailbox and they are read like an upload: every PDF or photo attached to a new mail is picked up within a few minutes. Mail is never deleted or moved. Put “statement”, “cash” or “ledger” in the subject to send a bank statement, cash book or ledger instead of bills. For Gmail use <b>imap.gmail.com</b>, port 993, and an <b>app password</b> (Google account → Security → 2-Step Verification → App passwords), not your normal password. A separate address such as bills@… is best.</p>
+<label class="tick"><input type="checkbox" name="mail_enabled" value="1" {{ 'checked' if s.mail_enabled == '1' }}> Check the mailbox by itself every <input name="mail_minutes" value="{{ s.mail_minutes or '5' }}" size="2" style="width:56px"> minutes</label>
+<div class="row">
+<label class="grow">Mail server (IMAP)<input name="mail_host" value="{{ s.mail_host or '' }}" placeholder="imap.gmail.com"></label>
+<label>Port<input name="mail_port" value="{{ s.mail_port or '993' }}"></label>
+<label class="grow">Email address<input name="mail_user" value="{{ s.mail_user or '' }}" placeholder="bills@yourcompany.com" autocomplete="off"></label>
+<label class="grow">App password <small class="muted">({{ mail_key }}; leave empty to keep it)</small><input name="mail_password" type="password" autocomplete="new-password"></label>
+<label>Folder<input name="mail_folder" value="{{ s.mail_folder or 'INBOX' }}"></label>
+</div>
+<label>Only accept mail from <small class="muted">(optional: addresses or domains, comma separated; empty = anyone who knows the address)</small><input name="mail_allow" value="{{ s.mail_allow or '' }}" placeholder="kenji@ufi.jp, ufi-japan.co.jp"></label>
+{% if s.mail_error %}<div class="flash error">Last problem: {{ s.mail_error }}</div>{% elif s.mail_last %}<p class="small muted">Last check: {{ s.mail_last }}</p>{% endif %}
+{% if s.mail_recent %}<table class="list compact"><tr><th>Read at</th><th>From</th><th>Subject</th><th class="num">Files</th></tr>
+{% for m in s.mail_recent %}<tr><td class="nowrap small">{{ m.at }}</td><td class="small">{{ m.sender }}</td><td class="small">{{ m.subject }}</td><td class="num">{{ m.files }}</td></tr>{% endfor %}</table>{% endif %}
+<div class="bar"><button name="action" value="mail_check" class="btn" data-busy="Checking the mailbox…">Save and check mail now</button></div>
 <h2>Accounting rules the AI follows</h2>
 <p class="muted">Plain English. Add a rule whenever the AI gets something wrong, for example “Bills from Oyama Remicon go to 151002”.</p>
 <textarea name="rules" rows="22">{{ s.rules }}</textarea>

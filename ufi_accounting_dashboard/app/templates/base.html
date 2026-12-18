@@ -12,6 +12,7 @@
   <a href="/statements" class="{{ 'on' if request.url.path.startswith('/statements') }}"><i class="ic">🏦</i>Bank &amp; cash
     {% if counts.statements_open %}<b class="pill red">{{ counts.statements_open }}</b>{% endif %}</a>
   <a href="/match" class="{{ 'on' if request.url.path.startswith('/match') }}"><i class="ic">⇄</i>Match bank &amp; cash</a>
+  <a href="/chaser" class="{{ 'on' if request.url.path.startswith('/chaser') }}"><i class="ic">📮</i>Missing bills</a>
   <a href="/ledgers" class="{{ 'on' if request.url.path.startswith('/ledgers') }}"><i class="ic">📒</i>Ledger check</a>
   <a href="/settings" class="{{ 'on' if request.url.path.startswith('/settings') }}"><i class="ic">⚙</i>Settings</a>
   <a href="/log" class="{{ 'on' if request.url.path.startswith('/log') }}"><i class="ic">🕘</i>Activity log</a>

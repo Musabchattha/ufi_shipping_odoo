@@ -5,7 +5,7 @@ import base64
 import os
 import re
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from . import ai, learn, store
 from .core import odoo, ref_data, rnd, yen
@@ -291,6 +291,15 @@ def run_checks(doc: dict, rd: dict) -> list[dict]:
                   and store.jload(o["data"], {}).get("partner_id") == d.get("partner_id")]
         if others:
             err(f"Another uploaded document has the same contact and number {d['ref']} (document #{others[0]['id']}).")
+    if d.get("partner_id") and d.get("printed_total"):
+        same = []
+        for o in store.q("SELECT id,data FROM documents WHERE id!=? AND status!='skipped'", (doc["id"],)):
+            od = store.jload(o["data"], {})
+            same_ref = d.get("ref") and (od.get("ref") or "").strip().lower() == d["ref"].strip().lower()
+            if od.get("partner_id") == d["partner_id"] and abs((od.get("printed_total") or 0) - d["printed_total"]) < 0.5 and not same_ref:
+                same.append(o)
+        if same:
+            warn(f"Possible duplicate: uploaded document #{same[0]['id']} has the same contact and amount {yen(d['printed_total'])}.")
     return out
 
 
@@ -314,6 +323,22 @@ def odoo_checks(doc, d, rd, tt) -> list[dict]:
         out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate."})
     else:
         out.append({"level": "ok", "text": "Not in Odoo yet (no bill with the same contact and number or date and total)."})
+        # softer look-alikes: they may be real, so they wait for you instead of blocking
+        near = []
+        others = [["move_type", "=", t], ["state", "!=", "cancel"]] + ([["id", "!=", doc["odoo_id"]]] if doc.get("odoo_id") else [])
+        if d.get("ref"):
+            for f in o.search_read("account.move", others + [["ref", "=ilike", d["ref"].strip()]], ["name", "ref", "partner_id", "state"], limit=3):
+                near.append(f"the same number {d['ref']} is on {f['name'] or 'a draft'} from {f['partner_id'][1] if f['partner_id'] else 'no contact'}")
+        if d.get("partner_id") and d.get("printed_total") and d.get("invoice_date"):
+            try:
+                d0 = date.fromisoformat(d["invoice_date"])
+                win = [["invoice_date", ">=", (d0 - timedelta(days=60)).isoformat()], ["invoice_date", "<=", (d0 + timedelta(days=60)).isoformat()]]
+            except ValueError:
+                win = []
+            for f in o.search_read("account.move", base + win + [["amount_total", "=", d["printed_total"]]], ["name", "ref", "invoice_date", "state"], limit=3):
+                near.append(f"{f['name'] or 'a draft'} from this contact has the same amount {yen(d['printed_total'])} (dated {f['invoice_date']}, ref {f['ref'] or '–'})")
+        for n in near:
+            out.append({"level": "warning", "text": f"Possible duplicate: {n}. Check it is a different bill before posting."})
     if d.get("partner_id"):
         hist = o.search_read("account.move.line", [["partner_id", "=", d["partner_id"]], ["move_id.move_type", "=", t],
                                                     ["parent_state", "=", "posted"], ["display_type", "=", "product"]],
@@ -348,6 +373,10 @@ def can_post(doc: dict) -> tuple[bool, str]:
         return False, "Fix the red items first."
     if any(c["level"] == "warning" for c in checks) and not d.get("checked_warnings"):
         return False, "Tick “I have checked the warnings” first."
+    new_dup = [c["text"] for c in checks if c["level"] == "warning" and c["text"].startswith("Possible duplicate")
+               and c["text"] not in (d.get("acked") or [])]
+    if new_dup:
+        return False, new_dup[0] + " (found after you ticked the warnings box; tick it again once checked)."
     return True, ""
 
 

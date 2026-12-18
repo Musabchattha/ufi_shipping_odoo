@@ -489,6 +489,9 @@ def suggest(journal_id: int) -> list[dict]:
             pick = [min(near, key=lambda i: i["amount_residual"] - amt)] if near else combo
             if pick:
                 sug = _mk(pick, amt, "low", "Customer paid a little less (probably the bank transfer fee).")
+        # 6. part payment: the contact is known, the money covers the oldest open items in full and part of the next
+        if not sug and pool and conf_partner:
+            sug = _part_payment(pool, amt)
         res = {"line": l, "partner_hint": partners.get(pid) if pid else None, "partner_conf": conf_partner, "suggestion": sug}
         if not sug and history:
             res["learned"] = learn.bank_guess(l["payment_ref"] or "", amt, history)
@@ -536,12 +539,40 @@ def _combo(pool, amt, tol, short_only=False):
     return None
 
 
+def _part_payment(pool, amt):
+    """Oldest first: whole items while the money lasts, the rest as a part payment of the next one."""
+    left, pick, parts = abs(amt), [], {}
+    for i in sorted(pool, key=lambda i: (i["date_maturity"] or i["date"], i["id"])):
+        r = abs(i["amount_residual"])
+        if left < 0.5:
+            break
+        pick.append(i)
+        if r <= left + 0.4:
+            left = rnd(left - r, 2)
+        else:
+            parts[i["id"]] = rnd(left, 2)
+            left = 0
+    if left >= 0.5:
+        return None  # more money than is open: an advance, left for you
+    if not parts:
+        return _mk(pick, amt, "medium", f"Pays the {len(pick)} oldest open items of this contact exactly.") if len(pick) > 1 else None
+    full = [i["move_name"] for i in pick if i["id"] not in parts]
+    part = [i for i in pick if i["id"] in parts][0]
+    why = (f"Part payment, oldest first: pays {', '.join(full)} in full and {yen(parts[part['id']])} of {part['move_name']}."
+           if full else f"Part payment: {yen(parts[part['id']])} of {part['move_name']} ({yen(abs(part['amount_residual']))} open).")
+    s = _mk(pick, amt, "medium", why)
+    s["parts"] = parts
+    s["total"] = rnd(sum(i["amount_residual"] for i in pick if i["id"] not in parts) + (1 if amt > 0 else -1) * parts[part["id"]], 2)
+    s["difference"] = 0
+    return s
+
+
 def _mk(items, amt, conf, why):
     total = rnd(sum(i["amount_residual"] for i in items), 2)
     return {"items": items, "total": total, "difference": rnd(total - amt, 2), "confidence": conf, "why": why}
 
 
-def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None) -> dict:
+def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None = None, parts: dict | None = None) -> dict:
     """Match one bank line with open invoices/bills, the same way Odoo's reconcile screen does.
 
     The bank line's suspense line is replaced by one line per invoice (on the receivable/payable account),
@@ -556,6 +587,12 @@ def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None =
     if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
         raise ValueError("One of the invoices was already paid or changed in Odoo. Refresh the suggestions.")
     amt = rnd(st["amount"], 2)
+    parts = {int(k): abs(float(v)) for k, v in (parts or {}).items()}
+    for i in items:  # part payment: only this much of the item is paid now
+        if i["id"] in parts:
+            if parts[i["id"]] <= 0 or parts[i["id"]] >= abs(i["amount_residual"]):
+                raise ValueError(f"The part payment of {i['move_name']} no longer fits what is open in Odoo. Refresh the page.")
+            i["amount_residual"] = parts[i["id"]] if i["amount_residual"] > 0 else -parts[i["id"]]
     total = rnd(sum(i["amount_residual"] for i in items), 2)
     diff = rnd(total - amt, 2)
     if any((i["amount_residual"] > 0) != (amt > 0) for i in items):
@@ -605,7 +642,7 @@ def reconcile(st_line_id: int, item_ids: list[int], fee_account_id: int | None =
             o.call("account.move.line", "reconcile", ids=[mine[0]["id"], i["id"]])
             new_lines.remove(mine[0])
     done = o.read("account.bank.statement.line", [st_line_id], ["is_reconciled"])[0]["is_reconciled"]
-    store.log("matched", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": amt,
+    store.log("matched", {"bank_line": st_line_id, "text": st["payment_ref"], "amount": amt, "parts": parts or None,
                           "items": [i["move_name"] for i in items], "difference": diff, "fully_matched": done})
     return {"reconciled": done, "difference": diff}
 

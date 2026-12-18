@@ -61,7 +61,8 @@ document.addEventListener('click', async (e) => {
   if ((f.method || 'get').toLowerCase() !== 'post' || f.classList.contains('upload')) return;
   if (!f.checkValidity()) return;
   e.preventDefault();
-  if (c && c.dataset.need && !f.querySelector(c.dataset.need + ':checked')) { UI.toast('Tick at least one line first.', 'warn'); return; }
+  const need = (c && c.dataset.need) || b.dataset.need;
+  if (need && !f.querySelector(need + ':checked')) { UI.toast('Tick at least one line first.', 'warn'); return; }
   if (c && !(await UI.dialog({ title: c.dataset.title, text: c.dataset.confirm, ok: c.dataset.ok || 'OK', danger: 'danger' in c.dataset }))) return;
   const text = (c && c.dataset.busy) || b.dataset.busy || BUSY[b.value] || 'Working…';
   UI.busy(text); UI.topStart();

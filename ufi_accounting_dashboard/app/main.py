@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, jpbank, learn, ledgers, store
+from . import ai, bank, bills, chaser, jpbank, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -61,6 +61,7 @@ def startup():
         jobs.put(f["id"])
     for _ in range(int(os.environ.get("WORKERS", "2"))):
         threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=mailbox.loop, args=(add_file,), daemon=True).start()
 
 
 # -- auth and CSRF -------------------------------------------------------------
@@ -165,6 +166,28 @@ def odoo_count(model, domain):
     return odoo().call(model, "search_count", domain=domain)
 
 
+def add_file(name: str, data: bytes, kind: str, mime: str | None = None) -> str | None:
+    """Save one upload and queue it for reading. Returns why it was skipped, or None."""
+    name = os.path.basename(name or "file")
+    if not name.lower().endswith(ALLOWED):
+        return "type not supported"
+    if len(data) > MAX_UPLOAD:
+        return "over 40 MB"
+    digest = hashlib.sha256(data).hexdigest()
+    if store.q1("SELECT id FROM files WHERE sha256=?", (digest,)):
+        return "already uploaded"
+    inbox = os.path.join(store.FILES_DIR, "inbox")
+    os.makedirs(inbox, exist_ok=True)
+    fid = store.ex("INSERT INTO files(filename,sha256,mime,kind,status,created_at) VALUES(?,?,?,?,?,?)",
+                   (name, digest, mime or mimetypes.guess_type(name)[0] or "", kind, "queued", store.now()))
+    path = os.path.join(inbox, f"{fid}_{bills._safe(os.path.splitext(name)[0])}{os.path.splitext(name)[1].lower()}")
+    with open(path, "wb") as fh:
+        fh.write(data)
+    store.ex("UPDATE files SET path=? WHERE id=?", (path, fid))
+    jobs.put(fid)
+    return None
+
+
 @app.post("/upload")
 async def upload(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
@@ -173,29 +196,13 @@ async def upload(request: Request):
         kind = "bill"
     files: list[UploadFile] = [f for f in form.getlist("files") if hasattr(f, "filename") and f.filename]
     added, skipped = 0, []
-    inbox = os.path.join(store.FILES_DIR, "inbox")
-    os.makedirs(inbox, exist_ok=True)
     for up in files:
         name = os.path.basename(up.filename)
-        if not name.lower().endswith(ALLOWED):
-            skipped.append(f"{name} (type not supported)")
-            continue
-        data = await up.read()
-        if len(data) > MAX_UPLOAD:
-            skipped.append(f"{name} (over 40 MB)")
-            continue
-        digest = hashlib.sha256(data).hexdigest()
-        if store.q1("SELECT id FROM files WHERE sha256=?", (digest,)):
-            skipped.append(f"{name} (already uploaded)")
-            continue
-        fid = store.ex("INSERT INTO files(filename,sha256,mime,kind,status,created_at) VALUES(?,?,?,?,?,?)",
-                       (name, digest, up.content_type or mimetypes.guess_type(name)[0] or "", kind, "queued", store.now()))
-        path = os.path.join(inbox, f"{fid}_{bills._safe(os.path.splitext(name)[0])}{os.path.splitext(name)[1].lower()}")
-        with open(path, "wb") as fh:
-            fh.write(data)
-        store.ex("UPDATE files SET path=? WHERE id=?", (path, fid))
-        jobs.put(fid)
-        added += 1
+        why = add_file(name, await up.read(), kind, up.content_type)
+        if why:
+            skipped.append(f"{name} ({why})")
+        else:
+            added += 1
     msg = f"{added} file(s) uploaded. The AI is reading them now; this page updates by itself." if added else "Nothing new was uploaded."
     if skipped:
         msg += " Skipped: " + "; ".join(skipped)
@@ -315,6 +322,8 @@ async def document_action(request: Request, doc_id: int):
             d[k] = (form.get(k) or "").strip()
         d["printed_total"] = _num(form.get("printed_total"), None) if form.get("printed_total") not in (None, "") else None
         d["checked_warnings"] = form.get("checked_warnings") == "1"
+        # the warnings you saw when you ticked the box; a duplicate found later still stops posting
+        d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"] if d["checked_warnings"] else []
         desc, qty, price, acc, tax = (form.getlist(k) for k in ("l_description", "l_quantity", "l_unit_price", "l_account_id", "l_tax_id"))
         old = d.get("lines", [])
         lines = []
@@ -617,7 +626,12 @@ async def match_do(request: Request):
                     failed.append(f"{form.get(f'text_{line_id}') or line_id}: {e}")
             continue
         try:
-            bank.reconcile(line_id, items, fee_acc["id"] if fee_acc else None)
+            parts = {}
+            for p in (form.get(f"parts_{line_id}") or "").split(","):
+                k, _, v = p.partition(":")
+                if k.isdigit() and v:
+                    parts[int(k)] = float(v)
+            bank.reconcile(line_id, items, fee_acc["id"] if fee_acc else None, parts)
             text, pid, pname = form.get(f"text_{line_id}"), form.get(f"pid_{line_id}"), form.get(f"pname_{line_id}")
             if text and pid and pid.isdigit():
                 bank.remember_alias(text, int(pid), pname or "")
@@ -627,6 +641,68 @@ async def match_do(request: Request):
     flash(request, f"{done} line(s) matched in Odoo." + (" Not matched: " + " | ".join(failed) if failed else ""),
           "warn" if failed else "ok")
     return RedirectResponse(f"/match?journal_id={journal_id}", 303)
+
+
+# -- missing-bill chaser ------------------------------------------------------------
+def _chaser_args(request: Request):
+    q = request.query_params
+    jid = q.get("journal_id")
+    return q.get("date_from") or None, q.get("date_to") or None, int(jid) if jid and jid.isdigit() else None, q.get("show") or "open"
+
+
+@app.get("/chaser", response_class=HTMLResponse)
+def chaser_page(request: Request):
+    df, dt, jid, show = _chaser_args(request)
+    rows, error = [], None
+    try:
+        rows = chaser.missing(df, dt, jid)
+    except Exception as e:
+        error = str(e)
+    if show == "open":
+        rows_shown = [r for r in rows if not r["asked"]]
+    elif show == "asked":
+        rows_shown = [r for r in rows if r["asked"]]
+    else:
+        rows_shown = rows
+    try:
+        journals = ref_data()["bank_journals"]
+    except Exception:
+        journals = []
+    today = time.strftime("%Y-%m-%d")
+    return render(request, "chaser.html", rows=rows_shown, n_all=len(rows), n_asked=sum(1 for r in rows if r["asked"]),
+                  total=sum(r["amount"] for r in rows_shown), journals=journals, jid=jid, show=show, error=error,
+                  date_from=df or "", date_to=dt or "", today=today, odoo_url=store.get_setting("odoo_url", ""))
+
+
+@app.post("/chaser")
+async def chaser_save(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    ids = [int(x) for x in form.getlist("pick") if x.isdigit()]
+    notes = {int(k[5:]): (v or "").strip() for k, v in form.items() if k.startswith("note_") and k[5:].isdigit()}
+    act = form.get("action")
+    if act in ("asked", "unasked"):
+        if not ids:
+            flash(request, "Tick at least one payment first.", "warn")
+        else:
+            chaser.mark(ids, notes, act == "asked")
+            flash(request, f"{len(ids)} payment(s) marked as {'asked' if act == 'asked' else 'not asked yet'}.")
+    chaser.save_notes({k: v for k, v in notes.items() if k not in ids or act == "save"})
+    return RedirectResponse("/chaser?" + (form.get("qs") or ""), 303)
+
+
+@app.get("/chaser/excel")
+def chaser_xlsx(request: Request):
+    df, dt, jid, show = _chaser_args(request)
+    rows = chaser.missing(df, dt, jid)
+    if show == "open":
+        rows = [r for r in rows if not r["asked"]]
+    elif show == "asked":
+        rows = [r for r in rows if r["asked"]]
+    d_to = dt or time.strftime("%Y-%m-%d")
+    d_from = df or (rows[0]["date"] if rows else d_to)
+    data = chaser.to_xlsx(rows, d_from, d_to)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Bills_needed_{d_to}.xlsx"'})
 
 
 # -- manual ledgers ---------------------------------------------------------------
@@ -708,9 +784,13 @@ def ledger_xlsx(lid: int):
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request):
     s = {k: store.get_setting(k) for k in ("odoo_url", "odoo_db", "openai_model", "rules", "auto_draft", "auto_post",
-                                           "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text")}
+                                           "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text",
+                                           "chaser_skip_codes", "mail_enabled", "mail_host", "mail_port", "mail_user", "mail_folder",
+                                           "mail_allow", "mail_minutes", "mail_last", "mail_error")}
     s.setdefault("openai_model", ai.DEFAULT_MODEL)
+    s["mail_recent"] = store.q("SELECT * FROM mail_seen ORDER BY at DESC LIMIT 8")
     return render(request, "settings.html", s=s, odoo_key=store.masked("odoo_api_key"), ai_key=store.masked("openai_api_key"),
+                  mail_key=store.masked("mail_password"),
                   default_model=ai.DEFAULT_MODEL)
 
 
@@ -718,9 +798,13 @@ def settings(request: Request):
 async def settings_save(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action", "save")
-    if act == "save":
-        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text"):
+    if act in ("save", "mail_check"):
+        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text",
+                  "chaser_skip_codes", "mail_host", "mail_port", "mail_user", "mail_folder", "mail_allow", "mail_minutes"):
             store.set_setting(k, (form.get(k) or "").strip())
+        store.set_setting("mail_enabled", "1" if form.get("mail_enabled") else "0")
+        if (form.get("mail_password") or "").strip():
+            store.set_setting("mail_password", form.get("mail_password").strip())
         store.set_setting("rules", (form.get("rules") or "").strip() or DEFAULT_RULES)
         store.set_setting("auto_draft", "1" if form.get("auto_draft") else "0")
         store.set_setting("auto_post", "1" if form.get("auto_post") else "0")
@@ -760,6 +844,16 @@ async def settings_save(request: Request):
         except Exception as e:
             msgs.append(f"OpenAI problem: {e}")
         flash(request, " ".join(msgs), "error" if "problem" in " ".join(msgs) else "ok")
+    elif act == "mail_check":
+        try:
+            r = mailbox.check(add_file)
+            if r.get("busy"):
+                flash(request, "The mailbox is being checked right now. Try again in a minute.", "warn")
+            else:
+                flash(request, f"Mailbox OK: {r['messages']} new mail, {r['files']} file(s) sent for reading."
+                      + (" Skipped: " + "; ".join(r["skipped"][:8]) if r["skipped"] else ""), "ok" if not r["skipped"] else "warn")
+        except Exception as e:
+            flash(request, f"Mailbox problem: {e}", "error")
     return RedirectResponse("/settings", 303)
 
 

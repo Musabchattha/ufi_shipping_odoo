@@ -20,7 +20,7 @@ FILES_DIR = os.path.join(DATA_DIR, "files")
 _lock = threading.RLock()
 _conn: sqlite3.Connection | None = None
 
-SECRET_KEYS = {"odoo_api_key", "openai_api_key"}
+SECRET_KEYS = {"odoo_api_key", "openai_api_key", "mail_password"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS aliases (text TEXT PRIMARY KEY, partner_id INTEGER, p
 CREATE TABLE IF NOT EXISTS account_memory (text TEXT PRIMARY KEY, account_id INTEGER);
 CREATE TABLE IF NOT EXISTS ledgers (id INTEGER PRIMARY KEY, file_id INTEGER, part INTEGER, data TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS translations (text TEXT PRIMARY KEY, english TEXT, source TEXT);
+CREATE TABLE IF NOT EXISTS chaser (line_id INTEGER PRIMARY KEY, asked_at TEXT, note TEXT);
+CREATE TABLE IF NOT EXISTS mail_seen (msg_key TEXT PRIMARY KEY, at TEXT, subject TEXT, sender TEXT, files INTEGER);
 CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY, at TEXT, action TEXT, detail TEXT);
 """
 
