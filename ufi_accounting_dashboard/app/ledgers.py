@@ -155,13 +155,87 @@ def compare(lg: dict) -> dict:
                     + sum(l["charge"] - l["payment"] for l in led)
                     - sum(e["amount"] for e in oo)
                     + sum(d["diff"] for d in diffs), 2)
+    try:
+        bank_hits = bank_check(lg, led)
+    except Exception as e:
+        bank_hits = {"error": str(e), "rows": []}
     return {
+        "bank": bank_hits,
         "side": side, "start": start, "end": end,
         "ledger_open": lg.get("opening_balance") or 0, "odoo_open": odoo_open,
         "ledger_close": led_close, "odoo_close": odoo_close, "gap": gap,
         "pairs": pairs, "diffs": diffs, "only_ledger": led, "only_odoo": oo,
         "unexplained": rnd(gap - explained, 2),
     }
+
+
+BANK_DAYS = 5
+LIQUID = ("asset_cash", "liability_credit_card")
+
+
+def bank_check(lg: dict, only_ledger: list[dict]) -> dict:
+    """Payments in the manual ledger that this contact does not have in Odoo: look for them in the bank and cash
+    journals, matched or not. A line found there was matched to another contact or booked straight to an account
+    (or is not matched yet), so the vendor or customer still shows it as unpaid in Odoo."""
+    side = lg.get("side") or "customer"
+    pays = [l for l in only_ledger if l.get("payment") and _d(l.get("date"))]
+    if not pays or not lg.get("partner_id"):
+        return {"rows": []}
+    rd = ref_data()
+    o = odoo()
+    sign = 1 if side == "customer" else -1          # customer pays UFI = money in; UFI pays vendor = money out
+    want = {rnd(sign * l["payment"], 2) for l in pays}
+    days = [_d(l["date"]) for l in pays]
+    from datetime import timedelta
+    lines = o.search_read("account.bank.statement.line", [
+        ["journal_id", "in", [j["id"] for j in rd["bank_journals"]]],
+        ["date", ">=", (min(days) - timedelta(days=BANK_DAYS)).isoformat()],
+        ["date", "<=", (max(days) + timedelta(days=BANK_DAYS)).isoformat()],
+        ["amount", "in", sorted(want)]], ["date", "payment_ref", "amount", "journal_id", "move_id", "is_reconciled", "partner_id"],
+        order="date", limit=2000)
+    if not lines:
+        return {"rows": []}
+    counter = o.search_read("account.move.line", [["move_id", "in", [l["move_id"][0] for l in lines]],
+                                                  ["account_id.account_type", "not in", list(LIQUID)]],
+                            ["move_id", "account_id", "partner_id", "balance"])
+    by_move: dict = {}
+    for c in counter:
+        by_move.setdefault(c["move_id"][0], []).append(c)
+    mine = {lg["partner_id"]}
+    try:
+        mine |= {p["id"] for p in o.search_read("res.partner", [["id", "child_of", lg["partner_id"]]], ["id"])}
+    except Exception:
+        pass
+    acc_type = "asset_receivable" if side == "customer" else "liability_payable"
+    rows, used = [], set()
+    for l in sorted(pays, key=lambda x: x["date"]):
+        amt = rnd(sign * l["payment"], 2)
+        dl = _d(l["date"])
+        cands = [b for b in lines if b["id"] not in used and abs(b["amount"] - amt) < 0.5
+                 and abs((_d(b["date"]) - dl).days) <= BANK_DAYS]
+        if not cands:
+            continue
+        cands.sort(key=lambda b: abs((_d(b["date"]) - dl).days))
+        b = cands[0]
+        used.add(b["id"])
+        cps = by_move.get(b["move_id"][0], [])
+        susp = {j["suspense_account_id"][0] for j in rd["bank_journals"] if j.get("suspense_account_id")}
+        if not b["is_reconciled"] or all(c["account_id"][0] in susp for c in cps):
+            kind, where = "open", "Not matched yet in Odoo"
+        else:
+            real = [c for c in cps if c["account_id"][0] not in susp]
+            other = [c for c in real if c["partner_id"] and c["partner_id"][0] not in mine]
+            if other:
+                kind = "other_contact"
+                where = "Matched to " + ", ".join(sorted({c["partner_id"][1] for c in other})) + " (" + \
+                        ", ".join(sorted({c["account_id"][1] for c in other})) + ")"
+            elif any(rd["acc_by_id"].get(c["account_id"][0], {}).get("account_type") == acc_type for c in real):
+                kind, where = "same_contact", "Matched to this contact, but on another date or entry: check the period"
+            else:
+                kind = "account"
+                where = "Booked straight to " + ", ".join(sorted({c["account_id"][1] for c in real})) + " instead of this contact"
+        rows.append({"ledger": l, "line": b, "kind": kind, "where": where, "others": len(cands) - 1})
+    return {"rows": rows}
 
 
 def to_xlsx(lg: dict, res: dict, partner_name: str) -> bytes:
@@ -206,6 +280,9 @@ def to_xlsx(lg: dict, res: dict, partner_name: str) -> bytes:
     sheet("Amount differs", ["Ledger date", "Ledger number", "Description", "Ledger amount", "Odoo amount", "Odoo date", "Odoo entry", "Difference"],
           [[d["ledger"]["date"], d["ledger"].get("ref"), d["ledger"]["description"], d["ledger"]["charge"] or -d["ledger"]["payment"],
             d["odoo"]["amount"], d["odoo"]["date"], d["odoo"]["name"], d["diff"]] for d in res["diffs"]], "FDECEC")
+    sheet("Bank, not on contact", ["Ledger date", "Ledger number", "Description", "Payment", "Bank/cash", "Line date", "Line text", "In Odoo"],
+          [[r["ledger"]["date"], r["ledger"].get("ref"), r["ledger"]["description"], r["ledger"]["payment"], r["line"]["journal_id"][1],
+            r["line"]["date"], r["line"]["payment_ref"], r["where"]] for r in (res.get("bank") or {}).get("rows", [])], "FDECEC")
     sheet("Matched", ["Ledger date", "Ledger number", "Description", "Amount", "Odoo date", "Odoo entry", "How"],
           [[p["ledger"]["date"], p["ledger"].get("ref"), p["ledger"]["description"], p["odoo"]["amount"], p["odoo"]["date"],
             p["odoo"]["name"], p["how"]] for p in res["pairs"]], "E7F6EC")
