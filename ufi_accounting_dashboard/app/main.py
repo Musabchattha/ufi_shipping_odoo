@@ -64,6 +64,7 @@ def startup():
     for _ in range(int(os.environ.get("WORKERS", "2"))):
         threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=mailbox.loop, args=(add_file,), daemon=True).start()
+    reread.resume()   # read-agains cut off by a restart carry on
 
     def clean_memory():
         try:

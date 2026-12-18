@@ -32,6 +32,11 @@ def start(doc_ids: list[int]) -> int:
     return n
 
 
+def resume() -> None:
+    if store.q1("SELECT doc_id FROM rereads WHERE status='reading'"):
+        threading.Thread(target=_run, daemon=True).start()
+
+
 def _lines_sig(d: dict) -> str:
     return "; ".join(f"{(l.get('english') or l.get('description') or '')[:40]} {yen((l.get('quantity') or 0) * (l.get('unit_price') or 0))}"
                      for l in d.get("lines") or [])
