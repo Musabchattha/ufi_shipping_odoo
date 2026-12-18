@@ -347,23 +347,138 @@ def import_to_odoo(sid: int) -> dict:
         ids = o.create("account.bank.statement.line", [{
             "journal_id": st["journal_id"], "date": l["date"], "payment_ref": label(l) or "/", "amount": l["amount"],
         } for l in new])
-        idx = [i for i, l in enumerate(d["lines"]) if l.get("include", True) and l.get("amount")]
-        contiguous = idx and idx == list(range(idx[0], idx[-1] + 1)) and len(new) == len(lines)
-        if contiguous and d.get("opening_balance") is not None:
-            start = rnd(d["opening_balance"] + sum(l.get("amount") or 0 for l in d["lines"][:idx[0]]), 2)
-            stop = rnd(start + sum(l["amount"] for l in new), 2)
-            try:
-                o.create("account.bank.statement", [{
-                    "name": f"{d.get('bank_name') or 'Statement'} {first} to {last}",
-                    "journal_id": st["journal_id"], "line_ids": [[6, 0, ids]],
-                    "balance_start": start, "balance_end_real": stop,
-                }])
-            except Exception as e:
-                store.log("statement grouping skipped", str(e))
-    store.ex("UPDATE statements SET status='imported', imported=?, skipped=?, updated_at=? WHERE id=?",
-             (len(ids), len(lines) - len(new), store.now(), sid))
+        for l, oid in zip(new, ids):
+            l["odoo_id"] = oid
+    daily = {}
+    if ids:
+        try:
+            daily = daily_statements(st["journal_id"], d)
+        except Exception as e:
+            store.log("daily statements skipped", str(e))
+            daily = {"error": str(e)}
+    d["daily"] = daily
+    store.ex("UPDATE statements SET status='imported', imported=?, skipped=?, data=?, updated_at=? WHERE id=?",
+             (len(ids), len(lines) - len(new), store.jdump(d), store.now(), sid))
     store.log("statement imported", {"statement": sid, "new_lines": len(ids), "skipped_duplicates": len(lines) - len(new)})
-    return {"imported": len(ids), "skipped": len(lines) - len(new)}
+    return {"imported": len(ids), "skipped": len(lines) - len(new), "daily": daily}
+
+
+def _running(d: dict) -> list[tuple[float, float]]:
+    """(balance before, balance after) for every line of the file, from the opening balance and every amount."""
+    bal = d.get("opening_balance")
+    out = []
+    for l in d.get("lines", []):
+        before = bal
+        if bal is not None:
+            bal = rnd(bal + (l.get("amount") or 0), 2)
+        out.append((before, bal))
+    return out
+
+
+def daily_statements(journal_id: int, d: dict) -> dict:
+    """Group the lines this file sent to Odoo into one Odoo bank statement per day, with the bank's own
+    opening and closing balance for that day. A day is skipped when some of its lines were already in Odoo
+    (they belong to whatever Odoo has for that day). Statements the dashboard made earlier for these lines are
+    replaced; the lines and their entries are not touched."""
+    if d.get("opening_balance") is None:
+        return {"made": 0, "note": "No opening balance, so no daily statements were made."}
+    o = odoo()
+    run = _running(d)
+    days: dict[str, list] = {}
+    mixed: set[str] = set()
+    for l, (before, after) in zip(d.get("lines", []), run):
+        if not l.get("amount") or not l.get("date"):
+            continue
+        if l.get("odoo_id"):
+            days.setdefault(l["date"], []).append((l["odoo_id"], before, after))
+        else:
+            mixed.add(l["date"])
+    ids = [i for v in days.values() for i, _, _ in v]
+    if not ids:
+        return {"made": 0}
+    have = o.read("account.bank.statement.line", ids, ["statement_id", "state"])
+    gone = {h["id"] for h in have if h["state"] != "posted"}
+    old = {h["statement_id"][0] for h in have if h["statement_id"]}
+    if old:  # only statements made of these lines alone (made by the dashboard) are replaced
+        safe = [s["id"] for s in o.read("account.bank.statement", list(old), ["line_ids"]) if set(s["line_ids"]) <= set(ids)]
+        if safe:
+            o.call("account.bank.statement", "unlink", ids=safe)
+    made = []
+    bank = d.get("bank_name") or "Statement"
+    for day in sorted(days):
+        rows = [r for r in days[day] if r[0] not in gone]
+        if day in mixed or not rows:
+            continue
+        sid = o.create("account.bank.statement", [{
+            "name": f"{bank} {day}", "journal_id": journal_id, "line_ids": [[6, 0, [r[0] for r in rows]]],
+            "balance_start": rows[0][1], "balance_end_real": rows[-1][2]}])[0]
+        made.append(sid)
+    res = {"made": len(made), "skipped_days": sorted(mixed & set(days))}
+    if made:
+        info = o.read("account.bank.statement", made, ["name", "is_valid", "is_complete", "balance_start", "first_line_index"])
+        bad = [s for s in info if not s["is_valid"]]
+        res["invalid"] = [s["name"] for s in bad]
+        res["incomplete"] = [s["name"] for s in info if not s["is_complete"]]
+        if bad:
+            first = min(bad, key=lambda s: s["first_line_index"] or "")
+            prev = o.search_read("account.bank.statement", [["journal_id", "=", journal_id], ["first_line_index", "<", first["first_line_index"]],
+                                                            ["first_line_index", "!=", False]],
+                                 ["name", "balance_end_real"], order="first_line_index desc", limit=1)
+            if prev:
+                res["gap"] = {"statement": first["name"], "bank_start": first["balance_start"], "prev_name": prev[0]["name"],
+                              "prev_end": prev[0]["balance_end_real"], "diff": rnd(first["balance_start"] - prev[0]["balance_end_real"], 2)}
+    store.log("daily statements", res)
+    return res
+
+
+def link_sent_lines(sid: int) -> int:
+    """For files sent before line ids were kept: find each sent line in Odoo again (date, amount, text)."""
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    d = store.jload(st["data"])
+    sent = [l for l in d["lines"] if l.get("include", True) and l.get("amount") and l.get("date") and not l.get("odoo_id")]
+    if not sent:
+        return 0
+    first, last = min(l["date"] for l in sent), max(l["date"] for l in sent)
+    pool = defaultdict(list)
+    for e in odoo().search_read("account.bank.statement.line", [["journal_id", "=", st["journal_id"]], ["date", ">=", first], ["date", "<=", last]],
+                                ["date", "amount", "payment_ref"], order="internal_index"):
+        pool[(e["date"], rnd(e["amount"], 2))].append(e)
+    n = 0
+    for l in sent:
+        cands = pool.get((l["date"], rnd(l["amount"], 2))) or []
+        pick = next((c for c in cands if norm(c["payment_ref"]) in (norm(label(l)), norm(l["description"]))), None) or (cands[0] if len(cands) == 1 else None)
+        if pick:
+            l["odoo_id"] = pick["id"]
+            cands.remove(pick)
+            n += 1
+    store.ex("UPDATE statements SET data=? WHERE id=?", (store.jdump(d), sid))
+    return n
+
+
+def regroup_daily(sid: int) -> dict:
+    link_sent_lines(sid)
+    st = store.q1("SELECT * FROM statements WHERE id=?", (sid,))
+    d = store.jload(st["data"])
+    res = daily_statements(st["journal_id"], d)
+    d["daily"] = res
+    store.ex("UPDATE statements SET data=?, updated_at=? WHERE id=?", (store.jdump(d), store.now(), sid))
+    return res
+
+
+def daily_text(res: dict) -> str:
+    if not res:
+        return ""
+    if res.get("error"):
+        return f" Daily statements were not made: {res['error']}"
+    t = f" {res.get('made', 0)} daily statement(s) made in Odoo."
+    if res.get("skipped_days"):
+        t += f" Days with lines Odoo already had were left as they are: {', '.join(res['skipped_days'][:5])}."
+    g = res.get("gap")
+    if g:
+        t += (f" Odoo marks {g['statement']} as not valid because the bank's balance before it is {yen(g['bank_start'])} "
+              f"but Odoo's previous statement {g['prev_name']} ends at {yen(g['prev_end'])} (difference {yen(g['diff'])}). "
+              "Something before that day is missing or different in Odoo.")
+    return t
 
 
 # -- matching ----------------------------------------------------------------

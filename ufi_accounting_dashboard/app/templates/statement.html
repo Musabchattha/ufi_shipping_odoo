@@ -19,6 +19,14 @@
 
 {% if locked %}
 <div class="flash ok">Sent to Odoo: {{ st.imported }} new line(s); {{ st.skipped }} were already there. <a class="btn small primary" href="/match?journal_id={{ st.journal_id }}">Match them →</a></div>
+{% set dy = d.daily or {} %}
+<div class="card"><h2>Odoo statements by day</h2>
+{% if dy.made %}<p>{{ dy.made }} daily statement(s) in Odoo, each with the bank's opening and closing balance for that day.
+{% if dy.invalid %}<span class="tag red">{{ dy.invalid|length }} not valid</span>{% else %}<span class="tag green">all valid</span>{% endif %}</p>{% endif %}
+{% if dy.gap %}<div class="flash warn">Odoo marks <b>{{ dy.gap.statement }}</b> as not valid: the bank's balance before it is {{ dy.gap.bank_start|yen }}, but Odoo's previous statement <b>{{ dy.gap.prev_name }}</b> ends at {{ dy.gap.prev_end|yen }} (difference {{ dy.gap.diff|yen }}). Something before that day is missing or different in Odoo; the later days follow on from it once that is fixed.</div>{% endif %}
+{% if dy.skipped_days %}<p class="small muted">Days where Odoo already had some lines were left as they are: {{ dy.skipped_days|join(', ') }}.</p>{% endif %}
+{% if dy.error %}<div class="flash error">{{ dy.error }}</div>{% endif %}
+<button name="action" value="regroup" class="btn" data-confirm="Group the lines this file sent into one Odoo statement per day? Statements made of these lines only are replaced; the entries themselves are not changed." data-title="Daily statements" data-ok="Make daily statements" data-busy="Making daily statements in Odoo…">{{ 'Make them again' if dy.made else 'Make one Odoo statement per day' }}</button></div>
 {% elif errors %}
 <div class="nextstep bad"><b>Before sending:</b> fix the {{ errors|length }} red item{{ 's' if errors|length > 1 }} below.</div>
 {% elif stats.send == 0 %}

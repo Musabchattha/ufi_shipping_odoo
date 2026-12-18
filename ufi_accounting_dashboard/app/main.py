@@ -543,8 +543,13 @@ async def statement_action(request: Request, sid: int):
             return RedirectResponse(f"/statements/{sid}", 303)
         if act == "import":
             r = bank.import_to_odoo(sid)
-            flash(request, f"{r['imported']} line(s) added to Odoo; {r['skipped']} already there were skipped. Now match them.")
+            flash(request, f"{r['imported']} line(s) added to Odoo; {r['skipped']} already there were skipped." + bank.daily_text(r.get("daily"))
+                  + " Now match them.", "warn" if (r.get("daily") or {}).get("gap") or (r.get("daily") or {}).get("error") else "ok")
             return RedirectResponse(f"/match?journal_id={store.q1('SELECT journal_id FROM statements WHERE id=?', (sid,))['journal_id']}", 303)
+        if act == "regroup":
+            r = bank.regroup_daily(sid)
+            flash(request, "Odoo statements regrouped by day." + bank.daily_text(r), "warn" if r.get("gap") else "ok")
+            return RedirectResponse(f"/statements/{sid}", 303)
         if act == "save" and "flash" not in request.session:
             flash(request, "Saved and checked again.")
         if act == "reread":
