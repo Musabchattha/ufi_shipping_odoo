@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from . import bank, store
 from .core import odoo, ref_data, rnd
 
-COST_TYPES = {"expense", "expense_direct_cost", "expense_depreciation", "asset_current", "asset_prepayments"}
+COST_TYPES = {"expense", "expense_direct_cost", "expense_depreciation", "asset_prepayments"}
 
 
 def skip_codes() -> set[str]:
@@ -62,6 +62,9 @@ def missing(date_from: str | None = None, date_to: str | None = None, journal_id
         other = [a for a in by_move[l["move_id"][0]] if a["account_id"][0] != liq]
         text = l["payment_ref"] or ""
         if bank.looks_like_transfer(text) or any(bank.norm(w) in bank.norm(text) for w in bank.FEE_WORDS):
+            continue
+        # matched to a bill, a payment (outstanding payments account) or anything else in Odoo: it has its paperwork
+        if any(a["reconciled"] for a in other):
             continue
         why = None
         for a in other:
