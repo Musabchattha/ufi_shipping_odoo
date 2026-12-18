@@ -638,6 +638,18 @@ def suggest(journal_id: int) -> list[dict]:
         if not r["suggestion"] and r["line"]["id"] in groups:
             r["suggestion"] = groups[r["line"]["id"]]
             used.update(i["id"] for i in r["suggestion"]["items"])
+    # a single purchase receipt found another way (e.g. its number in the text) is also paid payment-first
+    try:
+        rids = {x["id"] for x in odoo().search_read("account.move.line", [["parent_state", "=", "posted"], ["reconciled", "=", False],
+                                                       ["account_id.account_type", "=", "liability_payable"],
+                                                       ["move_id.move_type", "=", "in_receipt"]], ["id"])}
+        for r in results:
+            s_ = r["suggestion"]
+            if s_ and not s_.get("receipts") and not s_.get("parts") and abs(s_["difference"]) < 0.5 \
+                    and all(i["id"] in rids for i in s_["items"]):
+                s_["receipts"] = True
+    except Exception as e:
+        store.log("receipt check failed", str(e))
     # internal transfers for lines that pay no invoice
     try:
         xf = transfer_candidates(journal_id, [r["line"] for r in results if not r["suggestion"]])
@@ -1269,11 +1281,19 @@ NAME_STOP = {
 _CONT = re.compile(r"\b[A-Z]{4}\d{7}\b")
 
 
+_CONT_LOOSE = re.compile(r"\b([A-Z]{4})[ \-]?(\d{6})[ \-]?(\d)\b")
+
+
+def containers(text: str) -> set[str]:
+    """Container numbers in a text (4 letters + 7 digits, also when OCR put a space or dash inside)."""
+    return {a + b + c for a, b, c in _CONT_LOOSE.findall(norm(text))}
+
+
 def name_tokens(text: str) -> set[str]:
     """Words that can tie a receipt to a cash line: people's names, places, container numbers."""
     t = norm(text)
-    toks = {w for w in re.findall(r"[A-Z]{3,}", _CONT.sub(" ", t)) if w not in NAME_STOP}
-    return toks | set(_CONT.findall(t))
+    toks = {w for w in re.findall(r"[A-Z]{3,}", _CONT_LOOSE.sub(" ", t)) if w not in NAME_STOP}
+    return toks | containers(t)
 
 
 def _receipt_pool(used: set[int]) -> list[dict]:
@@ -1313,16 +1333,18 @@ def _names(tokens: set[str], generic: set[str]) -> set[str]:
     return {t for t in tokens if t not in PLACE_WORDS and t not in generic and not _CONT.fullmatch(t)}
 
 
-def _best_subset(cands: list[tuple[dict, int]], target: int, max_n: int = 8, budget: int = 150000):
+def _best_subset(cands: list[tuple[dict, int]], target: int, max_n: int = 8, budget: int = 150000, min_n: int = 2):
     """Receipts adding up to target exactly with the smallest total date gap.
-    Returns (total gap, items, how many different sets share that best gap) or None."""
+    Returns (total gap, items, alternatives with the same gap) or None."""
+    if target == 0:
+        return 0, [], []
     cands = sorted(cands, key=lambda c: (abs(c[1]), c[0]["id"]))
     vals = [int(round(abs(i["amount_residual"]))) for i, _ in cands]
     gaps = [abs(g) for _, g in cands]
     suffix = [0] * (len(vals) + 1)
     for k in range(len(vals) - 1, -1, -1):
         suffix[k] = suffix[k + 1] + vals[k]
-    best = {"cost": None, "pick": None, "ties": 0}
+    best = {"cost": None, "picks": []}
     steps = [0]
     pick: list[int] = []
 
@@ -1331,10 +1353,12 @@ def _best_subset(cands: list[tuple[dict, int]], target: int, max_n: int = 8, bud
         if steps[0] > budget:
             return
         if left == 0:
+            if len(pick) < min_n:
+                return
             if best["cost"] is None or cost < best["cost"]:
-                best.update(cost=cost, pick=list(pick), ties=1)
-            elif cost == best["cost"]:
-                best["ties"] += 1
+                best.update(cost=cost, picks=[list(pick)])
+            elif cost == best["cost"] and len(best["picks"]) < 4:
+                best["picks"].append(list(pick))
             return
         if k >= len(vals) or len(pick) >= max_n or suffix[k] < left:
             return
@@ -1346,81 +1370,107 @@ def _best_subset(cands: list[tuple[dict, int]], target: int, max_n: int = 8, bud
             pick.pop()
         dfs(k + 1, left, cost)
     dfs(0, target, 0)
-    if best["pick"] is None or len(best["pick"]) < 2:
+    if best["cost"] is None:
         return None
-    return best["cost"], [cands[k][0] for k in best["pick"]], best["ties"]
+    sets = [[cands[k][0] for k in p] for p in best["picks"]]
+    # sets that only swap tickets of the same amount and date are the same thing in the books
+    sig = lambda items: tuple(sorted((int(round(abs(i["amount_residual"]))), i["rdate"]) for i in items))
+    alts = [x for x in sets[1:] if sig(x) != sig(sets[0])]
+    return best["cost"], sets[0], alts
 
 
-def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: int = 3) -> dict:
+def receipt_groups(lines: list[dict], used: set[int], before: int = 1, after: int = 3,
+                   cont_before: int = 3, cont_after: int = 5) -> dict:
     """Purchase receipts (e.g. toll tickets) that together make up one cash/bank payment.
 
-    A receipt can only go with a line that names the same person (driver) or the same container, dated from 1 day
-    before to 3 days after the line. Place and company words do not count. Tickets are shared out over all lines
-    together, the closest dates first, so an early line cannot take a later trip's tickets. Only a group tied by
-    the container number is ticked for you; the rest are marked 'check'."""
+    1. Tickets that carry the line's container number go first (dated 3 days before to 5 after the line).
+    2. The rest is filled up from tickets with the same driver, 1 day before to 3 days after, that carry no
+       container number. A ticket with container X never goes to a line for container Y.
+    3. Lines with no container use name and date only.
+    Place and company words do not count. Tickets are shared out over all lines together: container lines first,
+    then the closest dates. Only a group made wholly of container tickets is ticked for you; others are 'check'."""
     if not lines:
         return {}
     pool = _receipt_pool(used)
     if not pool:
         return {}
-    # a word on most open receipts (e.g. a company name printed on every ticket) says nothing about the trip
-    freq = Counter(t for i in pool for t in i["tokens"])
+    freq = Counter(t for i in pool for t in i["tokens"] if not _CONT.fullmatch(t))
     generic = {t for t, n in freq.items() if len(pool) >= 6 and n > 0.6 * len(pool)}
+    for i in pool:
+        i["conts"] = containers(i["text"])
+        i["names"] = _names(i["tokens"], generic)
     info = {}
     for l in lines:
         target = int(round(abs(l["amount"])))
         if target <= 0 or abs(abs(l["amount"]) - target) > 0.001:
             continue
-        lt = name_tokens(l["payment_ref"] or "")
-        names, conts = _names(lt, generic), set(_CONT.findall(norm(l["payment_ref"] or "")))
+        text = l["payment_ref"] or ""
+        names, conts = _names(name_tokens(text), generic), containers(text)
         if not names and not conts:
             continue
         ld = date.fromisoformat(l["date"])
-        cands = []
+        by_cont, by_name = [], []
         for i in pool:
             gap = (date.fromisoformat(i["rdate"]) - ld).days
-            if not -before <= gap <= after:
-                continue
-            i_names = _names(i["tokens"], generic)
-            same_cont = bool(conts & i["tokens"])
-            same_name = bool(names & i_names)
-            if names and i_names and not same_name and not same_cont:
-                continue        # the ticket names another driver
-            if same_name or same_cont:
-                cands.append((i, gap, same_cont))
-        if len(cands) >= 2:
-            info[l["id"]] = {"line": l, "target": target, "cands": cands, "names": names, "conts": conts}
+            if i["conts"]:
+                if conts & i["conts"] and -cont_before <= gap <= cont_after:
+                    by_cont.append((i, gap))
+                continue        # a ticket with a container only goes to a line for that container
+            if -before <= gap <= after and names & i["names"]:
+                by_name.append((i, gap))
+        if by_cont or len(by_name) >= 2:
+            info[l["id"]] = {"line": l, "target": target, "by_cont": by_cont, "by_name": by_name, "names": names, "conts": conts}
+
+    def plan(x, taken):
+        bc = [(i, g) for i, g in x["by_cont"] if i["id"] not in taken]
+        bn = [(i, g) for i, g in x["by_name"] if i["id"] not in taken]
+        total_c = sum(int(round(abs(i["amount_residual"]))) for i, _ in bc)
+        if bc and total_c > x["target"]:
+            r = _best_subset(bc, x["target"], min_n=1)       # more container tickets than money: the best of them
+            return (r[0], r[1], r[2], len(r[1])) if r else None
+        rest = x["target"] - total_c
+        if rest == 0 and bc:
+            return sum(abs(g) for _, g in bc), [i for i, _ in bc], [], len(bc)
+        r = _best_subset(bn, rest, min_n=1 if bc else 2)
+        if not r:
+            return None
+        return sum(abs(g) for _, g in bc) + r[0], [i for i, _ in bc] + r[1], [[i for i, _ in bc] + a for a in r[2]], len(bc)
+
     taken: set[int] = set()
     out = {}
     while info:
         best_line, best = None, None
         for lid, x in list(info.items()):
-            cands = [(i, g) for i, g, _ in x["cands"] if i["id"] not in taken]
-            r = _best_subset(cands, x["target"]) if len(cands) >= 2 else None
+            r = plan(x, taken)
             if not r:
                 del info[lid]
                 continue
-            key = (r[0] / len(r[1]), r[0], x["line"]["date"], lid)
+            cost, found, alts, n_cont = r
+            key = (0 if n_cont else 1, cost / len(found), cost, x["line"]["date"], lid)
             if best is None or key < best[0]:
                 best_line, best = lid, (key, r)
         if best_line is None:
             break
         x = info.pop(best_line)
-        _, (cost, found, ties) = best
+        cost, found, alts, n_cont = best[1]
         taken.update(i["id"] for i in found)
-        by_cont = {i["id"] for i, _, c in x["cands"] if c}
-        all_cont = all(i["id"] in by_cont for i in found)
         d1, d2 = min(i["rdate"] for i in found), max(i["rdate"] for i in found)
-        tie = set().union(*(x["names"] & _names(i["tokens"], generic) for i in found)) | (x["conts"] if all_cont else set())
-        why = (f"{len(found)} purchase receipts add up exactly: same {'container' if all_cont else 'driver'} "
-               f"({', '.join(sorted(tie)[:3])}), dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}).")
-        if ties > 1:
-            why += f" {ties} sets of tickets fit equally well: check which ones."
-        conf = "high" if all_cont and ties == 1 else "check"
+        tie_names = sorted(set().union(*(x["names"] & i["names"] for i in found)))
+        parts = []
+        if n_cont:
+            parts.append(f"{n_cont} with container {', '.join(sorted(x['conts']))}")
+        if len(found) > n_cont:
+            parts.append(f"{len(found) - n_cont} with driver {', '.join(tie_names[:3])}")
+        why = (f"{len(found)} purchase receipt{'s' if len(found) > 1 else ''} add up exactly ({'; '.join(parts)}), "
+               f"dated {d1}{' to ' + d2 if d2 != d1 else ''} (line {x['line']['date']}).")
+        if alts:
+            why += " Other sets that fit as well: " + " | ".join(" + ".join(f"{i['move_name']} {i['rdate']}" for i in a) for a in alts[:3]) + "."
+        conf = "high" if n_cont == len(found) and not alts else "check"
         if conf == "check":
-            why += " Rests on the name and the amount only: check before matching."
+            why += " Check before matching."
         sug = _mk(found, -x["target"], conf, why + " A payment is made for each receipt from this line.")
         sug["receipts"] = True
+        sug["alts"] = alts
         out[best_line] = sug
     return out
 
