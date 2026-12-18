@@ -63,7 +63,7 @@
 <td class="nowrap">{% if l.status == 'odoo' %}<span class="tag">In Odoo</span>{% elif l.status == 'covered' %}<span class="tag" title="Booked differently in Odoo, but the balances agree after this part">In Odoo’s balance</span>{% elif l.status == 'new' %}<span class="tag green">New</span>{% elif l.status == 'check' %}<span class="tag yellow" title="Dated before Odoo's last date but not found in Odoo">Not in Odoo?</span>{% elif l.status == 'nodate' %}<span class="tag red">Date?</span>{% else %}<span class="tag">Heading</span>{% endif %}</td>
 {% if sheets %}<td class="small nowrap">{{ l.sheet }}</td>{% endif %}
 <td><input name="l_date" value="{{ l.date }}" size="10" placeholder="YYYY-MM-DD" class="{{ 'need' if l.status == 'nodate' and inc }}" title="{{ 'Date taken from Odoo' if l.date_from_odoo }}">{% if l.date_from_odoo %}<small class="muted">from Odoo</small>{% endif %}</td>
-<td><input name="l_description" value="{{ l.description }}" class="wide"></td>
+<td><input name="l_english" value="{{ l.english or '' }}" class="wide" placeholder="English" title="English text for Odoo. Your changes are remembered for the same bank text."><input type="hidden" name="l_description" value="{{ l.description }}"><small class="muted orig">{{ l.description }}</small></td>
 <td><input name="l_amount" class="num {{ 'in' if l.amount and l.amount > 0 }}" value="{{ '%.0f'|format(l.amount) if l.amount == l.amount|int else l.amount }}" size="9"></td>
 <td><input name="l_balance" class="num" value="{{ '%.0f'|format(l.balance) if l.balance is not none else '' }}" size="9"></td>
 <td class="num {{ 'bad' if l.bad }}">{{ l.running|yen }}</td></tr>

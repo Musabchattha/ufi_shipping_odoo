@@ -20,6 +20,16 @@ so it works the same on the test copy and on the live Odoo.
   lines like “ｺｳｿｸﾋ ETC” or “ﾃｽｳﾘﾖｳ” were booked to. The matching page proposes the same account for new ones.
 - What you correct in the dashboard is remembered too.
 
+## Musashino Bank statements (武蔵野銀行 入出金明細 PDF)
+- The PDF is read straight from its text, not by the AI, so every date and amount is exact. The running balance is
+  checked on every line; if anything does not add up, the AI reader is used instead and tells you why.
+- Every line gets an English description: 手数料 = Bank transfer fee, 支払機 = ATM cash withdrawal, ＰＢ = transfer
+  to a person or company (name romanised), money in = Received from (name). Names are translated once by the AI
+  and remembered. If you correct the English on the statement page, your wording is used next time.
+- What Odoo gets as the label is set in Settings: English | Japanese (default, best for matching), English only,
+  or Japanese only.
+- ATM withdrawals with 手数料２２０: the ¥220 goes to Bank fees and the rest is the transfer to the cash book.
+
 ## What it checks before anything goes to Odoo
 
 **Bills, receipts and invoices**

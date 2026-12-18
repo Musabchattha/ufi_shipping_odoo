@@ -68,6 +68,7 @@ STATEMENT_SCHEMA = _obj({
         "sheet": _s(True),
         "date": _s(),
         "description": _s(),
+        "english": _s(True),
         "amount_in": _n(True),
         "amount_out": _n(True),
         "balance": _n(True),
@@ -215,7 +216,8 @@ def read_statement(api_key, model, data, filename, mime, cash=False) -> dict:
         what + "Return EVERY transaction "
         "line in order, from every page, with nothing skipped or merged. Dates YYYY-MM-DD (convert Japanese era dates; "
         "令和8年 = 2026). amount_in = money received (お預り/入金), amount_out = money paid (お支払/出金); fill one and "
-        "set the other to null. Copy description text exactly as printed (keep katakana), including who bought or received it. balance = the running balance "
+        "set the other to null. Copy description text exactly as printed (keep katakana), including who bought or received it. "
+        "english = the same description in plain English (see the translation rules below). balance = the running balance "
         "printed on that line (残高), or null. opening_balance = balance before the first line; closing_balance = "
         "balance after the last line. Never invent numbers; list anything unreadable in warnings."
         " An Excel file may have several tabs, each starting with a line '# sheet NAME'. Read EVERY tab, in order, and put "
@@ -223,8 +225,35 @@ def read_statement(api_key, model, data, filename, mime, cash=False) -> dict:
         "the first tab; closing_balance the balance after the last line of the last tab. If a tab looks like a summary "
         "or a copy of other tabs, still list its rows but say so in warnings, naming the tab."
     )
+    system += "\n\nTranslation rules for 'english':\n" + TRANSLATE_RULES
     content = file_to_content(data, filename, mime) + [{"type": "input_text", "text": "Extract the statement."}]
     return _call(api_key, model, system, content, STATEMENT_SCHEMA, "statement")
+
+
+TRANSLATE_RULES = (
+    "Japanese bank texts are short and cut off at a fixed width. Write plain, short English an accountant would "
+    "type into Odoo. Names of people and companies: romanise in Hepburn with normal capitals (the bank writes small "
+    "kana as big ones: シヤ = シャ, チヤ = チャ, ヨウ = yō -> 'yo'), e.g. ﾀｸﾐｵｵﾂｶ = Takumi Otsuka, "
+    "ユニトウキヨウインタ－ナシヨナ = Uni Tokyo International, チヤツタモ－タ－ス = Chatta Motors. "
+    "カ） or （カ = Co., Ltd. (株式会社), ユ） or （ユ = Ltd. (有限会社); write it after the name. "
+    "Prefixes: ＰＢ = online bank transfer sent ('Transfer to NAME'); ＰＥ = Pay-easy payment ('Pay-easy: WHAT'); "
+    "支払機 = ATM cash withdrawal; 手数料 alone = bank transfer fee; 手数料 ２２０ after 支払機 = the amount includes "
+    "a ¥220 ATM fee ('ATM cash withdrawal (incl. ATM fee ¥220)'). A line with money received and a name = "
+    "'Received from NAME'. Known words: シヤカイホケンリヨウトウ = social insurance premiums, ビジネスダイレクト = "
+    "online banking monthly fee, ムサシノビザ = Musashino VISA card payment, 利息 = interest, 振替 = transfer between "
+    "accounts. Never guess a different name; if a name is cut off, romanise what is there."
+)
+
+TRANSLATE_SCHEMA = _obj({"items": {"type": "array", "items": _obj({"text": _s(), "english": _s()})}})
+
+
+def translate(api_key, model, texts: list[str]) -> dict:
+    """English for bank/cash texts, copied back with the exact input text."""
+    system = "You translate Japanese bank statement descriptions to English for bookkeeping.\n" + TRANSLATE_RULES + (
+        "\nReturn one item per input line, with 'text' copied exactly as given.")
+    content = [{"type": "input_text", "text": "\n".join(texts)}]
+    out = _call(api_key, model, system, content, TRANSLATE_SCHEMA, "translations")
+    return {i["text"]: i["english"] for i in out.get("items", [])}
 
 
 def guess_partners(api_key, model, texts: list[str], partners: list[str]) -> dict:

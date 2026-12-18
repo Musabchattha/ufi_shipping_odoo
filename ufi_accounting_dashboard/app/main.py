@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, learn, ledgers, store
+from . import ai, bank, bills, jpbank, learn, ledgers, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -495,7 +495,7 @@ async def statement_action(request: Request, sid: int):
             d = store.jload(st["data"], {})
             d["opening_balance"] = _num(form.get("opening_balance"), None) if form.get("opening_balance") else None
             d["closing_balance"] = _num(form.get("closing_balance"), None) if form.get("closing_balance") else None
-            dates, descs, amts, bals, seqs, shts = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance", "l_seq", "l_sheet"))
+            dates, descs, amts, bals, seqs, shts, engs = (form.getlist(k) for k in ("l_date", "l_description", "l_amount", "l_balance", "l_seq", "l_sheet", "l_english"))
             inc = set(form.getlist("l_include"))
             prev = {l.get("seq", i): l for i, l in enumerate(d.get("lines", []))}
             new_lines = []
@@ -505,7 +505,10 @@ async def statement_action(request: Request, sid: int):
                 inc_now = str(i) in inc
                 nl = {"date": dates[i].strip(), "description": descs[i].strip(), "amount": _num(amts[i]),
                       "balance": _num(bals[i], None) if bals[i].strip() else None, "include": inc_now,
-                      "seq": seq, "sheet": shts[i] if i < len(shts) else ""}
+                      "seq": seq, "sheet": shts[i] if i < len(shts) else "",
+                      "english": engs[i].strip() if i < len(engs) else old_l.get("english", "")}
+                if nl["english"] and nl["english"] != (old_l.get("english") or ""):
+                    jpbank.remember(nl["description"], nl["english"])  # your wording is used next time
                 for k in ("in_odoo", "odoo_date", "date_from_odoo", "user_set", "covered"):
                     if k in old_l:
                         nl[k] = old_l[k]
@@ -705,7 +708,7 @@ def ledger_xlsx(lid: int):
 @app.get("/settings", response_class=HTMLResponse)
 def settings(request: Request):
     s = {k: store.get_setting(k) for k in ("odoo_url", "odoo_db", "openai_model", "rules", "auto_draft", "auto_post",
-                                           "fee_tolerance", "fee_account_code", "transfer_account_code")}
+                                           "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text")}
     s.setdefault("openai_model", ai.DEFAULT_MODEL)
     return render(request, "settings.html", s=s, odoo_key=store.masked("odoo_api_key"), ai_key=store.masked("openai_api_key"),
                   default_model=ai.DEFAULT_MODEL)
@@ -716,7 +719,7 @@ async def settings_save(request: Request):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action", "save")
     if act == "save":
-        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code"):
+        for k in ("odoo_url", "odoo_db", "openai_model", "fee_tolerance", "fee_account_code", "transfer_account_code", "statement_text"):
             store.set_setting(k, (form.get(k) or "").strip())
         store.set_setting("rules", (form.get("rules") or "").strip() or DEFAULT_RULES)
         store.set_setting("auto_draft", "1" if form.get("auto_draft") else "0")

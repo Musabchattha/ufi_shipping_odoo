@@ -7,7 +7,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 
-from . import ai, learn, store
+from . import ai, jpbank, learn, store
 from .core import odoo, ref_data, rnd, yen
 
 
@@ -18,15 +18,33 @@ def process_file(file_id: int) -> None:
         with open(f["path"], "rb") as fh:
             data = fh.read()
         cash = f["kind"] == "cash"
-        out = ai.read_statement(store.get_setting("openai_api_key"), store.get_setting("openai_model", ai.DEFAULT_MODEL),
-                                data, f["filename"], f["mime"], cash=cash)
+        key, model = store.get_setting("openai_api_key"), store.get_setting("openai_model", ai.DEFAULT_MODEL)
+        out = None if cash else jpbank.read_exact(data, f["filename"])
+        if out is None:
+            out = ai.read_statement(key, model, data, f["filename"], f["mime"], cash=cash)
+        # English for every text: remembered, fixed rules, the AI's own reading, then one translation call
+        texts = [l.get("description") or "" for l in out.get("lines") or []]
+        given = {l.get("description"): l.get("english") for l in out.get("lines") or [] if l.get("english")}
+
+        def translate(todo):
+            got = {t: given[t] for t in todo if t in given}
+            rest = [t for t in todo if t not in given]
+            if rest and key:
+                got |= ai.translate(key, model, rest)
+            return got
+        try:
+            eng = jpbank.english_for(texts, translate)
+        except Exception as e:
+            eng = given
+            out.setdefault("warnings", []).append(f"English translation failed ({e}); the lines keep the Japanese text.")
         lines = []
         for l in out.get("lines") or []:
             amt = (l.get("amount_in") or 0) - (l.get("amount_out") or 0)
             d = (l.get("date") or "")[:10]
             # rows with neither a date nor an amount are headings or balance brought/carried forward (繰越)
             keep = bool(_DATE.match(d)) or bool(amt)
-            lines.append({"date": d, "description": l.get("description") or "", "sheet": l.get("sheet") or "",
+            lines.append({"date": d, "description": l.get("description") or "", "english": eng.get(l.get("description") or "", ""),
+                          "sheet": l.get("sheet") or "",
                           "amount": rnd(amt, 2), "balance": l.get("balance"), "include": keep, "seq": len(lines)})
         out["lines"] = lines
         out["off_lines"] = []
@@ -40,7 +58,7 @@ def process_file(file_id: int) -> None:
                        (file_id, "needs_review", journal_id, store.jdump(out), store.now(), store.now()))
         recheck(sid)
         store.ex("UPDATE files SET status='done', error=NULL WHERE id=?", (file_id,))
-        store.log("statement read", {"file": f["filename"], "lines": len(lines)})
+        store.log("statement read", {"file": f["filename"], "lines": len(lines), "reader": out.get("reader", "ai")})
     except Exception as e:
         store.ex("UPDATE files SET status='error', error=? WHERE id=?", (str(e), file_id))
         store.log("statement read failed", {"file": f["filename"], "error": str(e)})
@@ -275,6 +293,11 @@ def _odoo_checks(st, d, lines) -> list[dict]:
     return out
 
 
+def label(l: dict) -> str:
+    """The text a statement line gets in Odoo (English and/or the printed text, by the Settings choice)."""
+    return jpbank.odoo_text(l.get("english") or "", l.get("description") or "")
+
+
 def duplicates(journal_id, lines, first, last) -> list[bool]:
     """True for each line that already exists in Odoo. Counts repeats, so two identical real lines stay two."""
     existing = odoo().search_read("account.bank.statement.line",
@@ -283,7 +306,9 @@ def duplicates(journal_id, lines, first, last) -> list[bool]:
     pool = Counter((e["date"], rnd(e["amount"], 2), norm(e["payment_ref"])) for e in existing)
     out = []
     for l in lines:
-        k = (l["date"], rnd(l["amount"], 2), norm(l["description"]))
+        k = (l["date"], rnd(l["amount"], 2), norm(label(l)))
+        if pool[k] <= 0:
+            k = (l["date"], rnd(l["amount"], 2), norm(l["description"]))
         if pool[k] > 0:
             pool[k] -= 1
             out.append(True)
@@ -320,7 +345,7 @@ def import_to_odoo(sid: int) -> dict:
     ids = []
     if new:
         ids = o.create("account.bank.statement.line", [{
-            "journal_id": st["journal_id"], "date": l["date"], "payment_ref": l["description"] or "/", "amount": l["amount"],
+            "journal_id": st["journal_id"], "date": l["date"], "payment_ref": label(l) or "/", "amount": l["amount"],
         } for l in new])
         idx = [i for i, l in enumerate(d["lines"]) if l.get("include", True) and l.get("amount")]
         contiguous = idx and idx == list(range(idx[0], idx[-1] + 1)) and len(new) == len(lines)
@@ -598,7 +623,7 @@ def account_guess(text: str, rd: dict):
     if row and row["account_id"] in rd["acc_by_id"]:
         return row["account_id"]
     t = norm(text)
-    if any(norm(w) in t for w in FEE_WORDS):
+    if any(norm(w) in t for w in FEE_WORDS) and not looks_like_transfer(text):  # ATM line with its fee is a transfer
         acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
         return acc["id"] if acc else None
     return None
@@ -616,9 +641,21 @@ def book_to_account(st_line_id: int, account_id: int, remember: bool = True) -> 
     susp = [m for m in mlines if m["account_id"][0] == journal["suspense_account_id"][0]]
     if len(susp) != 1:
         raise ValueError("This bank line has already been partly matched in Odoo. Finish it in Odoo.")
+    fee = atm_fee(st["payment_ref"], st["amount"])
+    xacc = transfer_account() if fee else None
     o.call("account.move", "button_draft", ids=[move_id])
     try:
-        o.write("account.move.line", [susp[0]["id"]], {"account_id": account_id})
+        if fee and xacc and xacc["id"] == account_id:
+            # ATM withdrawal that includes the ATM fee: the cash part goes to the transfer account, the fee to bank fees
+            fee_acc = ref_data()["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
+            if not fee_acc:
+                raise ValueError("The bank fee account in Settings was not found in Odoo.")
+            o.write("account.move", [move_id], {"line_ids": [
+                [2, susp[0]["id"], 0],
+                [0, 0, {"account_id": account_id, "name": st["payment_ref"], "balance": -st["amount"] - fee}],
+                [0, 0, {"account_id": fee_acc["id"], "name": "ATM fee", "balance": fee}]]})
+        else:
+            o.write("account.move.line", [susp[0]["id"]], {"account_id": account_id})
     finally:
         o.call("account.move", "action_post", ids=[move_id])
     if remember:
@@ -712,7 +749,7 @@ def set_sheets(d: dict, on: set[str]) -> bool:
 
 
 # -- internal transfers (bank <-> cash, bank <-> bank) -------------------------------
-XFER_WORDS = ("ATM", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ", "ﾋｷﾀﾞｼ", "ﾌﾘｶｴ", "振替", "引出", "現金", "預入", "ﾖﾃﾞﾝ", "ｱｽﾞｹｲﾚ", "TRANSFER", "DEPOSIT", "WITHDRAW")
+XFER_WORDS = ("支払機", "ｼﾊﾗｲｷ", "ATM", "ｶｰﾄﾞ", "ｹﾞﾝｷﾝ", "ﾋｷﾀﾞｼ", "ﾌﾘｶｴ", "振替", "引出", "現金", "預入", "ﾖﾃﾞﾝ", "ｱｽﾞｹｲﾚ", "TRANSFER", "DEPOSIT", "WITHDRAW")
 
 
 def transfer_account() -> dict | None:
@@ -727,6 +764,27 @@ def transfer_account() -> dict | None:
             return rd["acc_by_id"].get(comp["transfer_account_id"][0])
     except Exception:
         pass
+    return None
+
+
+def atm_fee(text: str, amount: float) -> float:
+    """ATM fee included in a cash withdrawal line (支払機 手数料２２０), 0 if none or it does not fit."""
+    fee = jpbank.fee_in_text(text or "")
+    limit = float(store.get_setting("fee_tolerance", "1000") or 0)
+    if fee and amount < 0 and fee < -amount and fee <= limit:
+        return float(fee)
+    return 0.0
+
+
+def _xfer_gap(a_amt: float, a_text: str, b_amt: float, b_text: str) -> float | None:
+    """0 when two lines are the two sides of one transfer, the ATM fee when the bank side includes it, else None."""
+    s = rnd(a_amt + b_amt, 2)
+    if abs(s) < 0.5:
+        return 0.0
+    for amt, text in ((a_amt, a_text), (b_amt, b_text)):
+        fee = atm_fee(text, amt)
+        if fee and abs(s + fee) < 0.5:
+            return fee
     return None
 
 
@@ -762,7 +820,7 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
         best = None
         for c in other_lines:
             key = ("line", c["id"])
-            if key in used or abs(c["amount"] + l["amount"]) >= 0.5:
+            if key in used or _xfer_gap(l["amount"], l["payment_ref"], c["amount"], c["payment_ref"]) is None:
                 continue
             gap = abs((date.fromisoformat(c["date"]) - d0).days)
             if gap > 3:
@@ -770,11 +828,13 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
             score = (2 if looks_like_transfer(l["payment_ref"] or "") or looks_like_transfer(c["payment_ref"] or "") else 0) + (3 - gap)
             if not best or score > best["score"]:
                 best = {"kind": "line", "id": c["id"], "date": c["date"], "text": c["payment_ref"], "journal": c["journal_id"][1],
-                        "amount": c["amount"], "score": score, "gap": gap}
+                        "amount": c["amount"], "score": score, "gap": gap,
+                        "fee": _xfer_gap(l["amount"], l["payment_ref"], c["amount"], c["payment_ref"])}
         for a in open_xfer:
             key = ("aml", a["id"])
             # bank line booked to the transfer account has balance = -amount of the money that moved in that journal
-            if key in used or abs(a["balance"] - l["amount"]) >= 0.5:
+            fee = atm_fee(l["payment_ref"], l["amount"])
+            if key in used or abs(a["balance"] - (l["amount"] + fee)) >= 0.5:
                 continue
             gap = abs((date.fromisoformat(a["date"]) - d0).days)
             if gap > 3:
@@ -782,7 +842,7 @@ def transfer_candidates(journal_id: int, lines: list[dict]) -> dict:
             score = 1 + (3 - gap) + (2 if looks_like_transfer(l["payment_ref"] or "") else 0)
             if not best or score > best["score"]:
                 best = {"kind": "aml", "id": a["id"], "date": a["date"], "text": a["name"], "journal": a["journal_id"][1],
-                        "amount": -a["balance"], "score": score, "gap": gap}
+                        "amount": -a["balance"], "score": score, "gap": gap, "fee": fee}
         if best:
             used.add((best["kind"], best["id"]))
             best["confidence"] = "high" if best["score"] >= 4 else "medium"
@@ -805,11 +865,11 @@ def reconcile_transfer(line_id: int, other: str) -> None:
         raise ValueError("This line is already matched in Odoo.")
     if kind == "line":
         b = o.read("account.bank.statement.line", [oid], ["amount", "is_reconciled", "move_id", "payment_ref"])[0]
-        if b["is_reconciled"] or abs(a["amount"] + b["amount"]) >= 0.5:
+        if b["is_reconciled"] or _xfer_gap(a["amount"], a["payment_ref"], b["amount"], b["payment_ref"]) is None:
             raise ValueError("The other side changed in Odoo. Refresh the page.")
     else:
         b_aml = o.read("account.move.line", [oid], ["balance", "reconciled", "account_id"])[0]
-        if b_aml["reconciled"] or abs(b_aml["balance"] - a["amount"]) >= 0.5:
+        if b_aml["reconciled"] or abs(b_aml["balance"] - (a["amount"] + atm_fee(a["payment_ref"], a["amount"]))) >= 0.5:
             raise ValueError("The other side changed in Odoo. Refresh the page.")
     # only remember the bank text for the transfer account when the text itself says transfer (ATM, ﾌﾘｶｴ...),
     # so a pair found by amount alone does not teach the dashboard that e.g. a person's name means 'transfer'

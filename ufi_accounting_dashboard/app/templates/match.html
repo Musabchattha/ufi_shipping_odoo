@@ -31,7 +31,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 {% elif r.transfer %}{% set x = r.transfer %}
 <td colspan="3"><b>Internal transfer</b> ↔ {{ x.journal }}: {{ x.date }} “{{ x.text }}” {{ x.amount|yen }}
 <input type="hidden" name="xfer_{{ l.id }}" value="{{ x.kind }}:{{ x.id }}">
-<br><small class="muted">Both sides go to {{ xacc.code if xacc }} {{ xacc.name if xacc }} and are matched together, so it is neither income nor expense and is not counted twice.</small></td>
+<br><small class="muted">Both sides go to {{ xacc.code if xacc }} {{ xacc.name if xacc }} and are matched together, so it is neither income nor expense and is not counted twice.{% if x.fee %} The ATM fee {{ x.fee|yen }} goes to bank fees.{% endif %}</small></td>
 <td><span class="tag {{ 'green' if x.confidence=='high' else 'yellow' }}">{{ x.confidence }}</span> <small>Opposite amount in {{ x.journal }}{{ ', same day' if x.gap == 0 else ', ' ~ x.gap ~ ' day(s) apart' }}.</small></td>
 {% else %}
 <td colspan="4"><span class="muted">No invoice or bill found.</span>{% if r.xfer_hint %} <span class="tag yellow">Looks like an internal transfer</span> <small class="muted">The other side (e.g. the cash book) is not in Odoo yet. Booking it to the transfer account now is fine: it will be matched when the other side arrives.</small>{% endif %}
