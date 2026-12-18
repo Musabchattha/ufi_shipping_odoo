@@ -1034,3 +1034,84 @@ def reconcile_transfer(line_id: int, other: str) -> None:
         b_aml_id = oid
     o.call("account.move.line", "reconcile", ids=[a_aml, b_aml_id])
     store.log("internal transfer", {"line": line_id, "text": a["payment_ref"], "amount": a["amount"], "other": other})
+
+
+# -- statement chain: older lines that were never put into an Odoo statement ------------------
+def chain_gaps(journal_id: int) -> list[dict]:
+    """Runs of posted lines with no statement, with the balances around them.
+
+    A run "joins" when the previous statement's closing balance plus the run's lines equals the next
+    statement's opening balance; only those are safe to group (Odoo then marks the chain valid)."""
+    o = odoo()
+    sts = o.search_read("account.bank.statement", [["journal_id", "=", journal_id], ["first_line_index", "!=", False]],
+                        ["name", "balance_start", "balance_end_real", "first_line_index"], order="first_line_index")
+    in_st = o.search_read("account.bank.statement.line", [["journal_id", "=", journal_id], ["statement_id", "!=", False]],
+                          ["statement_id", "internal_index"])
+    last_idx = defaultdict(str)
+    for l in in_st:
+        sid = l["statement_id"][0]
+        last_idx[sid] = max(last_idx[sid], l["internal_index"] or "")
+    loose = o.search_read("account.bank.statement.line", [["journal_id", "=", journal_id], ["statement_id", "=", False],
+                                                          ["state", "=", "posted"]],
+                          ["date", "amount", "internal_index"], order="internal_index")
+    if not loose:
+        return []
+    gaps: dict = {}
+    for l in loose:
+        i = l["internal_index"] or ""
+        nxt = next((s for s in sts if s["first_line_index"] > i), None)
+        prv = next((s for s in reversed(sts) if s["first_line_index"] < i), None)
+        key = nxt["id"] if nxt else "end"
+        g = gaps.setdefault(key, {"next": nxt, "prev": prv, "lines": [], "inside": 0})
+        if prv and last_idx[prv["id"]] > i:
+            g["inside"] += 1  # sits between lines of an existing statement: not safe
+        g["lines"].append(l)
+    out = []
+    for key, g in gaps.items():
+        lines = g["lines"]
+        start = g["prev"]["balance_end_real"] if g["prev"] else 0.0
+        end = rnd(start + sum(l["amount"] for l in lines), 2)
+        target = g["next"]["balance_start"] if g["next"] else None
+        joins = not g["inside"] and (target is None or abs(end - target) < 0.5)
+        out.append({"key": key, "first": lines[0]["date"], "last": lines[-1]["date"], "count": len(lines),
+                    "start": start, "end": end, "target": target, "diff": rnd(end - target, 2) if target is not None else 0,
+                    "prev": g["prev"]["name"] if g["prev"] else None, "next": g["next"]["name"] if g["next"] else None,
+                    "inside": g["inside"], "joins": joins, "ids": [l["id"] for l in lines]})
+    return sorted(out, key=lambda g: g["first"])
+
+
+def fill_gap(journal_id: int, key: str, name: str = "Statement") -> dict:
+    """Group one joining run into one statement per day, chained from the previous statement's closing balance."""
+    gap = next((g for g in chain_gaps(journal_id) if str(g["key"]) == str(key)), None)
+    if not gap:
+        raise ValueError("Nothing to group here any more. Check again.")
+    if not gap["joins"]:
+        raise ValueError(f"These lines do not add up to the next statement's opening balance (difference {yen(gap['diff'])}). Nothing was changed.")
+    o = odoo()
+    lines = o.read("account.bank.statement.line", gap["ids"], ["date", "amount", "internal_index", "statement_id", "state"])
+    lines.sort(key=lambda l: l["internal_index"] or "")
+    if any(l["statement_id"] or l["state"] != "posted" for l in lines):
+        raise ValueError("Some of these lines changed in Odoo meanwhile. Check again.")
+    bal, made, day_rows = gap["start"], [], []
+
+    def flush():
+        nonlocal bal
+        if not day_rows:
+            return
+        start = bal
+        bal = rnd(bal + sum(r["amount"] for r in day_rows), 2)
+        made.append(o.create("account.bank.statement", [{
+            "name": f"{name} {day_rows[0]['date']}", "journal_id": journal_id, "line_ids": [[6, 0, [r["id"] for r in day_rows]]],
+            "balance_start": start, "balance_end_real": bal}])[0])
+        day_rows.clear()
+    for l in lines:
+        if day_rows and l["date"] != day_rows[0]["date"]:
+            flush()
+        day_rows.append(l)
+    flush()
+    res = {"made": len(made), "lines": len(lines), "first": gap["first"], "last": gap["last"]}
+    if gap["next"]:
+        nxt = o.search_read("account.bank.statement", [["journal_id", "=", journal_id], ["name", "=", gap["next"]]], ["is_valid"], limit=1)
+        res["next_valid"] = bool(nxt and nxt[0]["is_valid"])
+    store.log("statement gap grouped", {"journal": journal_id, **res})
+    return res

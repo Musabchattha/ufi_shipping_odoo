@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}Odoo statements{% endblock %}
+{% block body %}
+<h1>Odoo statement chain</h1>
+<p class="muted">Odoo shows a statement as <b>invalid</b> when its opening balance is not the closing balance of the statement before it. That happens when older lines in Odoo were never put into a statement. Below are those lines for each bank and cash journal. Where they add up exactly from one statement's closing balance to the next one's opening balance, they can be grouped into one statement per day; the entries themselves are not changed.</p>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% for j in journals %}
+<div class="card"><div class="head"><h2>{{ j.name }}</h2>
+{% set ok = j.gaps|selectattr('joins')|list %}
+{% if ok|length > 1 %}<form method="post" class="inline"><input type="hidden" name="journal_id" value="{{ j.id }}">
+<button class="btn primary" data-confirm="Group all {{ ok|sum(attribute='count') }} lines that add up into daily statements in {{ j.name }}?" data-title="Group into daily statements" data-ok="Group them" data-busy="Making statements in Odoo…">Group all that add up</button></form>{% endif %}</div>
+{% if not j.gaps %}<p><span class="tag green">Every line is in a statement</span></p>{% else %}
+<table class="list"><tr><th>Lines with no statement</th><th class="num">Count</th><th>Between</th><th class="num">Starts at</th><th class="num">Lines add up to</th><th class="num">Next statement opens at</th><th>Result</th><th></th></tr>
+{% for g in j.gaps %}
+<tr><td class="nowrap">{{ g.first }} → {{ g.last }}</td><td class="num">{{ g.count }}</td>
+<td class="small">{{ g.prev or 'the start' }} → {{ g.next or 'today' }}</td>
+<td class="num">{{ g.start|yen }}</td><td class="num">{{ g.end|yen }}</td><td class="num">{{ g.target|yen if g.target is not none else '–' }}</td>
+<td>{% if g.joins %}<span class="tag green">adds up exactly</span>{% elif g.inside %}<span class="tag red">{{ g.inside }} line(s) sit inside an existing statement</span>{% else %}<span class="tag red">off by {{ g.diff|yen }}</span>{% endif %}</td>
+<td>{% if g.joins %}<form method="post" class="inline"><input type="hidden" name="journal_id" value="{{ j.id }}"><input type="hidden" name="key" value="{{ g.key }}">
+<button class="btn small primary" data-confirm="Put these {{ g.count }} lines ({{ g.first }} to {{ g.last }}) into one Odoo statement per day? The entries are not changed." data-title="Group into daily statements" data-ok="Group them" data-busy="Making statements in Odoo…">Group by day</button></form>{% endif %}</td></tr>
+{% endfor %}</table>
+{% if j.gaps|rejectattr('joins')|list %}<p class="small muted">Rows that do not add up are left alone: something in that period is missing, extra or different in Odoo compared with the statements around it. Fix that line in Odoo first, then check again.</p>{% endif %}
+{% endif %}</div>
+{% endfor %}
+{% endblock %}

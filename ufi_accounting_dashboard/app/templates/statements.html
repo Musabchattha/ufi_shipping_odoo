@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}Bank statements{% endblock %}
 {% block body %}
-<h1>Bank &amp; cash statements</h1>
+<div class="head"><h1>Bank &amp; cash statements</h1><a class="btn" href="/statements/chain">Check Odoo statements (valid / invalid)</a></div>
 <p class="muted">Upload statements on the <a href="/">Upload</a> page. Each one is checked (opening + lines = closing, and the running balance on every line) before it can go to Odoo. Lines already in Odoo are skipped, so sending the same period twice does no harm.</p>
 <table class="list">
 <tr><th>#</th><th>File</th><th>Bank / cash</th><th>Period</th><th class="num">Lines</th><th class="num">Opening</th><th class="num">Closing</th><th>Checks</th><th>Status</th></tr>

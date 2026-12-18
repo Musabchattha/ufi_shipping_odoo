@@ -445,6 +445,36 @@ async def documents_bulk(request: Request):
 
 
 # -- bank statements -----------------------------------------------------------
+# -- Odoo statement chain -----------------------------------------------------------
+@app.get("/statements/chain", response_class=HTMLResponse)
+def chain_page(request: Request):
+    journals, error = [], None
+    try:
+        for j in ref_data()["bank_journals"]:
+            journals.append({"id": j["id"], "name": j["name"], "gaps": bank.chain_gaps(j["id"])})
+    except Exception as e:
+        error = str(e)
+    return render(request, "chain.html", journals=journals, error=error)
+
+
+@app.post("/statements/chain")
+async def chain_fill(request: Request):
+    form = await request.form()
+    try:
+        jid = int(form.get("journal_id"))
+        name = next((j["name"] for j in ref_data()["bank_journals"] if j["id"] == jid), "Statement")
+        keys = [form.get("key")] if form.get("key") else [str(g["key"]) for g in bank.chain_gaps(jid) if g["joins"]]
+        total = {"made": 0, "lines": 0}
+        for k in keys:
+            r = bank.fill_gap(jid, k, name)
+            total["made"] += r["made"]
+            total["lines"] += r["lines"]
+        flash(request, f"{name}: {total['lines']} line(s) grouped into {total['made']} daily statement(s). Nothing else was changed.")
+    except Exception as e:
+        flash(request, str(e), "error")
+    return RedirectResponse("/statements/chain", 303)
+
+
 @app.get("/statements", response_class=HTMLResponse)
 def statements(request: Request):
     rows = store.q("SELECT s.*, f.filename FROM statements s JOIN files f ON f.id=s.file_id ORDER BY s.id DESC")
