@@ -4,6 +4,7 @@
 <div class="brand big">UFI <span>Accounts</span></div>
 {% if no_password %}<div class="flash error">No password is set. Put ADMIN_PASSWORD in the .env file on the server and restart.</div>{% endif %}
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+<input type="hidden" name="next" value="{{ next or '/' }}">
 <label>Name<input name="username" autocomplete="username" autofocus></label>
 <label>Password<input name="password" type="password" autocomplete="current-password"></label>
 <button class="btn primary wide">Sign in</button></form></body></html>

@@ -23,7 +23,11 @@
 <div class="card"><h2>Odoo statements by day</h2>
 {% if dy.made %}<p>{{ dy.made }} daily statement(s) in Odoo, each with the bank's opening and closing balance for that day.
 {% if dy.invalid %}<span class="tag red">{{ dy.invalid|length }} not valid</span>{% else %}<span class="tag green">all valid</span>{% endif %}</p>{% endif %}
-{% if dy.gap %}<div class="flash warn">Odoo marks <b>{{ dy.gap.statement }}</b> as not valid: the bank's balance before it is {{ dy.gap.bank_start|yen }}, but Odoo's previous statement <b>{{ dy.gap.prev_name }}</b> ends at {{ dy.gap.prev_end|yen }} (difference {{ dy.gap.diff|yen }}). Something before that day is missing or different in Odoo; the later days follow on from it once that is fixed.</div>{% endif %}
+{% if dy.gap %}<div class="flash warn">Odoo marks <b>{{ dy.gap.statement }}</b> as not valid: the bank's balance before it is {{ dy.gap.bank_start|yen }}, but Odoo's previous statement <b>{{ dy.gap.prev_name }}</b> ends at {{ dy.gap.prev_end|yen }} (difference {{ dy.gap.diff|yen }}). Something before that day is missing or different in Odoo; the later days follow on from it once that is fixed.</div>
+{% if chain_gap and chain_gap.joins %}<div class="nextstep good"><b>This can be fixed now.</b> Odoo has {{ chain_gap.count }} older line(s) ({{ chain_gap.first }} to {{ chain_gap.last }}) that were never put into a statement, and they add up exactly from {{ chain_gap.start|yen }} to {{ chain_gap.end|yen }}.
+<button form="gapform" class="btn primary" data-confirm="Put these {{ chain_gap.count }} older lines into one Odoo statement per day? The entries are not changed." data-title="Group older lines by day" data-ok="Group them" data-busy="Making statements in Odoo… (a minute or two for many lines)">Group by day</button></div>
+{% elif chain_gap %}<div class="flash error">Odoo has {{ chain_gap.count }} older line(s) with no statement ({{ chain_gap.first }} to {{ chain_gap.last }}), but they add up to {{ chain_gap.end|yen }}, not {{ chain_gap.target|yen }} (off by {{ chain_gap.diff|yen }}). Find that difference in Odoo first. <a href="/statements/chain">See all statements</a></div>
+{% else %}<p><a class="btn" href="/statements/chain">Check Odoo statements</a></p>{% endif %}{% endif %}
 {% if dy.skipped_days %}<p class="small muted">Days where Odoo already had some lines were left as they are: {{ dy.skipped_days|join(', ') }}.</p>{% endif %}
 {% if dy.error %}<div class="flash error">{{ dy.error }}</div>{% endif %}
 <button name="action" value="regroup" class="btn" data-confirm="Group the lines this file sent into one Odoo statement per day? Statements made of these lines only are replaced; the entries themselves are not changed." data-title="Daily statements" data-ok="Make daily statements" data-busy="Making daily statements in Odoo…">{{ 'Make them again' if dy.made else 'Make one Odoo statement per day' }}</button></div>
@@ -92,4 +96,5 @@
 </div>
 </div>
 </form>
+{% if chain_gap and chain_gap.joins %}<form id="gapform" method="post" action="/statements/chain"><input type="hidden" name="journal_id" value="{{ st.journal_id }}"><input type="hidden" name="key" value="{{ chain_gap.key }}"><input type="hidden" name="sid" value="{{ st.id }}"></form>{% endif %}
 {% endblock %}

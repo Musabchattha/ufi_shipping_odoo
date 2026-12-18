@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 import traceback
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -74,7 +74,14 @@ async def guard(request: Request, call_next):
     if path.startswith("/static") or path in ("/login", "/health"):
         return await call_next(request)
     if not request.session.get("user"):
-        return RedirectResponse("/login", 303)
+        if path.endswith(".json"):
+            return HTMLResponse("Signed out", 401)
+        nxt = path + ("?" + request.url.query if request.url.query else "") if request.method == "GET" else ""
+        if not nxt:  # a form sent after the session ran out: go back to the page it came from
+            ref = urlparse(request.headers.get("referer") or "")
+            if ref.netloc == request.headers.get("host"):
+                nxt = ref.path + ("?" + ref.query if ref.query else "")
+        return RedirectResponse("/login" + ("?next=" + quote(nxt, safe="") if nxt and nxt != "/" else ""), 303)
     if request.method == "POST":
         # The session cookie is SameSite=strict; also refuse posts that come from another site.
         origin = request.headers.get("origin") or request.headers.get("referer") or ""
@@ -114,9 +121,14 @@ def health():
     return {"ok": True}
 
 
+def _safe_next(v: str | None) -> str:
+    v = v or ""
+    return v if v.startswith("/") and not v.startswith("//") and "\\" not in v and not v.startswith("/login") else "/"
+
+
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request):
-    return tpl.TemplateResponse(request, "login.html", {"request": request, "error": None,
+    return tpl.TemplateResponse(request, "login.html", {"request": request, "error": None, "next": _safe_next(request.query_params.get("next")),
                                                         "no_password": not ADMIN_PASSWORD})
 
 
@@ -126,16 +138,18 @@ async def login(request: Request):
     ip = request.client.host if request.client else "?"
     recent = [t for t in _fails.get(ip, []) if t > time.time() - 900]
     if len(recent) >= 8:
-        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Too many tries. Wait 15 minutes.", "no_password": False})
+        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Too many tries. Wait 15 minutes.", "no_password": False,
+                                                            "next": _safe_next(form.get("next"))})
     good = ADMIN_PASSWORD and hmac.compare_digest(str(form.get("username", "")), ADMIN_USER) \
         and hmac.compare_digest(str(form.get("password", "")), ADMIN_PASSWORD)
     if not good:
         _fails[ip] = recent + [time.time()]
-        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Wrong name or password.", "no_password": not ADMIN_PASSWORD})
+        return tpl.TemplateResponse(request, "login.html", {"request": request, "error": "Wrong name or password.", "no_password": not ADMIN_PASSWORD,
+                                                            "next": _safe_next(form.get("next"))})
     request.session.clear()
     request.session.update(user=ADMIN_USER, csrf=secrets.token_urlsafe(24))
     store.log("login", {"ip": ip})
-    return RedirectResponse("/", 303)
+    return RedirectResponse(_safe_next(form.get("next")), 303)
 
 
 @app.get("/logout")
@@ -469,9 +483,18 @@ async def chain_fill(request: Request):
             r = bank.fill_gap(jid, k, name)
             total["made"] += r["made"]
             total["lines"] += r["lines"]
-        flash(request, f"{name}: {total['lines']} line(s) grouped into {total['made']} daily statement(s). Nothing else was changed.")
+        msg = f"{name}: {total['lines']} older line(s) grouped into {total['made']} daily statement(s). Nothing else was changed."
+        sid = form.get("sid")
+        if sid and sid.isdigit():  # came from a statement page: refresh its daily statements and go back there
+            r = bank.regroup_daily(int(sid))
+            msg += " All statements are valid now." if not r.get("invalid") else bank.daily_text(r)
+            flash(request, msg, "ok" if not r.get("invalid") else "warn")
+            return RedirectResponse(f"/statements/{sid}", 303)
+        flash(request, msg)
     except Exception as e:
         flash(request, str(e), "error")
+        if (form.get("sid") or "").isdigit():
+            return RedirectResponse(f"/statements/{form.get('sid')}", 303)
     return RedirectResponse("/statements/chain", 303)
 
 
@@ -518,8 +541,15 @@ def statement(request: Request, sid: int):
             run = round(run + (l.get("amount") or 0), 2)
         l["running"] = run
         l["bad"] = l.get("balance") is not None and run is not None and abs(run - l["balance"]) >= 0.5
+    chain_gap = None
+    g = (d.get("daily") or {}).get("gap")
+    if g and g.get("statement_id") and st["journal_id"]:
+        try:  # the older lines Odoo has with no statement just before this file's first day
+            chain_gap = next((x for x in bank.chain_gaps(st["journal_id"]) if str(x["key"]) == str(g["statement_id"])), None)
+        except Exception:
+            chain_gap = None
     return render(request, "statement.html", st=st, d=d, f=f, rd=rd, checks=store.jload(st["checks"], []), sheets=bank.sheets(d),
-                  stats=stats)
+                  stats=stats, chain_gap=chain_gap)
 
 
 @app.post("/statements/{sid}")

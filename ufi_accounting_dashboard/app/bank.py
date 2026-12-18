@@ -425,7 +425,7 @@ def daily_statements(journal_id: int, d: dict) -> dict:
                                                             ["first_line_index", "!=", False]],
                                  ["name", "balance_end_real"], order="first_line_index desc", limit=1)
             if prev:
-                res["gap"] = {"statement": first["name"], "bank_start": first["balance_start"], "prev_name": prev[0]["name"],
+                res["gap"] = {"statement": first["name"], "statement_id": first["id"], "bank_start": first["balance_start"], "prev_name": prev[0]["name"],
                               "prev_end": prev[0]["balance_end_real"], "diff": rnd(first["balance_start"] - prev[0]["balance_end_real"], 2)}
     store.log("daily statements", res)
     return res
