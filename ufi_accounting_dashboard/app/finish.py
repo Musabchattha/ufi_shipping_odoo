@@ -23,11 +23,40 @@ def _sign(t: str) -> int:
     return -1 if t in OUT_TYPES else 1 if t in IN_TYPES else 0
 
 
-def _tokens(d: dict) -> set[str]:
-    """Words that tie a document to a bank/cash text: who spent it, the shop/contact, container numbers."""
-    words = " ".join([d.get("spent_by") or "", d.get("partner_english") or "", d.get("ref") or ""]
-                     + [l.get("english") or "" for l in d.get("lines") or []])
-    return bank.name_tokens(words)
+COMPANY_WORDS = {"TRD", "TRADING", "TRADE", "SHOJI", "SHOKAI", "KOGYO", "SANGYO", "UNYU", "LOGISTICS", "EXPRESS", "SERVICE",
+                 "SERVICES", "MOTORS", "MOTOR", "AUTO", "CO", "LTD", "INC", "CORP", "KK", "GROUP", "INTERNATIONAL", "UFI", "SHIPPING"}
+
+
+def _text(d: dict) -> str:
+    return " ".join([d.get("spent_by") or "", d.get("partner_english") or "", d.get("ref") or ""]
+                    + [(l.get("english") or "") + " " + (l.get("description") or "") for l in d.get("lines") or []])
+
+
+def _conts(d: dict) -> set[str]:
+    return bank.containers(_text(d))
+
+
+def _tokens(d: dict, generic: set[str] = frozenset()) -> set[str]:
+    """Name words that tie a document to a bank/cash text: who spent it, the shop or contact. Container numbers are
+    compared on their own (see _cont_fit); company words and words printed on most documents of the upload (such as
+    the trading company on every toll ticket) say nothing about which line it is."""
+    return {w for w in bank.name_tokens(_text(d)) if w not in generic and w not in COMPANY_WORDS
+            and not bank._CONT.fullmatch(w)}
+
+
+def _cont_fit(a: set[str], b: set[str]) -> bool | None:
+    """True: share a container (one-character slip allowed). False: both have containers and none fit. None: one has none."""
+    if not a or not b:
+        return None
+    return any(x == y or bank.one_off(x, y) for x in a for y in b)
+
+
+def _generic(rows: list[dict]) -> set[str]:
+    """Words on most documents of this list (at least 3 and half of them): printed headers, not names."""
+    from collections import Counter
+    n = len(rows)
+    c = Counter(w for r in rows for w in bank.name_tokens(_text(r["d"])))
+    return {w for w, k in c.items() if n >= 3 and k >= max(3, n / 2)}
 
 
 def _odoo_moves(ids: list[int]) -> dict:
@@ -81,66 +110,94 @@ def _find_lines(rows: list[dict]) -> None:
     lines = _open_lines((min(dates) - timedelta(days=BEFORE)).isoformat(), (max(dates) + timedelta(days=AFTER)).isoformat())
     pending = {p["line_id"] for p in store.q("SELECT line_id FROM pending_pay")}
     lines = [l for l in lines if l["id"] not in pending]
+    generic = _generic(todo)
     for l in lines:
-        l["toks"] = bank.name_tokens(l["payment_ref"] or "")
+        l["conts"] = bank.containers(l["payment_ref"] or "")
+        l["toks"] = {w for w in bank.name_tokens(l["payment_ref"] or "") if w not in generic and w not in COMPANY_WORDS
+                     and not bank._CONT.fullmatch(w)}
+    for r in todo:
+        r["conts"], r["toks"] = _conts(r["d"]), _tokens(r["d"], generic)
     used: set[int] = set()
-    # 1) one line for one document: exact amount, closest date; a named line (driver, shop, container) wins
+    # 1) one line for one document: exact amount, closest date; never across containers. Sure (ticked) only when the
+    #    line names this document's container or person, and no other line in the week does too.
     scored = []
     for r in todo:
         want = rnd(r["sign"] * abs(r["total"]), 2)
         d0 = date.fromisoformat(r["d"]["invoice_date"])
-        toks = _tokens(r["d"])
         for l in lines:
             days = (date.fromisoformat(l["date"]) - d0).days
-            if abs(l["amount"] - want) < 0.5 and -BEFORE <= days <= AFTER:
-                named = bool(toks & l["toks"])
-                r["cands"].append({**l, "days": days, "named": named})
-        r["cands"].sort(key=lambda c: (not c["named"], abs(c["days"])))
+            if abs(l["amount"] - want) >= 0.5 or not -BEFORE <= days <= AFTER:
+                continue
+            fit = _cont_fit(r["conts"], l["conts"])
+            if fit is False:
+                continue
+            words = r["toks"] & l["toks"]
+            named = fit is True or bool(words)
+            r["cands"].append({**l, "days": days, "named": named, "cont": fit is True, "words": sorted(words)})
+        r["cands"].sort(key=lambda c: (not c["cont"], not c["named"], abs(c["days"])))
         for c in r["cands"]:
-            scored.append((not c["named"], abs(c["days"]), r["doc"]["id"], c["id"], r, c))
-    scored.sort(key=lambda x: x[:4])
+            scored.append((not c["cont"], not c["named"], abs(c["days"]), r["doc"]["id"], c["id"], r, c))
+    scored.sort(key=lambda x: x[:5])
     taken_docs: set[int] = set()
-    for _, _, did, lid, r, c in scored:
+    for *_, did, lid, r, c in scored:
         if did in taken_docs or lid in used:
             continue
         taken_docs.add(did)
         used.add(lid)
         r["pick"] = c
-        near = [x for x in r["cands"] if abs(x["days"]) <= SURE_DAYS]
-        r["tick"] = abs(c["days"]) <= SURE_DAYS and (c["named"] and sum(x["named"] for x in near) == 1 or len(near) == 1)
-        r["note"] = ("Same amount" + (", and the line names " + ", ".join(sorted(_tokens(r["d"]) & c["toks"]))[:60] if c["named"] else "")
-                     + f", {abs(c['days'])} day(s) {'after' if c['days'] >= 0 else 'before'} the bill.")
+        rivals = [x for x in r["cands"] if x["id"] != c["id"] and x["named"] and abs(x["days"]) <= SURE_DAYS]
+        r["tick"] = c["named"] and abs(c["days"]) <= SURE_DAYS and not rivals
+        why = "same container" if c["cont"] else ("the line names " + ", ".join(c["words"])[:60]) if c["named"] else ""
+        r["note"] = f"Same amount{', ' + why if why else ''}, {abs(c['days'])} day(s) {'after' if c['days'] >= 0 else 'before'} the bill."
         if not r["tick"]:
-            r["note"] += " Other lines have the same amount: check it is this one."
-    # 2) one cash/bank line for several receipts of this upload (tolls of one trip, receipts one person handed in)
+            r["note"] += " Not sure: check it is this line." if not c["named"] else " Another line also fits: check it is this one."
+    # 2) one cash/bank line for several receipts of this upload (the tolls of one trip): only receipts of ONE day, and
+    #    when the line has a container, only that container's receipts; a receipt with another container never joins
     left = [r for r in todo if not r["pick"] and r["sign"] < 0 and r["d"].get("doc_type") == "in_receipt"]
     if len(left) >= 2:
         for l in sorted(lines, key=lambda x: x["date"]):
             if l["id"] in used or l["amount"] >= 0:
                 continue
             ld = date.fromisoformat(l["date"])
-            pool = [r for r in left if not r["pick"] and -1 <= (ld - date.fromisoformat(r["d"]["invoice_date"])).days <= 7
-                    and _tokens(r["d"]) & l["toks"]]
-            if len(pool) < 2:
-                continue
-            got = _subset([(r, int(round(abs(r["total"])))) for r in pool], int(round(-l["amount"])))
-            if not got:
-                continue
-            used.add(l["id"])
-            ids = [r["doc"]["id"] for r in got]
-            words = set.intersection(*[_tokens(r["d"]) & l["toks"] for r in got])
-            for r in got:
-                r["pick"] = {**l, "days": (ld - date.fromisoformat(r["d"]["invoice_date"])).days, "named": True}
-                r["group"] = ids
-                r["tick"] = bool(words)
-                r["note"] = (f"{len(got)} receipts together make this line exactly"
-                             + (f" (all name {', '.join(sorted(words))})." if words else ". Check they belong together."))
+            pool = []
+            for r in left:
+                if r["pick"] or not 0 <= (ld - date.fromisoformat(r["d"]["invoice_date"])).days <= 3:
+                    continue
+                fit = _cont_fit(r["conts"], l["conts"])
+                if l["conts"]:
+                    if fit:
+                        pool.append(r)
+                elif r["toks"] & l["toks"] and len(r["conts"]) <= 1:
+                    pool.append(r)
+            by_key: dict = {}
+            for r in pool:   # one day, one container per group
+                key = (r["d"]["invoice_date"], next(iter(sorted(r["conts"])), "") if not l["conts"] else "")
+                by_key.setdefault(key, []).append(r)
+            for key, grp in sorted(by_key.items()):
+                if len(grp) < 2:
+                    continue
+                got = _subset([(r, int(round(abs(r["total"])))) for r in grp], int(round(-l["amount"])))
+                if not got:
+                    continue
+                used.add(l["id"])
+                ids = [r["doc"]["id"] for r in got]
+                by_cont = bool(l["conts"])
+                words = set.intersection(*[r["toks"] & l["toks"] for r in got]) if not by_cont else set()
+                for r in got:
+                    r["pick"] = {**l, "days": (ld - date.fromisoformat(r["d"]["invoice_date"])).days, "named": True}
+                    r["group"] = ids
+                    r["tick"] = by_cont      # sure only when the line's container is on every ticket
+                    r["note"] = (f"{len(got)} receipts of {key[0]} together make this line exactly"
+                                 + (f", all for container {', '.join(sorted(l['conts']))}." if by_cont else
+                                    f" (all name {', '.join(sorted(words))}). No container to confirm it: check they belong together."))
+                break
     for r in rows:
         if r["block"] or r.get("done"):
             continue
         if not r["pick"] and r["sign"]:
-            r["note"] = r["note"] or ("No bank or cash line with this amount yet. Upload the statement or cash book, "
-                                      "or post it now and it is matched later.")
+            r["note"] = r["note"] or ("No bank or cash line fits yet (same amount, and never another container's line). "
+                                      "Upload the statement or cash book, or post it now; tickets that only cover part of a "
+                                      "line are matched on the Match page.")
         if r["pick"]:
             r["steps"] += ["payment", "match"]
 

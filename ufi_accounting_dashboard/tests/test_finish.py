@@ -56,8 +56,8 @@ def test_each_line_used_once(monkeypatch):
 
 def test_tolls_of_one_trip_make_one_cash_line(monkeypatch):
     setup(monkeypatch, [line(1, -6210, "2026-12-02", "Toll Ali TGHU1234567 round trip")])
-    a, b = doc(1130, spent="Ali", ref="1"), doc(5080, spent="Ali", ref="2")
-    c = doc(999, spent="Ali", ref="3")
+    a, b = doc(1130, spent="Ali", ref="1 TGHU1234567"), doc(5080, spent="Ali", ref="2 TGHU 123456 7")
+    c = doc(999, spent="Ali", ref="3 TGHU1234567")
     rows = by_id(finish.plan(1))
     assert rows[a]["pick"]["id"] == 1 and rows[b]["pick"]["id"] == 1 and rows[a]["tick"]
     assert sorted(rows[a]["group"]) == sorted([a, b])
@@ -98,3 +98,46 @@ def test_run_order_and_double_cost_guard(monkeypatch):
     monkeypatch.setattr(finish, "_pay_and_match", lambda *a: calls.append("pay") or "paid")
     res = finish.run({a: 77})
     assert calls == ["draft", "post"] and "not paid" in res[0]
+
+
+def murad(total, cont, day="2026-12-01", ref=""):
+    return doc(total, day=day, shop="Murad Trd", spent="Abdullah", ref=ref,
+               lines=[{"english": f"Highway toll container {cont}", "description": "通行料金 Murad Trd"}])
+
+
+def test_trading_company_on_every_ticket_is_not_a_name(monkeypatch):
+    # live case: every ticket says Murad Trd; the cash line for TGBU must not take an ECMU ticket
+    setup(monkeypatch, [line(4356, -1130, "2026-12-01", "Toll Murad TGBU7070197")])
+    ecmu = murad(1130, "ECMU7426607")
+    murad(5080, "FFAU1111111"); murad(2000, "BEAU2222222")
+    r = by_id(finish.plan(1))[ecmu]
+    assert r["pick"] is None
+
+
+def test_group_never_spans_containers_or_days(monkeypatch):
+    setup(monkeypatch, [line(4369, -12420, "2026-12-03", "Murad round trip tolls")])
+    ids = [murad(6210, "TGBU7070197", "2026-12-01"), murad(3105, "ECMU7426607", "2026-12-02"), murad(3105, "FFAU1111111", "2026-12-03")]
+    rows = by_id(finish.plan(1))
+    assert all(rows[i]["pick"] is None for i in ids)
+
+
+def test_group_by_container_is_ticked(monkeypatch):
+    setup(monkeypatch, [line(4380, -6210, "2026-12-02", "Toll FFAU1111111 Murad")])
+    a, b = murad(1130, "FFAU1111111", ref="1"), murad(5080, "FFAU 111111 1", ref="2")
+    other = murad(5080, "TGBU7070197", ref="3")
+    rows = by_id(finish.plan(1))
+    assert rows[a]["tick"] and rows[b]["tick"] and rows[other]["pick"] is None
+
+
+def test_one_char_container_slip_still_fits(monkeypatch):
+    setup(monkeypatch, [line(1, -1130, "2026-12-01", "Toll SEKU5781872")])
+    a = murad(1130, "SEKU5781873")
+    murad(9, "X"); murad(8, "Y")
+    assert by_id(finish.plan(1))[a]["tick"]
+
+
+def test_amount_only_is_never_ticked(monkeypatch):
+    setup(monkeypatch, [line(1, -777, "2026-12-01", "Misc")])
+    a = doc(777, shop="Lawson")
+    r = by_id(finish.plan(1))[a]
+    assert r["pick"] and not r["tick"]
