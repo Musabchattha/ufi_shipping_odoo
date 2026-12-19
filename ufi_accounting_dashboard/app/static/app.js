@@ -218,7 +218,17 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
         res.innerHTML = `<table class="list compact"><tr><th></th><th>What</th><th>Who</th><th>Date</th><th class="num">Open</th><th></th></tr>` +
           data.candidates.map((c, i) => `<tr><td><input type="checkbox" data-i="${i}" ${c.blocked ? 'disabled title="Check this document first"' : ''}
             ${picked.some(p => p.kind === c.kind && p.id === c.id) ? 'checked' : ''}></td><td>${esc(c.label)}</td><td>${esc(c.who)}</td>
-            <td class="nowrap">${esc(c.date)}</td><td class="num">${yen(c.amount)}</td><td><small class="muted">${esc(c.note)}</small></td></tr>`).join('') + '</table>';
+            <td class="nowrap">${esc(c.date)}</td><td class="num">${yen(c.amount)}</td><td>${c.cont ? '<span class="tag blue">same container</span> ' : ''}<small class="muted">${esc(c.note)}</small>
+            ${c.can_ack ? ` <button type="button" class="btn small ackbtn" data-doc="${c.id}" title="Same as ticking “I have checked the warnings” on its page">✓ Warnings checked</button>` : ''}
+            ${c.kind === 'doc' && c.blocked ? ` <a class="small" target="_blank" href="/documents/${c.id}">open</a>` : ''}</td></tr>`).join('') + '</table>' +
+          (data.container ? `<p class="small muted">Container ${esc(data.container)} on this line: its tickets come first; tickets of other containers are left out.</p>` : '');
+        res.querySelectorAll('.ackbtn').forEach(btn => btn.onclick = async () => {
+          btn.disabled = true;
+          const fd = new FormData(); fd.append('doc', btn.dataset.doc);
+          const r2 = await (await fetch('/match/ack', { method: 'POST', body: fd })).json();
+          if (!r2.ok) UI.toast(r2.error || 'Still needs a look on its page.', 'warn');
+          run();
+        });
         res.querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
           const c = data.candidates[+cb.dataset.i];
           const j = picked.findIndex(p => p.kind === c.kind && p.id === c.id);

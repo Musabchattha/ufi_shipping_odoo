@@ -61,3 +61,26 @@ def test_find_lists_open_items_payments_and_uploads(monkeypatch):
              (store.jdump({"doc_type": "in_receipt", "printed_total": 1130, "invoice_date": "2026-12-01", "ref": "0001"}), store.now(), store.now()))
     kinds = sorted(c["kind"] for c in reconcile.find(5)["candidates"])
     assert kinds == ["doc", "item", "payment"]
+
+
+def test_find_container_first_and_no_noise(monkeypatch):
+    class O:
+        def read(self, model, ids, fields):
+            return [{"amount": -12420, "date": "2026-12-03", "payment_ref": "Toll BEAU5635531 Murad", "is_reconciled": False}]
+
+        def search_read(self, model, domain, fields, **k):
+            return []
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    store.ex("DELETE FROM documents")
+
+    def doc(total, shop, cont, status="ready"):
+        return store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,?,?,?,?,?)",
+                        (status, store.jdump({"doc_type": "in_receipt", "printed_total": total, "invoice_date": "2026-12-02",
+                                              "partner_english": shop, "ref": cont, "lines": []}),
+                         store.jdump([{"level": "warning", "text": "AI note"}] if status == "needs_review" else []), store.now(), store.now()))
+    t1, t2 = doc(6210, "NEXCO", "BEAU5635531"), doc(6210, "NEXCO", "BEAU5635531", "needs_review")
+    other = doc(6210, "NEXCO", "TGBU7070197")
+    komeri = doc(11800, "Komeri", "")
+    got = {c["id"]: c for c in reconcile.find(5)["candidates"] if c["kind"] == "doc"}
+    assert set(got) == {t1, t2}
+    assert got[t2]["can_ack"] and "Reconcile will post" in got[t1]["note"]

@@ -959,6 +959,20 @@ def match_find(line_id: int, q: str = ""):
         return {"error": str(e), "candidates": []}
 
 
+@app.post("/match/ack")
+async def match_ack(request: Request):
+    """From the Find list: confirm a held-back document's warnings (same as its page's box). Duplicates and red items
+    still need its page."""
+    form = await request.form()
+    did = int(form.get("doc") or 0)
+    try:
+        dup = bills.ack_warnings(did)
+        doc = store.q1("SELECT status FROM documents WHERE id=?", (did,))
+        return {"ok": doc["status"] != "needs_review" and not dup, "status": doc["status"]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 @app.post("/match")
 async def match_do(request: Request):
     """Two steps, each asked: action=pay creates the payments for the ticked lines (nothing matched);

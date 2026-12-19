@@ -50,28 +50,57 @@ def find(line_id: int, q: str = "") -> dict:
     for i in items:
         out.append({"kind": "item", "id": i["id"], "label": f"{i['move_name']}" + (f" ({i['ref']})" if i["ref"] else ""),
                     "who": i["partner_id"][1] if i["partner_id"] else "", "date": i["date"], "amount": i["amount_residual"],
-                    "note": "open in Odoo: a payment is made, then matched"})
+                    "note": "open in Odoo: Reconcile makes the payment and matches"})
     for i in pays:
         out.append({"kind": "payment", "id": i["id"], "label": i["move_name"], "who": i["partner_id"][1] if i["partner_id"] else "",
-                    "date": i["date"], "amount": i["amount_residual"], "note": "payment already in Odoo: only matched"})
-    # 2) uploaded documents not posted yet (or posted by the dashboard and still unpaid are already in 1)
+                    "date": i["date"], "amount": i["amount_residual"], "note": "payment already in Odoo: Reconcile only matches it"})
+    # 2) uploaded documents not posted yet (posted ones still unpaid are already in 1)
     sign = 1 if amt > 0 else -1
+    lconts = bank.containers(st["payment_ref"] or "")
+    ltoks = {w for w in bank.name_tokens(st["payment_ref"] or "") if w not in finish.COMPANY_WORDS and not bank._CONT.fullmatch(w)}
     for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft','needs_review') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
         x = store.jload(d["data"], {})
         if finish._sign(x.get("doc_type") or "") != sign or not x.get("printed_total"):
             continue
+        if any(c.get("text", "").startswith("Already in Odoo") for c in store.jload(d["checks"], [])):
+            continue        # a second upload of something already in Odoo
         tot = abs(x["printed_total"])
+        fit = finish._cont_fit(finish._conts(x), lconts)
+        named = bool(finish._tokens(x) & ltoks)
         if want is not None and abs(tot - want) >= 0.5:
             continue
-        if want is None and not text and abs(tot - abs(amt)) > tol:
-            continue
+        if want is None and not text:
+            # empty search: the same amount, or (for a line paying several tickets) the line's own container or
+            # person on a smaller document; never another container's, never unrelated shops
+            if fit is False:
+                continue
+            exact = abs(tot - abs(amt)) < 0.5
+            if not exact and not (tot < abs(amt) and (fit is True or named)):
+                continue
         if text and not finish._matches(d, x, {"q": text}):
             continue
+        checks = store.jload(d["checks"], [])
+        red = any(c["level"] == "error" for c in checks)
+        dup = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in checks)
+        blocked = d["status"] == "needs_review"
         out.append({"kind": "doc", "id": d["id"], "label": f"#{d['id']} " + (x.get("ref") or ""),
                     "who": x.get("partner_english") or x.get("partner_printed_name") or "", "date": x.get("invoice_date") or "",
-                    "amount": sign * tot, "blocked": d["status"] == "needs_review",
-                    "note": ("needs your check first" if d["status"] == "needs_review" else
-                             "uploaded, " + ("draft in Odoo" if d["odoo_id"] else "not in Odoo yet") + ": posted, paid and matched")})
+                    "amount": sign * tot, "blocked": blocked, "can_ack": blocked and not red and not dup, "cont": fit is True,
+                    "note": (("red items to fix on its page" if red else "possible duplicate: check it on its page" if dup else
+                              "warnings to confirm: press ✓") if blocked else
+                             ("draft in Odoo" if d["odoo_id"] else "not in Odoo yet") + ": Reconcile will post, pay and match it")})
+    # the line's container: Odoo entries that name it too
+    if lconts and want is None and not text:
+        seen = {(c["kind"], c["id"]) for c in out}
+        for cn in sorted(lconts):
+            for i in o.search_read("account.move.line", [["reconciled", "=", False], ["parent_state", "=", "posted"],
+                                                         ["amount_residual", "<" if amt < 0 else ">", 0],
+                                                         ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]],
+                                                         "|", ["move_id.ref", "ilike", cn], ["name", "ilike", cn]], fields, limit=20):
+                if ("item", i["id"]) not in seen and abs(i["amount_residual"]) <= abs(amt) + 0.5:
+                    out.append({"kind": "item", "id": i["id"], "label": f"{i['move_name']}" + (f" ({i['ref']})" if i["ref"] else ""),
+                                "who": i["partner_id"][1] if i["partner_id"] else "", "date": i["date"], "amount": i["amount_residual"],
+                                "cont": True, "note": "open in Odoo, same container: Reconcile makes the payment and matches"})
     # closest date first, exact amounts first
     d0 = date.fromisoformat(st["date"])
 
@@ -80,9 +109,10 @@ def find(line_id: int, q: str = "") -> dict:
             days = abs((date.fromisoformat(c["date"]) - d0).days)
         except (TypeError, ValueError):
             days = 999
-        return (abs(abs(c["amount"]) - abs(amt)) >= 0.5, days)
+        return (not c.get("cont"), abs(abs(c["amount"]) - abs(amt)) >= 0.5, days)
     out.sort(key=key)
-    return {"line": {"id": line_id, "amount": amt, "date": st["date"], "text": st["payment_ref"]}, "candidates": out[:40]}
+    return {"line": {"id": line_id, "amount": amt, "date": st["date"], "text": st["payment_ref"]}, "candidates": out[:40],
+            "container": ", ".join(sorted(lconts))}
 
 
 def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
