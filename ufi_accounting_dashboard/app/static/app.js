@@ -244,3 +244,13 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
     run();
   });
 })();
+
+// Reconcile page: confirm a held-back upload's warnings right on its suggestion, then reload
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('.ackbtn2'); if (!b) return;
+  b.disabled = true;
+  const fd = new FormData(); fd.append('doc', b.dataset.doc);
+  const r = await (await fetch('/match/ack', { method: 'POST', body: fd })).json();
+  if (!r.ok) { UI.toast(r.error || 'Still needs a look on its page.', 'warn'); b.disabled = false; return; }
+  location.reload();
+});

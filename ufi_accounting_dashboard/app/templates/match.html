@@ -27,7 +27,7 @@ Every match is checked again in Odoo just before it is saved.</p>
 <tr class="{{ 'sug-' ~ s.confidence if s else ('sug-' ~ r.transfer.confidence if r.transfer else 'nosug') }}">
 <td>{% if s %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if s.confidence == 'high' and not s.difference }}>{% elif r.transfer %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.transfer.confidence == 'high' }}>{% endif %}
 <input type="hidden" name="text_{{ l.id }}" value="{{ l.payment_ref }}">
-{% if not s %}{% set ds = r.doc_sug %}<input type="hidden" name="kind_{{ l.id }}" value="{{ 'doc' if ds else '' }}"><input type="hidden" name="items_{{ l.id }}" value=""><input type="hidden" name="docs_{{ l.id }}" value="{{ ds.doc.id if ds else '' }}">{% endif %}
+{% if not s %}{% set ds = r.doc_sug %}<input type="hidden" name="kind_{{ l.id }}" value="{{ 'doc' if ds and not ds.held else '' }}"><input type="hidden" name="items_{{ l.id }}" value=""><input type="hidden" name="docs_{{ l.id }}" value="{{ ds.doc.id if ds and not ds.held else '' }}">{% endif %}
 {% if s %}{% set needs_pay = s['items']|rejectattr('is_payment')|list|length > 0 %}<input type="hidden" name="kind_{{ l.id }}" value="{{ 'pending' if s.pending else ('pay' if needs_pay else 'match') }}"><input type="hidden" name="items_{{ l.id }}" value="{{ s['items']|map(attribute='id')|join(',') }}">{% if s.receipts %}<input type="hidden" name="rcpt_{{ l.id }}" value="1">{% if s.rest %}<input type="hidden" name="rest_{{ l.id }}" value="{{ s.rest }}"><input type="hidden" name="rest_acc_{{ l.id }}" value="{{ s.rest_account[0] }}">{% endif %}{% endif %}{% if s.parts %}<input type="hidden" name="parts_{{ l.id }}" value="{% for k, v in s.parts.items() %}{{ k }}:{{ v }}{{ ',' if not loop.last }}{% endfor %}">{% endif %}
 {% set p = s['items'][0].partner_id %}{% if p %}<input type="hidden" name="pid_{{ l.id }}" value="{{ p[0] }}"><input type="hidden" name="pname_{{ l.id }}" value="{{ p[1] }}">{% endif %}{% endif %}</td>
 <td class="nowrap">{{ l.date }}</td>
@@ -46,11 +46,14 @@ Every match is checked again in Odoo just before it is saved.</p>
 <br><small class="muted">Both sides go to {{ xacc.code if xacc }} {{ xacc.name if xacc }} and are matched together, so it is neither income nor expense and is not counted twice.{% if x.fee %} The ATM fee {{ x.fee|yen }} goes to bank fees.{% endif %}</small></td>
 <td><span class="tag {{ 'green' if x.confidence=='high' else 'yellow' }}">{{ x.confidence }}</span> <small>Opposite amount in {{ x.journal }}{{ ', same day' if x.gap == 0 else ', ' ~ x.gap ~ ' day(s) apart' }}.</small></td>
 {% elif r.doc_sug %}{% set ds = r.doc_sug %}
-<td><span class="tag blue">uploaded {{ 'draft in Odoo' if ds.doc.odoo_id else 'not in Odoo yet' }}</span><br>
+<td><span class="tag blue">{{ 'Draft in Odoo: will be posted' if ds.doc.odoo_id else 'Not in Odoo yet: will be posted' }}</span><br>
 <a href="/documents/{{ ds.doc.id }}">#{{ ds.doc.id }} {{ receipt_ref(ds.d) or ds.d.partner_english or '' }}</a> <small class="muted">{{ ds.d.invoice_date }}</small></td>
 <td class="num">{{ ds.d.printed_total|yen }}</td><td></td>
-<td><span class="tag {{ 'green' if ds.sure else 'yellow' }}">{{ 'high' if ds.sure else 'check' }}</span> <small>Posted, paid from this line and matched in one go. {{ ds.why }}.</small>
-<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if ds.sure }}></div></td>
+{% if ds.held %}<td><span class="tag yellow">check first</span> <small>This upload fits ({{ ds.why }}) but has {{ ds.held_why }}.</small>
+<div class="row tight">{% if ds.can_ack %}<button type="button" class="btn small ackbtn2" data-doc="{{ ds.doc.id }}" title="Same as ticking “I have checked the warnings” on its page">✓ Warnings checked</button>{% endif %}
+<a class="btn small ghost" href="/documents/{{ ds.doc.id }}" target="_blank">Open it</a></div></td>
+{% else %}<td><span class="tag {{ 'green' if ds.sure else 'yellow' }}">{{ 'high' if ds.sure else 'check' }}</span> <small>Reconcile posts it, pays it from this line and matches, in one go. {{ ds.why }}.</small>
+<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if ds.sure }}></div></td>{% endif %}
 {% else %}
 <td colspan="4"><span class="muted">No invoice or bill found. Press 🔍 Find to pick one, or book it to an account.</span>{% if r.xfer_hint %} <span class="tag yellow">Looks like an internal transfer</span> <small class="muted">The other side (e.g. the cash book) is not in Odoo yet. Booking it to the transfer account now is fine: it will be matched when the other side arrives.</small>{% endif %}
 <div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_tick }} title="Tick to book this line straight to the account">

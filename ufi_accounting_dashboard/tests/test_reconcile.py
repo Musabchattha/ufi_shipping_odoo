@@ -221,3 +221,21 @@ def test_mix_checks_every_document_first(monkeypatch):
     with pytest.raises(ValueError, match="counted already"):
         reconcile.reconcile_mix(5, [], [ok, bad], 620)
     assert made == []
+
+
+def test_suggestions_include_uploads_not_in_odoo_and_held_ones(monkeypatch):
+    store.ex("DELETE FROM documents")
+    def doc(total, status, checks):
+        return store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,?,?,?,?,?)",
+                        (status, store.jdump({"doc_type": "in_receipt", "printed_total": total, "invoice_date": "2026-12-01",
+                                              "spent_by": "Nasir", "lines": []}), store.jdump(checks), store.now(), store.now()))
+    ready = doc(3300, "ready", [])
+    held = doc(4400, "needs_review", [{"level": "warning", "text": "AI note"}])
+    doc(5500, "needs_review", [{"level": "error", "text": "Already in Odoo: BILL/1 (ref x, posted)."}])
+    lines = [{"id": 1, "amount": -3300, "date": "2026-12-02", "payment_ref": "Fuel Nasir"},
+             {"id": 2, "amount": -4400, "date": "2026-12-02", "payment_ref": "Fuel Nasir"},
+             {"id": 3, "amount": -5500, "date": "2026-12-02", "payment_ref": "Fuel Nasir"}]
+    out = reconcile.doc_suggestions(lines)
+    assert out[1]["doc"]["id"] == ready and out[1]["sure"] and not out[1]["held"]
+    assert out[2]["doc"]["id"] == held and out[2]["held"] and out[2]["can_ack"]
+    assert 3 not in out

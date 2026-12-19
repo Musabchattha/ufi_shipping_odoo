@@ -173,9 +173,15 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
     """For lines with no Odoo suggestion: an uploaded document (not posted yet) with exactly this amount, dated up to
     30 days before / 7 after, never another container's. Sure only when the line names its container or person."""
     docs = []
-    for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
+    for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft','needs_review') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
         x = store.jload(d["data"], {})
+        checks = store.jload(d["checks"], [])
+        if any(c.get("text", "").startswith("Already in Odoo") for c in checks):
+            continue        # a second upload of something already in Odoo
         if x.get("printed_total") and x.get("invoice_date") and finish._sign(x.get("doc_type") or ""):
+            d = dict(d)
+            d["_red"] = any(c["level"] == "error" for c in checks)
+            d["_dup"] = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in checks)
             docs.append((d, x))
     if not docs:
         return {}
@@ -198,7 +204,7 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
                 continue
             words = finish._tokens(x, generic) & lt
             named = fit is True or bool(words)
-            k = (not named, abs(days))
+            k = (d["status"] == "needs_review", not named, abs(days))
             if best is None or k < best[0]:
                 best = (k, d, x, named, days)
         if best and abs(abs(best[2]["printed_total"]) - abs(l["amount"])) >= 0.5 and \
@@ -207,7 +213,11 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
         if best:
             _, d, x, named, days = best
             used.add(d["id"])
-            out[l["id"]] = {"doc": d, "d": x, "sure": named and abs(days) <= 7,
+            held = d["status"] == "needs_review"
+            out[l["id"]] = {"doc": d, "d": x, "sure": named and abs(days) <= 7 and not held, "held": held,
+                            "can_ack": held and not d["_red"] and not d["_dup"],
+                            "held_why": ("red items to fix on its page" if d["_red"] else "possible duplicate: check it on its page"
+                                         if d["_dup"] else "warnings to confirm"),
                             "why": ("same container" if finish._cont_fit(finish._conts(x), lc) else "the line names it" if named else "same amount only")
                             + f", {abs(days)} day(s) apart"}
     return out
