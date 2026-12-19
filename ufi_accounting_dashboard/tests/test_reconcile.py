@@ -71,6 +71,7 @@ def test_find_container_first_and_no_noise(monkeypatch):
         def search_read(self, model, domain, fields, **k):
             return []
     monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"bank_journals": [{"id": 9}]})
     store.ex("DELETE FROM documents")
 
     def doc(total, shop, cont, status="ready"):
@@ -84,3 +85,34 @@ def test_find_container_first_and_no_noise(monkeypatch):
     got = {c["id"]: c for c in reconcile.find(5)["candidates"] if c["kind"] == "doc"}
     assert set(got) == {t1, t2}
     assert got[t2]["can_ack"] and "Reconcile will post" in got[t1]["note"]
+
+
+def test_find_refuses_matched_line(monkeypatch):
+    class O:
+        def read(self, model, ids, fields):
+            return [{"amount": -100, "date": "2026-12-03", "payment_ref": "x", "is_reconciled": True}]
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    assert "already matched" in reconcile.find(5)["error"]
+
+
+def test_ticket_already_expensed_is_blocked(monkeypatch):
+    class O:
+        def read(self, model, ids, fields):
+            return [{"amount": -12420, "date": "2026-12-08", "payment_ref": "Toll BEAU5635531", "is_reconciled": False}]
+
+        def search_read(self, model, domain, fields, **k):
+            if model == "account.bank.statement.line":
+                return [{"date": "2026-12-07", "payment_ref": "Toll BEAU5635531 no ticket", "move_id": [4357, "x"], "journal_id": [9, "Cash"]}]
+            if any(isinstance(d, list) and d[0] == "account_id.account_type" and d[1] == "in" and "expense" in d[2] for d in domain) \
+                    and any(isinstance(d, list) and d[0] == "move_id" for d in domain):
+                return [{"move_id": [4357, "x"], "account_id": [6, "500006 Tolls"], "balance": 5080}]
+            return []
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"bank_journals": [{"id": 9}]})
+    reconcile._cov_cache.clear()
+    store.ex("DELETE FROM documents")
+    i = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                 (store.jdump({"doc_type": "in_receipt", "printed_total": 5080, "invoice_date": "2026-12-07", "ref": "07520457 BEAU5635531",
+                               "lines": []}), "[]", store.now(), store.now()))
+    c = [c for c in reconcile.find(5)["candidates"] if c["id"] == i][0]
+    assert c["blocked"] and "500006" in c["note"]

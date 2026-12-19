@@ -221,6 +221,17 @@ def _find_lines(rows: list[dict]) -> None:
                                  + (f", all for container {', '.join(sorted(l['conts']))}." if by_cont else
                                     f" (all name {', '.join(sorted(words))}). No container to confirm it: check they belong together."))
                 break
+    # a ticket whose container's cash line is already booked straight to a cost account: probably counted already
+    from .reconcile import _covered
+    for r in rows:
+        if r["pick"] and r.get("conts"):
+            try:
+                cov = _covered(odoo(), r["conts"], r["d"].get("invoice_date"), r["total"])
+            except Exception:
+                cov = ""
+            if cov:
+                r["pick"], r["tick"], r["group"] = None, False, None
+                r["note"] = f"Not paid from a line: probably counted already, {cov}. Check it on Fix bookings."
     for r in rows:
         if r["block"] or r.get("done"):
             continue
