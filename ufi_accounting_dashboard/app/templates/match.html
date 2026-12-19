@@ -1,13 +1,22 @@
-{% extends "base.html" %}{% block title %}Match bank lines{% endblock %}
+{% extends "base.html" %}{% block title %}Reconcile bank & cash{% endblock %}
 {% block body %}
-<h1>Match bank &amp; cash lines</h1>
+<h1>Reconcile bank &amp; cash</h1>
 <form method="get" class="row">
 <label>Bank or cash journal<select name="journal_id" onchange="this.form.submit()">
 {% for j in journals %}<option value="{{ j.id }}" {{ 'selected' if j.id == journal_id }}>{{ j.name }} ({{ j.code }})</option>{% endfor %}</select></label>
+<label class="grow">Search<input name="q" value="{{ filt.q }}" placeholder="bank text, name, amount…"></label>
+<label>From<input type="date" name="date_from" value="{{ filt.date_from }}"></label>
+<label>To<input type="date" name="date_to" value="{{ filt.date_to }}"></label>
+<label>Show<select name="show"><option value="">All lines</option><option value="found" {{ 'selected' if filt.show == 'found' }}>With a suggestion</option>
+<option value="none" {{ 'selected' if filt.show == 'none' }}>Nothing found yet</option></select></label>
+<button class="btn">Search</button>
 <button class="btn" name="refresh" value="1" title="Read Odoo again now">Refresh</button></form>
+{% if results|length != total_n %}<p class="muted small">{{ results|length }} of {{ total_n }} lines shown. <a href="/match?journal_id={{ journal_id }}">Show all</a></p>{% endif %}
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
-<p class="muted">These are the bank or cash lines in Odoo that are not matched yet ({{ results|length }}), with the invoice or bill each one most likely pays ({{ n_sug }} found).
-Green suggestions are ticked for you. Yellow ones need a look. A difference (for example the customer's bank fee) is booked to
+<p class="muted">Bank or cash lines in Odoo not matched yet, each with what it most likely pays: an invoice or bill in Odoo, a payment already made,
+or a bill or receipt you uploaded that is not posted yet. Green ones are ticked for you; yellow ones need a look.
+<b>Nothing found, or the wrong one?</b> Press <b>🔍 Find</b> on the line and pick the bill, receipt or invoice yourself (several if one line pays more than one).
+Then press <b>Reconcile ticked lines</b>: for each line the dashboard does everything in one go (post if needed, make the payment on the line's date, match). A difference (for example the customer's bank fee) is booked to
 {% if fee_acc %}<b>{{ fee_acc.code }} {{ fee_acc.name }}</b>{% else %}<b class="bad">no account – set one in Settings</b>{% endif %}.
 Every match is checked again in Odoo just before it is saved.</p>
 <form method="post">
@@ -18,10 +27,13 @@ Every match is checked again in Odoo just before it is saved.</p>
 <tr class="{{ 'sug-' ~ s.confidence if s else ('sug-' ~ r.transfer.confidence if r.transfer else 'nosug') }}">
 <td>{% if s %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if s.confidence == 'high' and not s.difference }}>{% elif r.transfer %}<input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.transfer.confidence == 'high' }}>{% endif %}
 <input type="hidden" name="text_{{ l.id }}" value="{{ l.payment_ref }}">
+{% if not s %}{% set ds = r.doc_sug %}<input type="hidden" name="kind_{{ l.id }}" value="{{ 'doc' if ds else '' }}"><input type="hidden" name="items_{{ l.id }}" value=""><input type="hidden" name="docs_{{ l.id }}" value="{{ ds.doc.id if ds else '' }}">{% endif %}
 {% if s %}{% set needs_pay = s['items']|rejectattr('is_payment')|list|length > 0 %}<input type="hidden" name="kind_{{ l.id }}" value="{{ 'pending' if s.pending else ('pay' if needs_pay else 'match') }}"><input type="hidden" name="items_{{ l.id }}" value="{{ s['items']|map(attribute='id')|join(',') }}">{% if s.receipts %}<input type="hidden" name="rcpt_{{ l.id }}" value="1">{% if s.rest %}<input type="hidden" name="rest_{{ l.id }}" value="{{ s.rest }}"><input type="hidden" name="rest_acc_{{ l.id }}" value="{{ s.rest_account[0] }}">{% endif %}{% endif %}{% if s.parts %}<input type="hidden" name="parts_{{ l.id }}" value="{% for k, v in s.parts.items() %}{{ k }}:{{ v }}{{ ',' if not loop.last }}{% endfor %}">{% endif %}
 {% set p = s['items'][0].partner_id %}{% if p %}<input type="hidden" name="pid_{{ l.id }}" value="{{ p[0] }}"><input type="hidden" name="pname_{{ l.id }}" value="{{ p[1] }}">{% endif %}{% endif %}</td>
 <td class="nowrap">{{ l.date }}</td>
-<td>{{ l.payment_ref }}{% if r.partner_hint %}<br><small class="muted">= {{ r.partner_hint|en }}</small>{% endif %}</td>
+<td>{{ l.payment_ref }}{% if r.partner_hint %}<br><small class="muted">= {{ r.partner_hint|en }}</small>{% endif %}
+<br><button type="button" class="btn small ghost findbtn" data-line="{{ l.id }}" data-amount="{{ l.amount }}">🔍 Find</button>
+<div class="picked small" id="picked_{{ l.id }}"></div></td>
 <td class="num {{ 'in' if l.amount > 0 else 'out' }}">{{ l.amount|yen }}</td>
 {% if s %}
 <td>{% if s.pending %}<span class="tag green">step 2: payment made</span><br>{% elif needs_pay %}<span class="tag yellow">step 1: needs a payment</span><br>{% else %}<span class="tag blue">payment already in Odoo</span><br>{% endif %}{% if s.receipts %}<span class="tag blue">{{ s['items']|length }} receipts</span>{% endif %}{% for i in s['items'] %}<div>{{ i.move_name }}{% if i.rdate %} <small class="muted">{{ i.rdate }}</small>{% endif %}{% if i.ref %} <small class="muted">({{ i.ref }})</small>{% endif %} · {{ i.partner_id|en if i.partner_id else '' }}</div>{% endfor %}</td>
@@ -33,20 +45,29 @@ Every match is checked again in Odoo just before it is saved.</p>
 <input type="hidden" name="xfer_{{ l.id }}" value="{{ x.kind }}:{{ x.id }}">
 <br><small class="muted">Both sides go to {{ xacc.code if xacc }} {{ xacc.name if xacc }} and are matched together, so it is neither income nor expense and is not counted twice.{% if x.fee %} The ATM fee {{ x.fee|yen }} goes to bank fees.{% endif %}</small></td>
 <td><span class="tag {{ 'green' if x.confidence=='high' else 'yellow' }}">{{ x.confidence }}</span> <small>Opposite amount in {{ x.journal }}{{ ', same day' if x.gap == 0 else ', ' ~ x.gap ~ ' day(s) apart' }}.</small></td>
+{% elif r.doc_sug %}{% set ds = r.doc_sug %}
+<td><span class="tag blue">uploaded {{ 'draft in Odoo' if ds.doc.odoo_id else 'not in Odoo yet' }}</span><br>
+<a href="/documents/{{ ds.doc.id }}">#{{ ds.doc.id }} {{ receipt_ref(ds.d) or ds.d.partner_english or '' }}</a> <small class="muted">{{ ds.d.invoice_date }}</small></td>
+<td class="num">{{ ds.d.printed_total|yen }}</td><td></td>
+<td><span class="tag {{ 'green' if ds.sure else 'yellow' }}">{{ 'high' if ds.sure else 'check' }}</span> <small>Posted, paid from this line and matched in one go. {{ ds.why }}.</small>
+<div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if ds.sure }}></div></td>
 {% else %}
-<td colspan="4"><span class="muted">No invoice or bill found.</span>{% if r.xfer_hint %} <span class="tag yellow">Looks like an internal transfer</span> <small class="muted">The other side (e.g. the cash book) is not in Odoo yet. Booking it to the transfer account now is fine: it will be matched when the other side arrives.</small>{% endif %}
+<td colspan="4"><span class="muted">No invoice or bill found. Press 🔍 Find to pick one, or book it to an account.</span>{% if r.xfer_hint %} <span class="tag yellow">Looks like an internal transfer</span> <small class="muted">The other side (e.g. the cash book) is not in Odoo yet. Booking it to the transfer account now is fine: it will be matched when the other side arrives.</small>{% endif %}
 <div class="row tight"><input type="checkbox" name="pick" value="{{ l.id }}" {{ 'checked' if r.acc_tick }} title="Tick to book this line straight to the account">
 <select name="acc_{{ l.id }}" class="bookacc"><option value="">Book straight to an account…</option>
 {% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if r.acc_guess == a.id }}>{{ a.code }} {{ a.name }}</option>{% endfor %}</select></div>
 {% if r.learned and r.learned.account_id %}<small class="learned">↺ Booked like {{ r.learned.examples }} earlier line(s) in Odoo such as “{{ r.learned.sample }}” ({{ r.learned.date }}) → {{ r.learned.account }}</small>{% endif %}
 {% if r.candidates %}<details><summary>Open items of {{ r.partner_hint|en }}</summary>
 {% for i in r.candidates %}<div class="small">{{ i.move_name }} · {{ i.date }} · {{ i.amount_residual|yen }}</div>{% endfor %}</details>{% endif %}
-<small class="muted">For fees, interest or transfers pick an account. For a customer or vendor payment, put the invoice in Odoo first.</small></td>
+<small class="muted">For fees, interest or transfers pick an account.</small></td>
 {% endif %}</tr>
 {% else %}<tr><td colspan="8" class="muted">No unmatched bank lines in this journal.</td></tr>{% endfor %}
 </table>
-{% if n_open %}<div class="bar sticky"><button class="btn" name="action" value="pay" data-need="input[name=pick]" data-confirm="For each ticked line that pays invoices, bills or receipts, a payment is created in Odoo in that line's bank or cash journal, on the line's date (a part payment pays only that much). Nothing is matched yet: you check and match in step 2." data-title="1. Create the payments?" data-ok="Create payments" data-busy="Creating payments in Odoo…">1. Create payments for ticked</button>
-<button class="btn primary" name="action" value="match" data-need="input[name=pick]" data-confirm="Match the ticked lines with their payments in Odoo (and book ticked lines to the chosen account or transfer). Lines still needing a payment are left for step 1." data-title="2. Match in Odoo?" data-ok="Match now" data-busy="Matching the ticked lines in Odoo…">2. Match ticked lines</button>
+{% if n_open %}<div class="bar sticky"><button class="btn primary" name="action" value="reconcile" data-need="input[name=pick]" data-confirm="For each ticked line: uploaded bills are posted, the payment is made in that line's journal on its date, and the line is matched; lines booked to an account or transfer are booked. Everything is checked again in Odoo first." data-title="Reconcile the ticked lines?" data-ok="Reconcile" data-busy="Reconciling in Odoo…">Reconcile ticked lines</button>
+<details class="inline"><summary class="muted small">two separate steps</summary>
+<button class="btn" name="action" value="pay" data-need="input[name=pick]" data-confirm="For each ticked line that pays invoices, bills or receipts, a payment is created in Odoo in that line's bank or cash journal, on the line's date (a part payment pays only that much). Nothing is matched yet: you check and match in step 2." data-title="1. Create the payments?" data-ok="Create payments" data-busy="Creating payments in Odoo…">1. Create payments for ticked</button>
+<button class="btn" name="action" value="match" data-need="input[name=pick]" data-confirm="Match the ticked lines with their payments in Odoo (and book ticked lines to the chosen account or transfer). Lines still needing a payment are left for step 1." data-title="2. Match in Odoo?" data-ok="Match now" data-busy="Matching the ticked lines in Odoo…">2. Match ticked lines</button>
+</details>
 <button type="button" class="btn ghost" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=false)">Untick all</button></div>{% endif %}
 </form>
 {% endblock %}

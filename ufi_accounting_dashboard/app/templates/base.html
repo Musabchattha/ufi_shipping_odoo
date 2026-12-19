@@ -12,7 +12,7 @@
   <a href="/finish" class="{{ 'on' if request.url.path.startswith('/finish') }}"><i class="ic">✔</i>Finish uploads</a>
   <a href="/statements" class="{{ 'on' if request.url.path.startswith('/statements') }}"><i class="ic">🏦</i>Bank &amp; cash
     {% if counts.statements_open %}<b class="pill red">{{ counts.statements_open }}</b>{% endif %}</a>
-  <a href="/match" class="{{ 'on' if request.url.path.startswith('/match') }}"><i class="ic">⇄</i>Match bank &amp; cash</a>
+  <a href="/match" class="{{ 'on' if request.url.path.startswith('/match') }}"><i class="ic">⇄</i>Reconcile bank &amp; cash</a>
   <a href="/chaser" class="{{ 'on' if request.url.path.startswith('/chaser') }}"><i class="ic">📮</i>Missing bills</a>
   <a href="/contacts" class="{{ 'on' if request.url.path.startswith('/contacts') }}"><i class="ic">👥</i>Contact names</a>
   <a href="/repair" class="{{ 'on' if request.url.path.startswith('/repair') }}"><i class="ic">🛠</i>Fix bookings</a>

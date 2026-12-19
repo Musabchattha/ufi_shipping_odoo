@@ -1,0 +1,126 @@
+"""Reconcile screen helpers: find what a bank/cash line pays (Odoo open items, unmatched payments, or uploaded
+bills/receipts/invoices not posted yet) and do the whole job for a ticked line in one press."""
+from __future__ import annotations
+
+from datetime import date
+
+from . import bank, finish, store
+from .core import odoo, ref_data, rnd, yen
+
+DOC_STATES = ("ready", "draft", "posted", "needs_review")
+
+
+def _amount_q(q: str):
+    t = (q or "").replace(",", "").replace("¥", "").replace("￥", "").strip()
+    try:
+        return abs(float(t))
+    except ValueError:
+        return None
+
+
+def find(line_id: int, q: str = "") -> dict:
+    """Candidates for one line. Empty q: same amount (within the fee tolerance). A number: that amount. Text: contact,
+    number, reference or shop name. Only the right side: money in pays customer invoices, money out pays bills."""
+    o = odoo()
+    st = o.read("account.bank.statement.line", [line_id], ["amount", "date", "payment_ref", "is_reconciled"])[0]
+    amt = rnd(st["amount"], 2)
+    tol = float(store.get_setting("fee_tolerance", "1000") or 0)
+    want = _amount_q(q)
+    text = (q or "").strip() if want is None else ""
+    out = []
+    # 1) Odoo: open invoices/bills/receipts (need a payment) and payments not matched yet (only a match)
+    base = [["reconciled", "=", False], ["parent_state", "=", "posted"], ["amount_residual", "!=", 0],
+            ["amount_residual", ">" if amt > 0 else "<", 0]]
+    if want is not None:
+        lo, hi = sorted([(1 if amt > 0 else -1) * want - 0.5, (1 if amt > 0 else -1) * want + 0.5])
+        base += [["amount_residual", ">=", lo], ["amount_residual", "<=", hi]]
+    elif not text:
+        # the item may be up to the fee tolerance bigger than the line (a bank fee taken off), never smaller
+        lo, hi = sorted([amt, amt + tol])
+        base += [["amount_residual", ">=", lo - 0.5], ["amount_residual", "<=", hi + 0.5]]
+    if text:
+        base += ["|", "|", "|", ["partner_id.name", "ilike", text], ["move_id.name", "ilike", text], ["move_id.ref", "ilike", text],
+                 ["name", "ilike", text]]
+    fields = ["move_id", "move_name", "partner_id", "date", "ref", "amount_residual", "account_id", "name"]
+    items = o.search_read("account.move.line", base + [["account_id.account_type", "in", ["asset_receivable", "liability_payable"]]],
+                          fields, limit=25, order="date desc")
+    pays = o.search_read("account.move.line", base + [["account_id.reconcile", "=", True], ["payment_id", "!=", False],
+                                                      ["account_id.account_type", "not in", ["asset_receivable", "liability_payable"]]],
+                         fields, limit=15, order="date desc")
+    for i in items:
+        out.append({"kind": "item", "id": i["id"], "label": f"{i['move_name']}" + (f" ({i['ref']})" if i["ref"] else ""),
+                    "who": i["partner_id"][1] if i["partner_id"] else "", "date": i["date"], "amount": i["amount_residual"],
+                    "note": "open in Odoo: a payment is made, then matched"})
+    for i in pays:
+        out.append({"kind": "payment", "id": i["id"], "label": i["move_name"], "who": i["partner_id"][1] if i["partner_id"] else "",
+                    "date": i["date"], "amount": i["amount_residual"], "note": "payment already in Odoo: only matched"})
+    # 2) uploaded documents not posted yet (or posted by the dashboard and still unpaid are already in 1)
+    sign = 1 if amt > 0 else -1
+    for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft','needs_review') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
+        x = store.jload(d["data"], {})
+        if finish._sign(x.get("doc_type") or "") != sign or not x.get("printed_total"):
+            continue
+        tot = abs(x["printed_total"])
+        if want is not None and abs(tot - want) >= 0.5:
+            continue
+        if want is None and not text and abs(tot - abs(amt)) > tol:
+            continue
+        if text and not finish._matches(d, x, {"q": text}):
+            continue
+        out.append({"kind": "doc", "id": d["id"], "label": f"#{d['id']} " + (x.get("ref") or ""),
+                    "who": x.get("partner_english") or x.get("partner_printed_name") or "", "date": x.get("invoice_date") or "",
+                    "amount": sign * tot, "blocked": d["status"] == "needs_review",
+                    "note": ("needs your check first" if d["status"] == "needs_review" else
+                             "uploaded, " + ("draft in Odoo" if d["odoo_id"] else "not in Odoo yet") + ": posted, paid and matched")})
+    # closest date first, exact amounts first
+    d0 = date.fromisoformat(st["date"])
+
+    def key(c):
+        try:
+            days = abs((date.fromisoformat(c["date"]) - d0).days)
+        except (TypeError, ValueError):
+            days = 999
+        return (abs(abs(c["amount"]) - abs(amt)) >= 0.5, days)
+    out.sort(key=key)
+    return {"line": {"id": line_id, "amount": amt, "date": st["date"], "text": st["payment_ref"]}, "candidates": out[:40]}
+
+
+def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
+    """For lines with no Odoo suggestion: an uploaded document (not posted yet) with exactly this amount, dated up to
+    30 days before / 7 after, never another container's. Sure only when the line names its container or person."""
+    docs = []
+    for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
+        x = store.jload(d["data"], {})
+        if x.get("printed_total") and x.get("invoice_date") and finish._sign(x.get("doc_type") or ""):
+            docs.append((d, x))
+    if not docs:
+        return {}
+    generic = finish._generic([{"d": x} for _, x in docs])
+    out, used = {}, set()
+    for l in sorted(lines, key=lambda l: l["date"]):
+        ld = date.fromisoformat(l["date"])
+        lc = bank.containers(l["payment_ref"] or "")
+        lt = {w for w in bank.name_tokens(l["payment_ref"] or "") if w not in generic and w not in finish.COMPANY_WORDS
+              and not bank._CONT.fullmatch(w)}
+        best = None
+        for d, x in docs:
+            if d["id"] in used or abs(finish._sign(x["doc_type"]) * abs(x["printed_total"]) - l["amount"]) >= 0.5:
+                continue
+            days = (ld - date.fromisoformat(x["invoice_date"])).days
+            if not -7 <= days <= 30:
+                continue
+            fit = finish._cont_fit(finish._conts(x), lc)
+            if fit is False:
+                continue
+            words = finish._tokens(x, generic) & lt
+            named = fit is True or bool(words)
+            k = (not named, abs(days))
+            if best is None or k < best[0]:
+                best = (k, d, x, named, days)
+        if best:
+            _, d, x, named, days = best
+            used.add(d["id"])
+            out[l["id"]] = {"doc": d, "d": x, "sure": named and abs(days) <= 7,
+                            "why": ("same container" if finish._cont_fit(finish._conts(x), lc) else "the line names it" if named else "same amount only")
+                            + f", {abs(days)} day(s) apart"}
+    return out

@@ -165,3 +165,75 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
     tr.style.display = show ? '' : 'none';
   });
 }));
+
+// ---------- Reconcile page: 🔍 Find what a bank/cash line pays, pick one or several ----------
+(() => {
+  const yen = (x) => '¥' + Math.round(x).toLocaleString('en-US');
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const form = () => document.querySelector('table.match')?.closest('form');
+  const field = (name) => form()?.querySelector(`[name="${name}"]`);
+  const setField = (name, val) => {
+    let f = field(name);
+    if (!f) { f = document.createElement('input'); f.type = 'hidden'; f.name = name; form().appendChild(f); }
+    f.value = val;
+  };
+  function apply(lineId, amount, picked) {
+    const kinds = new Set(picked.map(p => p.kind));
+    const box = document.getElementById('picked_' + lineId);
+    ['rcpt_', 'rest_', 'rest_acc_', 'parts_', 'pid_', 'pname_'].forEach(k => field(k + lineId)?.remove());
+    const x = field('xfer_' + lineId); if (x) x.value = '';
+    const acc = field('acc_' + lineId); if (acc && picked.length) acc.value = '';
+    if (!picked.length) { box.innerHTML = ''; return; }
+    if (kinds.has('doc')) {
+      setField('kind_' + lineId, 'doc'); setField('docs_' + lineId, picked.map(p => p.id).join(',')); setField('items_' + lineId, '');
+    } else {
+      setField('kind_' + lineId, kinds.has('item') ? 'pay' : 'match'); setField('items_' + lineId, picked.map(p => p.id).join(',')); setField('docs_' + lineId, '');
+    }
+    const total = picked.reduce((a, p) => a + p.amount, 0), diff = total - amount;
+    box.innerHTML = `<b>Picked:</b> ${picked.map(p => esc(p.label)).join(', ')} · total ${yen(total)}` +
+      (Math.abs(diff) >= 0.5 ? ` · <span class="bad">difference ${yen(diff)}</span>` : ' · <span class="good">exact</span>');
+    const tr = box.closest('tr'); const pick = tr.querySelector('input[name=pick]');
+    if (pick) pick.checked = true;
+    else { const c = document.createElement('input'); c.type = 'checkbox'; c.name = 'pick'; c.value = lineId; c.checked = true; tr.cells[0].prepend(c); }
+  }
+  document.addEventListener('click', async (e) => {
+    const b = e.target.closest('.findbtn'); if (!b) return;
+    const tr = b.closest('tr'), lineId = b.dataset.line, amount = parseFloat(b.dataset.amount);
+    let panel = tr.nextElementSibling;
+    if (panel && panel.classList.contains('findrow')) { panel.remove(); return; }
+    panel = document.createElement('tr'); panel.className = 'findrow';
+    panel.innerHTML = `<td></td><td colspan="${tr.cells.length - 1}"><div class="card findcard">
+      <div class="row tight"><input class="grow findq" placeholder="Amount, contact, bill number or shop name (empty = same amount)">
+      <button type="button" class="btn small findgo">Search</button><button type="button" class="btn small ghost findclear">Clear picks</button></div>
+      <div class="findres muted small">Searching…</div></div></td>`;
+    tr.after(panel);
+    const picked = [];
+    const run = async () => {
+      const res = panel.querySelector('.findres'); res.textContent = 'Searching…';
+      try {
+        const r = await fetch(`/match/find?line_id=${lineId}&q=${encodeURIComponent(panel.querySelector('.findq').value)}`);
+        const data = await r.json();
+        if (data.error) { res.textContent = data.error; return; }
+        if (!data.candidates.length) { res.textContent = 'Nothing found. Try a name, a number or another amount.'; return; }
+        res.innerHTML = `<table class="list compact"><tr><th></th><th>What</th><th>Who</th><th>Date</th><th class="num">Open</th><th></th></tr>` +
+          data.candidates.map((c, i) => `<tr><td><input type="checkbox" data-i="${i}" ${c.blocked ? 'disabled title="Check this document first"' : ''}
+            ${picked.some(p => p.kind === c.kind && p.id === c.id) ? 'checked' : ''}></td><td>${esc(c.label)}</td><td>${esc(c.who)}</td>
+            <td class="nowrap">${esc(c.date)}</td><td class="num">${yen(c.amount)}</td><td><small class="muted">${esc(c.note)}</small></td></tr>`).join('') + '</table>';
+        res.querySelectorAll('input[type=checkbox]').forEach(cb => cb.onchange = () => {
+          const c = data.candidates[+cb.dataset.i];
+          const j = picked.findIndex(p => p.kind === c.kind && p.id === c.id);
+          if (cb.checked) {
+            const mixed = picked.length && ((c.kind === 'doc') !== (picked[0].kind === 'doc'));
+            if (mixed) { cb.checked = false; UI.toast('Pick either uploaded documents or Odoo entries for one line, not both.', 'warn'); return; }
+            picked.push(c);
+          } else if (j >= 0) picked.splice(j, 1);
+          apply(lineId, amount, picked);
+        });
+      } catch (err) { res.textContent = 'Could not search: ' + err; }
+    };
+    panel.querySelector('.findgo').onclick = run;
+    panel.querySelector('.findq').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); run(); } });
+    panel.querySelector('.findclear').onclick = () => { picked.length = 0; apply(lineId, amount, picked); run(); };
+    run();
+  });
+})();

@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, contacts, finish, jpbank, repair, reread, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, finish, reconcile, jpbank, repair, reread, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -919,13 +919,44 @@ def match(request: Request, journal_id: int = 0):
                 and not (fee_acc_ and r["acc_guess"] == fee_acc_["id"] and abs(r["line"]["amount"]) > bank.BANK_FEE_TICK_MAX)
             if r.get("xfer_hint") and not r["acc_guess"]:
                 r["acc_guess"] = xacc["id"]
+    try:
+        docsug = reconcile.doc_suggestions([r["line"] for r in results if not r["suggestion"] and not r.get("transfer")])
+    except Exception:
+        docsug = {}
+    for r in results:
+        r["doc_sug"] = docsug.get(r["line"]["id"])
+    # filters: text/amount, dates, what is shown
+    qp = request.query_params
+    filt = {k: (qp.get(k) or "").strip() for k in ("q", "date_from", "date_to", "show")}
+    total_n = len(results)
+    if filt["q"]:
+        words = filt["q"].lower().replace(",", "").split()
+        results = [r for r in results if all(w.replace("¥", "") in (f"{r['line']['payment_ref'] or ''} {r.get('partner_hint') or ''} "
+                                                                    f"{abs(r['line']['amount']):.0f}").lower() for w in words)]
+    if filt["date_from"]:
+        results = [r for r in results if r["line"]["date"] >= filt["date_from"]]
+    if filt["date_to"]:
+        results = [r for r in results if r["line"]["date"] <= filt["date_to"]]
+    has = lambda r: bool(r["suggestion"] or r.get("transfer") or r.get("doc_sug"))
+    if filt["show"] == "found":
+        results = [r for r in results if has(r)]
+    elif filt["show"] == "none":
+        results = [r for r in results if not has(r)]
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
-    return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
+    return render(request, "match.html", filt=filt, total_n=total_n, journals=journals, journal_id=journal_id, results=results, error=error,
                   fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"),
                   accounts=[a for a in rd["accounts"] if a["account_type"] not in bank.BLOCKED_TYPES and a["id"] not in bank.blocked_ids(rd)
                             and (not a.get("reconcile") or (xacc and a["id"] == xacc["id"]))],
                   n_sug=sum(1 for r in results if r["suggestion"] or r.get("transfer")), n_open=len(results), xacc=xacc)
+
+
+@app.get("/match/find")
+def match_find(line_id: int, q: str = ""):
+    try:
+        return reconcile.find(line_id, q)
+    except Exception as e:
+        return {"error": str(e), "candidates": []}
 
 
 @app.post("/match")
@@ -939,7 +970,8 @@ async def match_do(request: Request):
     fee_acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
     done, failed, waiting = 0, [], 0
     made: list[str] = []
-    for key in form.getlist("pick"):
+    one_go = act == "reconcile"      # everything for the ticked line in one press: payment and match, or post+pay+match
+    for key in dict.fromkeys(form.getlist("pick")):
         line_id = int(key)
         text = form.get(f"text_{line_id}") or str(line_id)
         items = [int(x) for x in (form.get(f"items_{line_id}") or "").split(",") if x.isdigit()]
@@ -961,6 +993,31 @@ async def match_do(request: Request):
                                                       int(racc) if racc.isdigit() else None)
                 done += 1
                 continue
+            if kind == "doc":
+                # uploaded documents not posted yet: create, post, pay from this line and match
+                docs = [int(x) for x in (form.get(f"docs_{line_id}") or "").split(",") if x.isdigit()]
+                if not docs:
+                    continue
+                if act == "pay":
+                    waiting += 1
+                    continue
+                res = finish.run({d: line_id for d in docs})
+                bad = [r for r in res if "stopped" in r or "not paid" in r]
+                if bad:
+                    raise ValueError(" | ".join(bad))
+                done += 1
+                continue
+            if kind == "pay" and one_go:
+                parts = {}
+                for p_ in (form.get(f"parts_{line_id}") or "").split(","):
+                    k, _, v = p_.partition(":")
+                    if k.isdigit() and v:
+                        parts[int(k)] = float(v)
+                rest = form.get(f"rest_{line_id}") or ""
+                racc = form.get(f"rest_acc_{line_id}") or ""
+                made += bank.create_payments_for_line(line_id, items, parts, float(rest) if rest else 0,
+                                                      int(racc) if racc.isdigit() else None)
+                kind = "pending"
             # step 2 and everything that needs no payment
             if kind == "pay":
                 waiting += 1
@@ -984,6 +1041,8 @@ async def match_do(request: Request):
     if act == "pay":
         msg = (f"Step 1 done: {len(made)} payment(s) created for {done} line(s) ({', '.join(made[:8])}{'…' if len(made) > 8 else ''}). "
                "Nothing is matched yet: check them, tick the lines again and press “2. Match ticked lines”.") if done else "No ticked line needed a payment."
+    elif one_go:
+        msg = f"{done} line(s) reconciled in Odoo" + (f" ({len(made)} payment(s) made: {', '.join(made[:8])}{'…' if len(made) > 8 else ''})" if made else "") + "."
     else:
         msg = f"{done} line(s) matched in Odoo." + (f" {waiting} line(s) need their payment first (step 1)." if waiting else "")
     flash(request, msg + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed or waiting else "ok")
