@@ -174,6 +174,9 @@ def test_mix_of_bills_payments_and_uploads(monkeypatch):
     monkeypatch.setattr(bills, "create_draft", lambda i: (calls.append("draft"), store.ex("UPDATE documents SET odoo_id=3 WHERE id=?", (i,))))
     monkeypatch.setattr(bills, "post", lambda i: calls.append("post"))
     monkeypatch.setattr(bank, "booked_lines_for", lambda m: [])
+    monkeypatch.setattr(bills, "recheck", lambda i: None)
+    monkeypatch.setattr(bills, "can_post", lambda d: (True, ""))
+    monkeypatch.setattr(reconcile, "_covered", lambda *a: "")
     monkeypatch.setattr(bank, "create_payment", lambda move, j, d: calls.append(("pay", move)) or {"item": 100 + move, "payment": {"name": f"P{move}"}})
     monkeypatch.setattr(bank, "reconcile", lambda line, outs, fee: calls.append(("match", sorted(outs), fee)))
     reconcile.reconcile_mix(5, [11, 12], [doc], 620)
@@ -193,4 +196,28 @@ def test_mix_refuses_big_difference_before_anything(monkeypatch):
     import pytest
     with pytest.raises(ValueError, match="Nothing was changed"):
         reconcile.reconcile_mix(5, [11], [], 620)
+    assert made == []
+
+
+def test_mix_checks_every_document_first(monkeypatch):
+    from app import bills
+    store.ex("DELETE FROM documents")
+    ok = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                  (store.jdump({"doc_type": "in_receipt", "printed_total": 1000, "invoice_date": "2026-12-01", "lines": []}), "[]", store.now(), store.now()))
+    bad = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                   (store.jdump({"doc_type": "in_receipt", "printed_total": 1000, "invoice_date": "2026-12-01", "ref": "BEAU5635531", "lines": []}),
+                    "[]", store.now(), store.now()))
+
+    class O:
+        def read(self, model, ids, fields):
+            return [{"is_reconciled": False, "amount": -2000, "journal_id": [9, "Cash"], "date": "2026-12-02", "payment_ref": "x"}]
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    monkeypatch.setattr(bills, "recheck", lambda i: None)
+    monkeypatch.setattr(bills, "can_post", lambda d: (True, ""))
+    monkeypatch.setattr(reconcile, "_covered", lambda o, conts, when, amt: "line 4357 booked to 500006" if conts else "")
+    made = []
+    monkeypatch.setattr(bills, "create_draft", lambda i: made.append(i))
+    import pytest
+    with pytest.raises(ValueError, match="counted already"):
+        reconcile.reconcile_mix(5, [], [ok, bad], 620)
     assert made == []

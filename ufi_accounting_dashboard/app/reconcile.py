@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from . import bank, finish, store
-from .core import odoo, ref_data, rnd, yen
+from .core import guarded, odoo, ref_data, rnd, yen
 
 DOC_STATES = ("ready", "draft", "posted", "needs_review")
 
@@ -213,6 +213,7 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
     return out
 
 
+@guarded("line")
 def reconcile_mix(line_id: int, item_ids: list[int], doc_ids: list[int], fee_account_id: int | None) -> str:
     """One bank/cash line against any mix of: Odoo invoices/bills/receipts (a payment is made for each), payments
     already in Odoo (only matched) and uploaded documents (created, posted, then paid). Everything is checked before
@@ -248,6 +249,20 @@ def reconcile_mix(line_id: int, item_ids: list[int], doc_ids: list[int], fee_acc
     if abs(gap) >= 0.5 and (abs(gap) > tol or not fee_account_id):
         raise ValueError(f"the picked entries come to {yen(total)} but the line is {yen(amt)} (difference {yen(gap)}, allowed "
                          f"{yen(tol)}). Nothing was changed")
+    # every document is checked before the first one is created or posted, so nothing is left half done
+    for d in docs:
+        bills.recheck(d["id"])
+        d2 = store.q1("SELECT * FROM documents WHERE id=?", (d["id"],))
+        okay, why = bills.can_post(d2)
+        if not okay and not (d2["odoo_id"] and d2["status"] == "posted"):
+            raise ValueError(f"document #{d['id']}: {why} Nothing was changed")
+        x = store.jload(d2["data"], {})
+        if abs(abs(x["printed_total"]) - abs(amt)) >= 0.5:
+            cov = _covered(o, finish._conts(x), x.get("invoice_date"), x["printed_total"])
+            if cov:
+                raise ValueError(f"document #{d['id']} is probably counted already: {cov}. Nothing was changed")
+        if d2["odoo_id"] and bank.booked_lines_for(d2["odoo_id"]):
+            raise ValueError(f"document #{d['id']}: its cost may already be booked straight on another line. Nothing was changed")
     # 1) uploaded documents: create + post, then their open item joins the list
     for d in docs:
         if not d["odoo_id"]:
