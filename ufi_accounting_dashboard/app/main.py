@@ -306,7 +306,18 @@ def finish_page(request: Request, file: int = 0, ids: str = ""):
     except Exception as e:
         error = str(e)
     people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
-    return render(request, "finish.html", rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
+    try:
+        ps = finish.pay_status([r["doc"] for r in rows])
+    except Exception:
+        ps = {}
+    for r in rows:
+        r["pay"] = ps.get(r["doc"]["id"])
+    show = qp.get("show") or ""
+    if show == "todo":
+        rows = [r for r in rows if r["pay"] != "matched"]
+    elif show:
+        rows = [r for r in rows if r["pay"] == show]
+    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
                   filt=filt, people=people, filtering=any(filt.values()),
                   reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
 
@@ -372,11 +383,24 @@ def documents(request: Request, status: str = ""):
     people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
     if filtering:
         rows = [r for r in rows if _doc_matches(r, f)]
+    try:
+        ps = finish.pay_status(rows)
+    except Exception:
+        ps = {}
+    for r in rows:
+        r["pay"] = ps.get(r["id"])
+    pay_f = qp.get("pay") or ""
+    pay_counts = {}
+    for r in rows:
+        pay_counts[r["pay"]] = pay_counts.get(r["pay"], 0) + 1
+    if pay_f:
+        rows = [r for r in rows if r["pay"] == pay_f or (pay_f == "open" and r["pay"] in ("unpaid", "partial", "waiting"))]
     n_novendor = sum(1 for r in rows if r["no_vendor"])
     if request.query_params.get("novendor"):
         rows = [r for r in rows if r["no_vendor"]]
     accounts = [a for a in (rd["accounts"] if rd else []) if a["account_type"] not in bank.BLOCKED_TYPES]
     return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor, accounts=accounts,
+                  pay_f=pay_f, pay_counts=pay_counts, PAY=finish.PAY_LABELS,
                   novendor=bool(request.query_params.get("novendor")), f=f, people=people, filtering=filtering,
                   total=sum(r["d"].get("printed_total") or 0 for r in rows))
 

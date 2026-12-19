@@ -141,3 +141,13 @@ def test_amount_only_is_never_ticked(monkeypatch):
     a = doc(777, shop="Lawson")
     r = by_id(finish.plan(1))[a]
     assert r["pick"] and not r["tick"]
+
+
+def test_payment_status_labels(monkeypatch):
+    class O:
+        def read(self, model, ids, fields):
+            st = {1: ("posted", "paid"), 2: ("posted", "in_payment"), 3: ("posted", "not_paid"), 4: ("draft", "not_paid"), 5: ("posted", "partial")}
+            return [{"id": i, "state": st[i][0], "payment_state": st[i][1]} for i in ids]
+    monkeypatch.setattr(finish, "odoo", lambda: O())
+    docs = [{"id": 10 + i, "odoo_id": i} for i in range(1, 6)] + [{"id": 99, "odoo_id": None}]
+    assert finish.pay_status(docs) == {11: "matched", 12: "waiting", 13: "unpaid", 14: "not_posted", 15: "partial", 99: "not_posted"}

@@ -18,7 +18,7 @@ def _docs(file_id: int | None, ids: list[int] | None = None) -> list[dict]:
         return store.q(f"SELECT * FROM documents WHERE id IN ({','.join('?' * len(ids))}) AND status!='skipped' ORDER BY id", ids)
     if file_id:
         return store.q("SELECT * FROM documents WHERE file_id=? AND status!='skipped' ORDER BY part, id", (file_id,))
-    return store.q("SELECT * FROM documents WHERE status NOT IN ('skipped') AND paid_line IS NULL ORDER BY id DESC LIMIT 300")
+    return store.q("SELECT * FROM documents WHERE status NOT IN ('skipped') ORDER BY id DESC LIMIT 500")
 
 
 def _sign(t: str) -> int:
@@ -314,3 +314,39 @@ def _pay_and_match(line_id: int, doc_ids: list[int]) -> str:
     store.ex(f"UPDATE documents SET paid_line=? WHERE id IN ({','.join('?' * len(doc_ids))})", (line_id, *doc_ids))
     store.log("upload finished", {"line": line_id, "text": st["payment_ref"], "documents": names})
     return f"{names}: paid from {st['journal_id'][1]} and matched with “{st['payment_ref']}” of {st['date']}."
+
+
+PAY_LABELS = {
+    "matched": ("green", "Matched with bank/cash"),
+    "waiting": ("yellow", "Paid, bank line not matched yet"),
+    "partial": ("yellow", "Part paid"),
+    "unpaid": ("red", "Not paid yet"),
+    "not_posted": ("", "Not posted yet"),
+    "reversed": ("", "Reversed"),
+}
+
+
+def pay_status(docs: list[dict]) -> dict[int, str]:
+    """Payment state of each document, from Odoo: matched (its payment is matched with a bank/cash line), waiting
+    (paid by a payment whose bank/cash line is not matched yet, or step 1 done), part paid, not paid, not posted."""
+    ids = [d["odoo_id"] for d in docs if d.get("odoo_id")]
+    moves = {}
+    if ids:
+        for m in odoo().read("account.move", ids, ["state", "payment_state"]):
+            moves[m["id"]] = m
+    out = {}
+    for d in docs:
+        m = moves.get(d.get("odoo_id"))
+        if not m or m["state"] != "posted":
+            out[d["id"]] = "not_posted"
+        elif m["payment_state"] == "reversed":
+            out[d["id"]] = "reversed"
+        elif m["payment_state"] == "paid":
+            out[d["id"]] = "matched"
+        elif m["payment_state"] == "in_payment":
+            out[d["id"]] = "waiting"
+        elif m["payment_state"] == "partial":
+            out[d["id"]] = "partial"
+        else:
+            out[d["id"]] = "unpaid"
+    return out
