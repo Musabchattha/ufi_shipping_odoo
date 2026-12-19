@@ -299,11 +299,15 @@ def finish_page(request: Request, file: int = 0, ids: str = ""):
     rows, error = [], None
     f = store.q1("SELECT * FROM files WHERE id=?", (file,)) if file else None
     only = [int(x) for x in ids.split(",") if x.isdigit()]
+    qp = request.query_params
+    filt = {k: (qp.get(k) or "").strip() for k in ("q", "spent_by", "doc_type", "date_from", "date_to")}
     try:
-        rows = finish.plan(file or None, only or None)
+        rows = finish.plan(file or None, only or None, filt)
     except Exception as e:
         error = str(e)
+    people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
     return render(request, "finish.html", rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
+                  filt=filt, people=people, filtering=any(filt.values()),
                   reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
 
 
@@ -316,12 +320,28 @@ async def finish_do(request: Request):
             line = form.get(f"line_{k}") or ""
             picks[int(k)] = int(line) if line.isdigit() else None
     file = form.get("file") or ""
-    if not picks:
+    if form.get("action") == "ack":
+        fix = [int(k) for k in form.getlist("fix") if k.isdigit()]
+        dups, done = [], 0
+        for i in fix:
+            try:
+                if bills.ack_warnings(i):
+                    dups.append(f"#{i}")
+                done += 1
+            except Exception as e:
+                dups.append(f"#{i} ({e})")
+        flash(request, f"Warnings marked as checked on {done} document(s)." + (f" Still to look at one by one (possible duplicate): {', '.join(dups[:12])}." if dups else ""),
+              "warn" if dups else "ok")
+        picks = {}
+    elif not picks:
         flash(request, "Nothing was ticked.", "warn")
     else:
         res = finish.run(picks)
         bad = [r for r in res if "stopped" in r or "not paid" in r]
         flash(request, " | ".join(res), "warn" if bad else "ok")
+    back = form.get("back") or ""
+    if back.startswith("/finish"):
+        return RedirectResponse(back, 303)
     ids = form.get("ids") or ""
     return RedirectResponse("/finish" + (f"?file={file}" if file.isdigit() else f"?ids={ids}" if ids else ""), 303)
 
@@ -599,18 +619,8 @@ async def documents_bulk(request: Request):
             elif act == "recheck":
                 bills.recheck(i)
             elif act == "ack":
-                # same as ticking "I have checked the warnings" on each page; red items still block posting
-                bills.recheck(i)
-                doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
-                d = store.jload(doc["data"], {})
-                d["checked_warnings"] = True
-                # possible duplicates are never acknowledged in bulk: each needs its own look on the document page
-                d["acked"] = [c["text"] for c in store.jload(doc["checks"], []) if c["level"] == "warning"
-                              and not c["text"].startswith("Possible duplicate")]
-                if any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in store.jload(doc["checks"], [])):
+                if bills.ack_warnings(i):
                     dup_left.append(f"#{i}")
-                store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), i))
-                bills.recheck(i)
             elif act == "set_account":
                 if doc["odoo_id"] and doc["status"] == "posted":
                     raise ValueError("already posted; change it in Odoo")

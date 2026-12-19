@@ -75,8 +75,29 @@ def _open_lines(lo_date: str, hi_date: str) -> list[dict]:
                               ["date", "payment_ref", "amount", "journal_id", "partner_id"], order="date", limit=5000)
 
 
-def plan(file_id: int | None = None, ids: list[int] | None = None) -> list[dict]:
+def _matches(doc: dict, d: dict, f: dict) -> bool:
+    if f.get("spent_by") and (d.get("spent_by") or "").strip().lower() != f["spent_by"].lower():
+        return False
+    if f.get("doc_type") and d.get("doc_type") != f["doc_type"]:
+        return False
+    when = d.get("invoice_date") or ""
+    if f.get("date_from") and (not when or when < f["date_from"]):
+        return False
+    if f.get("date_to") and (not when or when > f["date_to"]):
+        return False
+    if f.get("q"):
+        hay = " ".join(str(x or "") for x in (d.get("partner_printed_name"), d.get("partner_english"), d.get("ref"), d.get("spent_by"),
+                                              doc.get("odoo_name"), d.get("printed_total"), when,
+                                              *((l.get("description") or "") + " " + (l.get("english") or "") for l in d.get("lines") or []))).lower()
+        hay += " " + hay.replace(",", "")
+        return all(w.replace(",", "").replace("¥", "") in hay for w in f["q"].lower().split())
+    return True
+
+
+def plan(file_id: int | None = None, ids: list[int] | None = None, filt: dict | None = None) -> list[dict]:
     docs = _docs(file_id, ids)
+    if filt and any(filt.values()):
+        docs = [x for x in docs if _matches(x, store.jload(x["data"], {}), filt)]
     moves = _odoo_moves([d["odoo_id"] for d in docs if d["odoo_id"]])
     rows = []
     for doc in docs:
@@ -91,7 +112,14 @@ def plan(file_id: int | None = None, ids: list[int] | None = None) -> list[dict]
             r["note"] = ("Paid and matched in Odoo." if doc["paid_line"] or mv["payment_state"] == "paid"
                          else "Payment is in Odoo; the Match page matches it with its bank/cash line.")
         elif doc["status"] == "needs_review":
-            r["block"] = "Check this one first (red or yellow items)."
+            checks = store.jload(doc["checks"], [])
+            red = [c["text"] for c in checks if c["level"] == "error"]
+            yellow = [c["text"] for c in checks if c["level"] == "warning"]
+            r["checks"] = "\n".join(["✗ " + t for t in red] + ["! " + t for t in yellow])
+            r["only_yellow"] = not red
+            r["block"] = (f"{len(red)} red item(s) to fix" if red else
+                          "Possible duplicate: check it on its page" if any(t.startswith("Possible duplicate") for t in yellow) else
+                          f"{len(yellow)} warning(s) to confirm")
         elif not r["sign"]:
             r["block"] = "Credit notes and refunds are matched on the Match page."
         else:

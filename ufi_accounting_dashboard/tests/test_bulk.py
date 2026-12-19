@@ -84,3 +84,20 @@ def test_duplicates_are_not_acknowledged_in_bulk(monkeypatch):
     assert status(a) == "needs_review" and status(b) == "needs_review"
     ok, why = bills.can_post(store.q1("SELECT * FROM documents WHERE id=?", (a,)))
     assert not ok and "Possible duplicate" in why
+
+
+def test_finish_filters_and_bulk_ack(monkeypatch):
+    from app import finish
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    monkeypatch.setattr(finish, "_open_lines", lambda lo, hi: [])
+    monkeypatch.setattr(finish, "_odoo_moves", lambda ids: {})
+    a, b = mk(account=600, ref="0001"), mk(account=600, ref="0002")    # low confidence warning: held back
+    d = store.jload(store.q1("SELECT data FROM documents WHERE id=?", (b,))["data"]); d["spent_by"] = "Nasir"
+    store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), b)); bills.recheck(b)
+    page = c.get("/finish?spent_by=Nasir").text
+    assert f'href="/documents/{b}"' in page and f'href="/documents/{a}"' not in page
+    assert 'name="fix"' in page
+    c.post("/finish", data={"action": "ack", "fix": [str(a), str(b)], "back": "/finish"})
+    assert status(a) == "ready" and status(b) == "ready"
+    assert 'name="pick"' in c.get("/finish").text

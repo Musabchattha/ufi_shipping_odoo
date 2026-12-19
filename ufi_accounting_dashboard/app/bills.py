@@ -410,6 +410,21 @@ def recheck(doc_id: int) -> dict:
     return {"checks": checks, "status": status}
 
 
+def ack_warnings(doc_id: int) -> bool:
+    """Same as ticking "I have checked the warnings" on the document page, for bulk use. Possible duplicates are left
+    for a look one by one; returns True when one is still open. Red items still block posting."""
+    recheck(doc_id)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    d = store.jload(doc["data"], {})
+    checks = store.jload(doc["checks"], [])
+    d["checked_warnings"] = True
+    d["acked"] = sorted(set(d.get("acked") or []) | {c["text"] for c in checks if c["level"] == "warning"
+                                                    and not c["text"].startswith("Possible duplicate")})
+    store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), doc_id))
+    recheck(doc_id)
+    return any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") and c["text"] not in d["acked"] for c in checks)
+
+
 def can_post(doc: dict) -> tuple[bool, str]:
     checks = store.jload(doc["checks"], [])
     d = store.jload(doc["data"], {})
