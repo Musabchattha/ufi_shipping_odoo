@@ -29,9 +29,18 @@ COMPANY_WORDS = {"TRD", "TRADING", "TRADE", "SHOJI", "SHOKAI", "KOGYO", "SANGYO"
                  "SERVICES", "MOTORS", "MOTOR", "AUTO", "CO", "LTD", "INC", "CORP", "KK", "GROUP", "INTERNATIONAL", "UFI", "SHIPPING"}
 
 
+import re as _re0
+_ABBR = _re0.compile(r"\b((?:[A-Za-z][.\s]){2,}[A-Za-z]\b\.?)")
+
+
+def flat_abbr(text: str) -> str:
+    """'E.A.A.' or 'E A A' -> 'EAA', so short company names count as names."""
+    return _ABBR.sub(lambda m: _re0.sub(r"[.\s]", "", m.group(1)), text or "")
+
+
 def _text(d: dict) -> str:
-    return " ".join([d.get("spent_by") or "", d.get("partner_english") or "", d.get("ref") or ""]
-                    + [(l.get("english") or "") + " " + (l.get("description") or "") for l in d.get("lines") or []])
+    return flat_abbr(" ".join([d.get("spent_by") or "", d.get("partner_english") or "", d.get("partner_printed_name") or "", d.get("ref") or ""]
+                              + [(l.get("english") or "") + " " + (l.get("description") or "") for l in d.get("lines") or []]))
 
 
 def _conts(d: dict) -> set[str]:

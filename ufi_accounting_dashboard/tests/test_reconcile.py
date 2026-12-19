@@ -239,3 +239,28 @@ def test_suggestions_include_uploads_not_in_odoo_and_held_ones(monkeypatch):
     assert out[1]["doc"]["id"] == ready and out[1]["sure"] and not out[1]["held"]
     assert out[2]["doc"]["id"] == held and out[2]["held"] and out[2]["can_ack"]
     assert 3 not in out
+
+
+def test_suggestions_need_a_shared_name_and_one_journal_only(monkeypatch):
+    store.ex("DELETE FROM documents")
+    d1 = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                  (store.jdump({"doc_type": "in_invoice", "printed_total": 9800, "invoice_date": "2026-12-01", "partner_english": "E.A.A. Co., Ltd.",
+                                "lines": []}), "[]", store.now(), store.now()))
+    store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+             (store.jdump({"doc_type": "in_receipt", "printed_total": 21780, "invoice_date": "2026-12-01", "partner_english": "Kitaseki",
+                           "spent_by": "Ali", "lines": []}), "[]", store.now(), store.now()))
+
+    class O:
+        def search_read(self, model, domain, fields, **k):     # the same EAA payment also open in the bank journal, earlier
+            return [{"id": 900, "date": "2026-12-01", "payment_ref": "Transfer EAA", "amount": -9800}]
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"bank_journals": [{"id": 7}]})
+    lines = [{"id": 1, "amount": -21780, "date": "2026-12-02", "payment_ref": "Office Windows licence"},
+             {"id": 2, "amount": -9800, "date": "2026-12-02", "payment_ref": "EAA"}]
+    out = reconcile.doc_suggestions(lines)
+    assert 1 not in out                     # same amount only: no suggestion
+    assert 2 not in out                     # EAA's invoice goes to the closer bank line 900 in the other journal
+    out2 = reconcile.doc_suggestions(lines[1:])
+    monkeypatch.setattr(reconcile, "odoo", lambda: type("X", (), {"search_read": lambda *a, **k: []})())
+    out3 = reconcile.doc_suggestions(lines[1:])
+    assert out3[2]["doc"]["id"] == d1 and "EAA" in out3[2]["why"]

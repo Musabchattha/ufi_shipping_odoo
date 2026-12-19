@@ -171,7 +171,8 @@ def _covered(o, conts: set[str], when: str | None, amount: float) -> str:
 
 def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
     """For lines with no Odoo suggestion: an uploaded document (not posted yet) with exactly this amount, dated up to
-    30 days before / 7 after, never another container's. Sure only when the line names its container or person."""
+    30 days before / 7 after, that shares the container or a name (person, shop, company) with the line; never
+    another container's. Each document goes to one line only, across all bank and cash journals."""
     docs = []
     for d in store.q("SELECT * FROM documents WHERE status IN ('ready','draft','needs_review') AND paid_line IS NULL ORDER BY id DESC LIMIT 3000"):
         x = store.jload(d["data"], {})
@@ -183,18 +184,28 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
             d["_red"] = any(c["level"] == "error" for c in checks)
             d["_dup"] = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in checks)
             docs.append((d, x))
-    if not docs:
+    if not docs or not lines:
         return {}
+    # the other journals' open lines too, so one document is not offered in two places
+    mine = {l["id"] for l in lines}
+    try:
+        amounts = sorted({rnd(finish._sign(x["doc_type"]) * abs(x["printed_total"]), 2) for _, x in docs})
+        others = odoo().search_read("account.bank.statement.line", [["journal_id", "in", [j["id"] for j in ref_data()["bank_journals"]]],
+                                                                    ["is_reconciled", "=", False], ["amount", "in", amounts]],
+                                    ["date", "payment_ref", "amount"], limit=5000)
+    except Exception:
+        others = []
+    pool = list(lines) + [l for l in others if l["id"] not in mine]
     generic = finish._generic([{"d": x} for _, x in docs])
-    out, used = {}, set()
-    for l in sorted(lines, key=lambda l: l["date"]):
+    tok = lambda text: {w for w in bank.name_tokens(finish.flat_abbr(text or "")) if w not in generic and w not in finish.COMPANY_WORDS
+                        and not bank._CONT.fullmatch(w)}
+    scored = []
+    for l in pool:
         ld = date.fromisoformat(l["date"])
         lc = bank.containers(l["payment_ref"] or "")
-        lt = {w for w in bank.name_tokens(l["payment_ref"] or "") if w not in generic and w not in finish.COMPANY_WORDS
-              and not bank._CONT.fullmatch(w)}
-        best = None
+        lt = tok(l["payment_ref"])
         for d, x in docs:
-            if d["id"] in used or abs(finish._sign(x["doc_type"]) * abs(x["printed_total"]) - l["amount"]) >= 0.5:
+            if abs(finish._sign(x["doc_type"]) * abs(x["printed_total"]) - l["amount"]) >= 0.5:
                 continue
             days = (ld - date.fromisoformat(x["invoice_date"])).days
             if not -7 <= days <= 30:
@@ -203,23 +214,27 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
             if fit is False:
                 continue
             words = finish._tokens(x, generic) & lt
-            named = fit is True or bool(words)
-            k = (d["status"] == "needs_review", not named, abs(days))
-            if best is None or k < best[0]:
-                best = (k, d, x, named, days)
-        if best and abs(abs(best[2]["printed_total"]) - abs(l["amount"])) >= 0.5 and \
-                _covered(odoo(), finish._conts(best[2]), best[2].get("invoice_date"), best[2]["printed_total"]):
-            best = None     # its container's line is already booked straight to a cost account
-        if best:
-            _, d, x, named, days = best
-            used.add(d["id"])
-            held = d["status"] == "needs_review"
-            out[l["id"]] = {"doc": d, "d": x, "sure": named and abs(days) <= 7 and not held, "held": held,
-                            "can_ack": held and not d["_red"] and not d["_dup"],
-                            "held_why": ("red items to fix on its page" if d["_red"] else "possible duplicate: check it on its page"
-                                         if d["_dup"] else "warnings to confirm"),
-                            "why": ("same container" if finish._cont_fit(finish._conts(x), lc) else "the line names it" if named else "same amount only")
-                            + f", {abs(days)} day(s) apart"}
+            if not (fit is True or words):
+                continue        # the same amount alone is no evidence (office software vs a fuel receipt)
+            scored.append(((d["status"] == "needs_review", fit is not True, abs(days)), l, d, x, fit is True, words, days))
+    scored.sort(key=lambda z: (z[0], z[1]["id"], z[2]["id"]))
+    out, used_d, used_l = {}, set(), set()
+    for k, l, d, x, cont, words, days in scored:
+        if d["id"] in used_d or l["id"] in used_l:
+            continue
+        if finish._conts(x) and abs(abs(x["printed_total"]) - abs(l["amount"])) >= 0.5 and \
+                _covered(odoo(), finish._conts(x), x.get("invoice_date"), x["printed_total"]):
+            continue
+        used_d.add(d["id"])
+        used_l.add(l["id"])
+        if l["id"] not in mine:
+            continue        # it belongs to a line in another journal
+        held = d["status"] == "needs_review"
+        out[l["id"]] = {"doc": d, "d": x, "sure": abs(days) <= 7 and not held, "held": held,
+                        "can_ack": held and not d["_red"] and not d["_dup"],
+                        "held_why": ("red items to fix on its page" if d["_red"] else "possible duplicate: check it on its page"
+                                     if d["_dup"] else "warnings to confirm"),
+                        "why": ("same container" if cont else "the line names " + ", ".join(sorted(words))[:40]) + f", {abs(days)} day(s) apart"}
     return out
 
 
