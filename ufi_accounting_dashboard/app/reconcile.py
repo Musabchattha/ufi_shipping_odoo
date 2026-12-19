@@ -87,7 +87,8 @@ def find(line_id: int, q: str = "") -> dict:
                 continue
         if text and not finish._matches(d, x, {"q": text}):
             continue
-        covered = _covered(o, finish._conts(x), x.get("invoice_date"), tot)
+        # a document of exactly this line's amount is this line's own paper, never "counted already" elsewhere
+        covered = "" if abs(tot - abs(amt)) < 0.5 else _covered(o, finish._conts(x), x.get("invoice_date"), tot)
         checks = store.jload(d["checks"], [])
         red = any(c["level"] == "error" for c in checks)
         dup = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") for c in checks)
@@ -129,9 +130,10 @@ _cov_cache: dict = {}
 
 
 def _covered(o, conts: set[str], when: str | None, amount: float) -> str:
-    """A cash/bank line for this ticket's container, dated 10 days before to 3 after, is already reconciled straight
-    to a cost account (e.g. 500006): the ticket's cost is probably in Odoo already. Returns a sentence, or ''."""
-    if not conts or not when:
+    """A cash/bank line for this ticket's container, dated 3 days before to 10 after, is already reconciled with a
+    cost line straight to a cost account (e.g. 500006) of at least this ticket's amount: the ticket's cost is
+    probably in Odoo already. Returns a sentence, or ''."""
+    if not conts or not when or not amount:
         return ""
     try:
         d0 = date.fromisoformat(when)
@@ -139,29 +141,31 @@ def _covered(o, conts: set[str], when: str | None, amount: float) -> str:
         return ""
     from datetime import timedelta
     import time
+    amount = abs(amount)
     for cn in sorted(conts):
         key = (cn, when)
         hit = _cov_cache.get(key)
         if hit and hit[0] > time.time() - 60:
-            val = hit[1]
+            costs = hit[1]
         else:
             jids = [j["id"] for j in ref_data()["bank_journals"]]
             lines = o.search_read("account.bank.statement.line", [
                 ["journal_id", "in", jids], ["is_reconciled", "=", True], ["amount", "<", 0], ["payment_ref", "ilike", cn[4:]],
                 ["date", ">=", (d0 - timedelta(days=3)).isoformat()], ["date", "<=", (d0 + timedelta(days=10)).isoformat()]],
                 ["date", "payment_ref", "move_id", "journal_id"], limit=10)
-            val = ""
+            costs = []
             if lines:
-                cost = o.search_read("account.move.line", [["move_id", "in", [l["move_id"][0] for l in lines]],
-                                                           ["account_id.account_type", "in", list(bank.COST_TYPES)]],
-                                     ["move_id", "account_id", "balance"])
-                if cost:
-                    l = next(l for l in lines if l["move_id"][0] == cost[0]["move_id"][0])
-                    val = (f"{l['journal_id'][1]} {l['date']} “{l['payment_ref']}” is already booked straight to "
-                           f"{cost[0]['account_id'][1]} (¥{abs(cost[0]['balance']):,.0f})")
-            _cov_cache[key] = (time.time(), val)
-        if val:
-            return val
+                by = {l["move_id"][0]: l for l in lines}
+                for c in o.search_read("account.move.line", [["move_id", "in", list(by)],
+                                                             ["account_id.account_type", "in", list(bank.COST_TYPES)]],
+                                       ["move_id", "account_id", "balance"]):
+                    l = by[c["move_id"][0]]
+                    costs.append((abs(c["balance"]), f"{l['journal_id'][1]} {l['date']} “{l['payment_ref']}” is already booked straight to "
+                                                     f"{c['account_id'][1]} (¥{abs(c['balance']):,.0f})"))
+            _cov_cache[key] = (time.time(), costs)
+        for bal, text in costs:
+            if bal >= amount - 0.5:
+                return text
     return ""
 
 
@@ -197,7 +201,8 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
             k = (not named, abs(days))
             if best is None or k < best[0]:
                 best = (k, d, x, named, days)
-        if best and _covered(odoo(), finish._conts(best[2]), best[2].get("invoice_date"), 0):
+        if best and abs(abs(best[2]["printed_total"]) - abs(l["amount"])) >= 0.5 and \
+                _covered(odoo(), finish._conts(best[2]), best[2].get("invoice_date"), best[2]["printed_total"]):
             best = None     # its container's line is already booked straight to a cost account
         if best:
             _, d, x, named, days = best

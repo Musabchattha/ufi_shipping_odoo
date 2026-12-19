@@ -116,3 +116,31 @@ def test_ticket_already_expensed_is_blocked(monkeypatch):
                                "lines": []}), "[]", store.now(), store.now()))
     c = [c for c in reconcile.find(5)["candidates"] if c["id"] == i][0]
     assert c["blocked"] and "500006" in c["note"]
+
+
+def test_covered_needs_enough_direct_cost_and_never_own_line(monkeypatch):
+    class O:
+        def __init__(self, line_amt):
+            self.line_amt = line_amt
+
+        def read(self, model, ids, fields):
+            return [{"amount": self.line_amt, "date": "2026-12-05", "payment_ref": "BEAU5635531", "is_reconciled": False}]
+
+        def search_read(self, model, domain, fields, **k):
+            if model == "account.bank.statement.line":
+                return [{"date": "2026-12-07", "payment_ref": "Toll BEAU5635531", "move_id": [4357, "x"], "journal_id": [9, "Cash"]}]
+            if any(isinstance(d, list) and d[0] == "move_id" for d in domain) and model == "account.move.line":
+                return [{"move_id": [4357, "x"], "account_id": [6, "500006 Tolls"], "balance": 5080}]
+            return []
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"bank_journals": [{"id": 9}]})
+    store.ex("DELETE FROM documents")
+    big = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                   (store.jdump({"doc_type": "in_receipt", "printed_total": 60000, "invoice_date": "2026-12-05", "ref": "BEAU5635531", "lines": []}),
+                    "[]", store.now(), store.now()))
+    reconcile._cov_cache.clear()
+    monkeypatch.setattr(reconcile, "odoo", lambda: O(-60000))
+    c = [c for c in reconcile.find(5)["candidates"] if c["id"] == big][0]
+    assert not c["blocked"]
+    # the ¥5,080 direct cost does not cover a ¥60,000 document even on another line
+    assert reconcile._covered(O(-99999), {"BEAU5635531"}, "2026-12-05", 60000) == ""
+    assert "500006" in reconcile._covered(O(-99999), {"BEAU5635531"}, "2026-12-05", 5080)

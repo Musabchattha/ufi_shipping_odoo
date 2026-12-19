@@ -224,7 +224,7 @@ def _find_lines(rows: list[dict]) -> None:
     # a ticket whose container's cash line is already booked straight to a cost account: probably counted already
     from .reconcile import _covered
     for r in rows:
-        if r["pick"] and r.get("conts"):
+        if r["pick"] and r.get("conts") and abs(abs(r["pick"]["amount"]) - abs(r["total"])) >= 0.5:
             try:
                 cov = _covered(odoo(), r["conts"], r["d"].get("invoice_date"), r["total"])
             except Exception:
