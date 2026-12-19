@@ -323,19 +323,49 @@ PAY_LABELS = {
     "unpaid": ("red", "Not paid yet"),
     "not_posted": ("", "Not posted yet"),
     "reversed": ("", "Reversed"),
+    "duplicate": ("", "Duplicate of an entry already in Odoo"),
 }
+import re as _re
+_DUP = _re.compile(r"^Already in Odoo: (\S+)")
 
 
 def pay_status(docs: list[dict]) -> dict[int, str]:
     """Payment state of each document, from Odoo: matched (its payment is matched with a bank/cash line), waiting
     (paid by a payment whose bank/cash line is not matched yet, or step 1 done), part paid, not paid, not posted."""
-    ids = [d["odoo_id"] for d in docs if d.get("odoo_id")]
+    # a second upload of something already in Odoo: show the original's payment state instead of "not posted"
+    dup_of, dup_names = {}, {}
+    for d in docs:
+        if d.get("odoo_id"):
+            continue
+        for c in store.jload(d.get("checks"), []) if d.get("checks") else []:
+            if c.get("level") == "error" and c.get("text", "").startswith("Already in Odoo"):
+                if c.get("dup_of"):
+                    dup_of[d["id"]] = c["dup_of"]
+                else:
+                    m = _DUP.match(c["text"])
+                    if m and m.group(1) != "draft":
+                        dup_names[d["id"]] = m.group(1)
+                break
+    o = odoo() if (docs and (any(d.get("odoo_id") for d in docs) or dup_of or dup_names)) else None
+    if dup_names:
+        found = {m["name"]: m["id"] for m in o.search_read("account.move", [["name", "in", sorted(set(dup_names.values()))]], ["name"])}
+        for did, n in dup_names.items():
+            if n in found:
+                dup_of[did] = found[n]
+    ids = sorted({d["odoo_id"] for d in docs if d.get("odoo_id")} | set(dup_of.values()))
     moves = {}
     if ids:
-        for m in odoo().read("account.move", ids, ["state", "payment_state"]):
+        for m in o.read("account.move", ids, ["state", "payment_state", "name"]):
             moves[m["id"]] = m
     out = {}
     for d in docs:
+        if d["id"] in dup_of or d["id"] in dup_names:
+            m = moves.get(dup_of.get(d["id"]))
+            what = "" if not m else (" · " + ("draft" if m["state"] != "posted" else {"paid": "matched", "in_payment": "paid, bank line not matched",
+                                                                                     "partial": "part paid"}.get(m["payment_state"], "not paid")))
+            d["dup_note"] = f"Duplicate of {m['name'] if m else dup_names.get(d['id'], 'an entry in Odoo')}{what}"
+            out[d["id"]] = "duplicate"
+            continue
         m = moves.get(d.get("odoo_id"))
         if not m or m["state"] != "posted":
             out[d["id"]] = "not_posted"

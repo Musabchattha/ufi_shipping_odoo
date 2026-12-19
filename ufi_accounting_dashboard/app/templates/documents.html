@@ -4,8 +4,10 @@
 <div class="tabs">
 {% for key, label in [('needs_review','Needs your check'),('ready','Ready for Odoo'),('draft','Draft in Odoo'),('posted','Posted'),('skipped','Skipped'),('','All')] %}
 <a href="/documents?status={{ key }}{% for k, v in f.items() if v %}&{{ k }}={{ v|urlencode }}{% endfor %}" class="{{ 'on' if status == key }}">{{ label }}{% if key and counts.get(key) %} <b>{{ counts.get(key) }}</b>{% endif %}</a>
-{% endfor %}<a href="/documents?status=matched" class="{{ 'on' if status == 'matched' }}">✓ Matched{% if n_matched %} <b>{{ n_matched }}</b>{% endif %}</a></div>
-{% if status == 'matched' %}<p class="muted small">Posted, paid and matched with their bank or cash line: nothing left to do. They are left out of the other tabs.</p>
+{% endfor %}<a href="/documents?status=matched" class="{{ 'on' if status == 'matched' }}">✓ Matched{% if n_matched %} <b>{{ n_matched }}</b>{% endif %}</a>
+<a href="/documents?status=duplicate" class="{{ 'on' if status == 'duplicate' }}">Duplicates{% if n_dup %} <b>{{ n_dup }}</b>{% endif %}</a></div>
+{% if status == 'duplicate' %}<p class="muted small">Uploaded again although already in Odoo. The tag shows the original entry and whether it is paid. Nothing is sent for these: tick them and press <b>Skip ticked</b> to clear them away.</p>
+{% elif status == 'matched' %}<p class="muted small">Posted, paid and matched with their bank or cash line: nothing left to do. They are left out of the other tabs.</p>
 {% else %}<p class="muted small">Matched documents are on the <a href="/documents?status=matched">✓ Matched</a> tab; this list shows only what still needs something.</p>{% endif %}
 <form method="get" class="row card filters" style="align-items:flex-end">
 <input type="hidden" name="status" value="{{ status }}">
@@ -16,7 +18,7 @@
 <label>To<input type="date" name="date_to" value="{{ f.date_to }}"></label>
 <label>Payment<select name="pay"><option value="">Any</option>
 <option value="open" {{ 'selected' if pay_f == 'open' }}>Not matched yet (all kinds)</option>
-{% for k, v in PAY.items() if k != 'matched' %}<option value="{{ k }}" {{ 'selected' if pay_f == k }}>{{ v[1] }}{% if pay_counts.get(k) %} ({{ pay_counts.get(k) }}){% endif %}</option>{% endfor %}</select></label>
+{% for k, v in PAY.items() if k not in ('matched', 'duplicate') %}<option value="{{ k }}" {{ 'selected' if pay_f == k }}>{{ v[1] }}{% if pay_counts.get(k) %} ({{ pay_counts.get(k) }}){% endif %}</option>{% endfor %}</select></label>
 <button class="btn">Search</button>{% if filtering or pay_f %}<a class="btn ghost" href="/documents?status={{ status }}">Clear</a>{% endif %}
 </form>
 {% if filtering %}<p class="muted small">{{ rows|length }} found, together {{ total|yen }}.</p>{% endif %}
@@ -47,7 +49,7 @@
 {% if r.warnings %}<span class="tag yellow">{{ r.warnings }} warning{{ 's' if r.warnings > 1 }}</span>{% endif %}
 {% if not r.errors and not r.warnings %}<span class="tag green">all good</span>{% endif %}</td>
 <td>{{ STATUS.get(r.status, r.status) }}</td>
-<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ pl[1] }}</span>{% endif %}</td>
+<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ r.pay_note or pl[1] }}</span>{% endif %}</td>
 <td>{{ r.odoo_name or '' }}</td></tr>
 {% else %}<tr><td colspan="11" class="muted">Nothing here.</td></tr>{% endfor %}
 </table>

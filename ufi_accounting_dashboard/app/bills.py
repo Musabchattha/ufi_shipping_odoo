@@ -343,10 +343,10 @@ def odoo_checks(doc, d, rd, tt) -> list[dict]:
         base.append(["partner_id", "=", d["partner_id"]])
     found = []
     if d.get("ref"):
-        found = o.search_read("account.move", base + [["ref", "=ilike", d["ref"].strip()]], ["name", "ref", "state"], limit=3)
+        found = o.search_read("account.move", base + [["ref", "=ilike", d["ref"].strip()]], ["id", "name", "ref", "state"], limit=3)
     if not found and d.get("partner_id") and d.get("invoice_date") and d.get("printed_total"):
         found = o.search_read("account.move", base + [["invoice_date", "=", d["invoice_date"]],
-                                                    ["amount_total", "=", d["printed_total"]]], ["name", "ref", "state"], limit=3)
+                                                    ["amount_total", "=", d["printed_total"]]], ["id", "name", "ref", "state"], limit=3)
     receipt_twin = False
     if not found and t == "in_receipt" and not d.get("partner_id") and d.get("invoice_date") and d.get("printed_total"):
         # a receipt with no contact: same date and total, and the shop name in the reference when there is one
@@ -362,7 +362,8 @@ def odoo_checks(doc, d, rd, tt) -> list[dict]:
                 break
     if found:
         f = found[0]
-        out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate."})
+        out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate.",
+                    "dup_of": f["id"]})
     elif not receipt_twin:
         out.append({"level": "ok", "text": "Not in Odoo yet (no bill with the same contact and number or date and total)."})
         # softer look-alikes: they may be real, so they wait for you instead of blocking

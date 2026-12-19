@@ -151,3 +151,17 @@ def test_payment_status_labels(monkeypatch):
     monkeypatch.setattr(finish, "odoo", lambda: O())
     docs = [{"id": 10 + i, "odoo_id": i} for i in range(1, 6)] + [{"id": 99, "odoo_id": None}]
     assert finish.pay_status(docs) == {11: "matched", 12: "waiting", 13: "unpaid", 14: "not_posted", 15: "partial", 99: "not_posted"}
+
+
+def test_duplicate_shows_original_payment(monkeypatch):
+    class O:
+        def search_read(self, model, domain, fields, **k):
+            return [{"id": 24, "name": "BILL/2026/12/0024"}]
+
+        def read(self, model, ids, fields):
+            return [{"id": 24, "state": "posted", "payment_state": "paid", "name": "BILL/2026/12/0024"}]
+    monkeypatch.setattr(finish, "odoo", lambda: O())
+    docs = [{"id": 53, "odoo_id": None, "checks": store.jdump([{"level": "error",
+             "text": "Already in Odoo: BILL/2026/12/0024 (ref SEKU, posted). This looks like a duplicate."}])}]
+    assert finish.pay_status(docs) == {53: "duplicate"}
+    assert docs[0]["dup_note"] == "Duplicate of BILL/2026/12/0024 · matched"

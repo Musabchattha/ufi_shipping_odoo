@@ -312,14 +312,17 @@ def finish_page(request: Request, file: int = 0, ids: str = ""):
         ps = {}
     for r in rows:
         r["pay"] = ps.get(r["doc"]["id"])
-    show = qp.get("show") or "todo"          # pending by default; matched ones have their own tab
+        if r["pay"] == "duplicate":
+            r["pay_note"] = r["doc"].get("dup_note")
+    show = qp.get("show") or "todo"          # pending by default; matched ones and duplicates have their own tabs
     n_matched = sum(1 for r in rows if r["pay"] == "matched")
-    n_todo = len(rows) - n_matched
+    n_dup = sum(1 for r in rows if r["pay"] == "duplicate")
+    n_todo = len(rows) - n_matched - n_dup
     if show == "todo":
-        rows = [r for r in rows if r["pay"] != "matched"]
+        rows = [r for r in rows if r["pay"] not in ("matched", "duplicate")]
     elif show != "all":
         rows = [r for r in rows if r["pay"] == show]
-    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, n_matched=n_matched, n_todo=n_todo, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
+    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, n_matched=n_matched, n_dup=n_dup, n_todo=n_todo, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
                   filt=filt, people=people, filtering=any(filt.values()),
                   reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
 
@@ -364,8 +367,11 @@ def documents(request: Request, status: str = ""):
     sql = "SELECT d.*, f.filename FROM documents d JOIN files f ON f.id=d.file_id"
     args = ()
     matched_tab = status == "matched"      # matched with bank/cash: their own tab, left out of every other tab
+    dup_tab = status == "duplicate"        # second uploads of entries already in Odoo: their own tab too
     if matched_tab:
         sql += " WHERE d.status='posted'"
+    elif dup_tab:
+        sql += " WHERE d.odoo_id IS NULL AND d.status!='skipped'"
     elif status:
         sql += " WHERE d.status=?"
         args = (status,)
@@ -394,18 +400,21 @@ def documents(request: Request, status: str = ""):
         ps = {}
     for r in rows:
         r["pay"] = ps.get(r["id"])
+        if r["pay"] == "duplicate":
+            r["pay_note"] = r.get("dup_note")
     pay_f = qp.get("pay") or ""
     pay_counts = {}
     for r in rows:
         pay_counts[r["pay"]] = pay_counts.get(r["pay"], 0) + 1
     n_matched = pay_counts.get("matched", 0)
-    if not matched_tab and status not in ("", "posted"):
+    if not matched_tab and not dup_tab and status not in ("", "posted"):
         try:      # the tab count covers every posted document, not only this tab's
             posted = store.q("SELECT id, odoo_id FROM documents WHERE status='posted' AND odoo_id IS NOT NULL ORDER BY id DESC LIMIT 5000")
             n_matched = sum(1 for v in finish.pay_status(posted).values() if v == "matched")
         except Exception:
             pass
-    rows = [r for r in rows if (r["pay"] == "matched") == matched_tab]
+    n_dup = store.q1("SELECT COUNT(*) n FROM documents WHERE odoo_id IS NULL AND status!='skipped' AND checks LIKE '%Already in Odoo%'")["n"]
+    rows = [r for r in rows if (r["pay"] == "matched") == matched_tab and (r["pay"] == "duplicate") == dup_tab]
     if pay_f:
         rows = [r for r in rows if r["pay"] == pay_f or (pay_f == "open" and r["pay"] in ("unpaid", "partial", "waiting"))]
     n_novendor = sum(1 for r in rows if r["no_vendor"])

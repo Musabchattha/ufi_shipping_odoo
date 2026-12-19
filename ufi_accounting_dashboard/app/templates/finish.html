@@ -9,7 +9,9 @@ Yellow rows need a look. Press the button once: for each ticked row the dashboar
 in that line's journal, and matches it. Every step is checked again in Odoo just before it is saved; nothing else is touched.</p>
 {% set base = '/finish?' ~ ('file=' ~ file.id ~ '&' if file else '') ~ ('ids=' ~ ids ~ '&' if ids else '') %}
 <div class="tabs"><a href="{{ base }}show=todo" class="{{ 'on' if show == 'todo' }}">Still to do <b>{{ n_todo }}</b></a>
-<a href="{{ base }}show=matched" class="{{ 'on' if show == 'matched' }}">✓ Matched <b>{{ n_matched }}</b></a></div>
+<a href="{{ base }}show=matched" class="{{ 'on' if show == 'matched' }}">✓ Matched <b>{{ n_matched }}</b></a>
+{% if n_dup %}<a href="{{ base }}show=duplicate" class="{{ 'on' if show == 'duplicate' }}">Duplicates <b>{{ n_dup }}</b></a>{% endif %}</div>
+{% if show == 'duplicate' %}<p class="muted small">Uploaded again although already in Odoo; the tag shows the original and whether it is paid. Skip them on Bills &amp; invoices (Duplicates tab).</p>{% endif %}
 <form method="get" class="row card filters" style="align-items:flex-end">
 {% if file %}<input type="hidden" name="file" value="{{ file.id }}">{% endif %}{% if ids %}<input type="hidden" name="ids" value="{{ ids }}">{% endif %}
 <label class="grow">Search<input name="q" value="{{ filt.q }}" placeholder="shop, vendor, number, amount, container…"></label>
@@ -44,7 +46,7 @@ in that line's journal, and matches it. Every step is checked again in Odoo just
  {% if r.move %}<small class="muted">{{ r.move.name or 'draft' }} in Odoo</small>{% endif %}</td>
 <td class="nowrap">{{ d.invoice_date or '–' }}</td>
 <td class="num">{{ r.total|yen }}</td>
-<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ pl[1] }}</span>{% endif %}</td>
+<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ r.pay_note or pl[1] }}</span>{% endif %}</td>
 <td{% if r.checks %} title="{{ r.checks }}"{% endif %}>{% if r.block %}<a href="/documents/{{ r.doc.id }}" class="tag {{ 'red' if not r.only_yellow else 'yellow' }}">{{ r.block }}</a>
 {% elif r.done %}<span class="tag green">done</span>
 {% else %}{% for s in r.steps %}<span class="tag blue">{{ s }}</span> {% endfor %}{% endif %}</td>
