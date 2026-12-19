@@ -7,6 +7,9 @@
 Green rows are sure (same amount, within a week, and the line names the container or the person, with no other line that does) and are ticked for you.
 Yellow rows need a look. Press the button once: for each ticked row the dashboard creates the draft, posts it, records the payment on the line's date
 in that line's journal, and matches it. Every step is checked again in Odoo just before it is saved; nothing else is touched.</p>
+{% set base = '/finish?' ~ ('file=' ~ file.id ~ '&' if file else '') ~ ('ids=' ~ ids ~ '&' if ids else '') %}
+<div class="tabs"><a href="{{ base }}show=todo" class="{{ 'on' if show == 'todo' }}">Still to do <b>{{ n_todo }}</b></a>
+<a href="{{ base }}show=matched" class="{{ 'on' if show == 'matched' }}">✓ Matched <b>{{ n_matched }}</b></a></div>
 <form method="get" class="row card filters" style="align-items:flex-end">
 {% if file %}<input type="hidden" name="file" value="{{ file.id }}">{% endif %}{% if ids %}<input type="hidden" name="ids" value="{{ ids }}">{% endif %}
 <label class="grow">Search<input name="q" value="{{ filt.q }}" placeholder="shop, vendor, number, amount, container…"></label>
@@ -14,9 +17,8 @@ in that line's journal, and matches it. Every step is checked again in Odoo just
 <label>Type<select name="doc_type"><option value="">All</option>{% for k, v in doc_types.items() if k != 'not_accounting' %}<option value="{{ k }}" {{ 'selected' if filt.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
 <label>From<input type="date" name="date_from" value="{{ filt.date_from }}"></label>
 <label>To<input type="date" name="date_to" value="{{ filt.date_to }}"></label>
-<label>Show<select name="show"><option value="">All</option><option value="todo" {{ 'selected' if show == 'todo' }}>Not matched yet</option>
-{% for k, v in PAY.items() %}<option value="{{ k }}" {{ 'selected' if show == k }}>{{ v[1] }}</option>{% endfor %}</select></label>
-<button class="btn">Search</button>{% if filtering or show %}<a class="btn ghost" href="/finish{{ '?file=' ~ file.id if file else ('?ids=' ~ ids if ids else '') }}">Clear</a>{% endif %}
+<input type="hidden" name="show" value="{{ show }}">
+<button class="btn">Search</button>{% if filtering %}<a class="btn ghost" href="/finish{{ '?file=' ~ file.id if file else ('?ids=' ~ ids if ids else '') }}">Clear</a>{% endif %}
 </form>
 {% set todo = rows|rejectattr('block')|rejectattr('done')|list %}
 {% set held = rows|selectattr('block')|selectattr('only_yellow')|list %}

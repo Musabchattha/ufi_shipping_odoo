@@ -101,3 +101,17 @@ def test_finish_filters_and_bulk_ack(monkeypatch):
     c.post("/finish", data={"action": "ack", "fix": [str(a), str(b)], "back": "/finish"})
     assert status(a) == "ready" and status(b) == "ready"
     assert 'name="pick"' in c.get("/finish").text
+
+
+def test_matched_have_their_own_tab(monkeypatch):
+    from app import finish
+    c = client(monkeypatch)
+    store.ex("DELETE FROM documents")
+    a, b = mk(account=600, ref="0001"), mk(account=600, ref="0002")
+    store.ex("UPDATE documents SET status='posted', odoo_id=id+100")
+    monkeypatch.setattr(finish, "pay_status", lambda docs: {d["id"]: ("matched" if d["id"] == a else "unpaid") for d in docs})
+    main.finish.pay_status = finish.pay_status
+    posted = c.get("/documents?status=posted").text
+    matched = c.get("/documents?status=matched").text
+    assert f'href="/documents/{b}"' in posted and f'href="/documents/{a}"' not in posted
+    assert f'href="/documents/{a}"' in matched and f'href="/documents/{b}"' not in matched

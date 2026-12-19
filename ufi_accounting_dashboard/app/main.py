@@ -312,12 +312,14 @@ def finish_page(request: Request, file: int = 0, ids: str = ""):
         ps = {}
     for r in rows:
         r["pay"] = ps.get(r["doc"]["id"])
-    show = qp.get("show") or ""
+    show = qp.get("show") or "todo"          # pending by default; matched ones have their own tab
+    n_matched = sum(1 for r in rows if r["pay"] == "matched")
+    n_todo = len(rows) - n_matched
     if show == "todo":
         rows = [r for r in rows if r["pay"] != "matched"]
-    elif show:
+    elif show != "all":
         rows = [r for r in rows if r["pay"] == show]
-    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
+    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, n_matched=n_matched, n_todo=n_todo, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
                   filt=filt, people=people, filtering=any(filt.values()),
                   reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
 
@@ -361,7 +363,10 @@ async def finish_do(request: Request):
 def documents(request: Request, status: str = ""):
     sql = "SELECT d.*, f.filename FROM documents d JOIN files f ON f.id=d.file_id"
     args = ()
-    if status:
+    matched_tab = status == "matched"      # matched with bank/cash: their own tab, left out of every other tab
+    if matched_tab:
+        sql += " WHERE d.status='posted'"
+    elif status:
         sql += " WHERE d.status=?"
         args = (status,)
     qp = request.query_params
@@ -393,6 +398,14 @@ def documents(request: Request, status: str = ""):
     pay_counts = {}
     for r in rows:
         pay_counts[r["pay"]] = pay_counts.get(r["pay"], 0) + 1
+    n_matched = pay_counts.get("matched", 0)
+    if not matched_tab and status not in ("", "posted"):
+        try:      # the tab count covers every posted document, not only this tab's
+            posted = store.q("SELECT id, odoo_id FROM documents WHERE status='posted' AND odoo_id IS NOT NULL ORDER BY id DESC LIMIT 5000")
+            n_matched = sum(1 for v in finish.pay_status(posted).values() if v == "matched")
+        except Exception:
+            pass
+    rows = [r for r in rows if (r["pay"] == "matched") == matched_tab]
     if pay_f:
         rows = [r for r in rows if r["pay"] == pay_f or (pay_f == "open" and r["pay"] in ("unpaid", "partial", "waiting"))]
     n_novendor = sum(1 for r in rows if r["no_vendor"])
@@ -400,7 +413,7 @@ def documents(request: Request, status: str = ""):
         rows = [r for r in rows if r["no_vendor"]]
     accounts = [a for a in (rd["accounts"] if rd else []) if a["account_type"] not in bank.BLOCKED_TYPES]
     return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor, accounts=accounts,
-                  pay_f=pay_f, pay_counts=pay_counts, PAY=finish.PAY_LABELS,
+                  pay_f=pay_f, pay_counts=pay_counts, PAY=finish.PAY_LABELS, n_matched=n_matched,
                   novendor=bool(request.query_params.get("novendor")), f=f, people=people, filtering=filtering,
                   total=sum(r["d"].get("printed_total") or 0 for r in rows))
 
