@@ -144,3 +144,53 @@ def test_covered_needs_enough_direct_cost_and_never_own_line(monkeypatch):
     # the ¥5,080 direct cost does not cover a ¥60,000 document even on another line
     assert reconcile._covered(O(-99999), {"BEAU5635531"}, "2026-12-05", 60000) == ""
     assert "500006" in reconcile._covered(O(-99999), {"BEAU5635531"}, "2026-12-05", 5080)
+
+
+def test_mix_of_bills_payments_and_uploads(monkeypatch):
+    from app import bills
+    store.set_setting("fee_tolerance", "1000")
+    store.ex("DELETE FROM documents")
+    store.ex("DELETE FROM pending_pay")
+    doc = store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+                   (store.jdump({"doc_type": "in_receipt", "printed_total": 1130, "invoice_date": "2026-12-01", "lines": []}), "[]",
+                    store.now(), store.now()))
+    calls = []
+
+    class O:
+        def read(self, model, ids, fields):
+            if model == "account.bank.statement.line":
+                return [{"is_reconciled": False, "amount": -12440, "journal_id": [9, "Cash"], "date": "2026-12-02", "payment_ref": "Murad"}]
+            if model == "account.move.line":
+                return [{"id": 11, "amount_residual": -6210, "reconciled": False, "parent_state": "posted", "move_id": [1, "BILL/1"],
+                         "move_name": "BILL/1", "account_id": [20, "Payable"], "payment_id": False},
+                        {"id": 12, "amount_residual": -5080, "reconciled": False, "parent_state": "posted", "move_id": [2, "PAY/2"],
+                         "move_name": "PAY/2", "account_id": [40, "Outstanding"], "payment_id": [5, "PAY/2"]}]
+            return [{"state": "posted"}]
+
+        def search_read(self, model, domain, fields, **k):
+            return [{"id": 13, "amount_residual": -1130, "move_id": [3, "RCPT/3"], "move_name": "RCPT/3", "account_id": [20, "Payable"], "payment_id": False}]
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"acc_by_id": {20: {"account_type": "liability_payable"}, 40: {"account_type": "asset_current"}}})
+    monkeypatch.setattr(bills, "create_draft", lambda i: (calls.append("draft"), store.ex("UPDATE documents SET odoo_id=3 WHERE id=?", (i,))))
+    monkeypatch.setattr(bills, "post", lambda i: calls.append("post"))
+    monkeypatch.setattr(bank, "booked_lines_for", lambda m: [])
+    monkeypatch.setattr(bank, "create_payment", lambda move, j, d: calls.append(("pay", move)) or {"item": 100 + move, "payment": {"name": f"P{move}"}})
+    monkeypatch.setattr(bank, "reconcile", lambda line, outs, fee: calls.append(("match", sorted(outs), fee)))
+    reconcile.reconcile_mix(5, [11, 12], [doc], 620)
+    assert calls == ["draft", ("pay", 1), ("pay", 3), ("match", [12, 101, 103], 620)]
+
+
+def test_mix_refuses_big_difference_before_anything(monkeypatch):
+    class O:
+        def read(self, model, ids, fields):
+            if model == "account.bank.statement.line":
+                return [{"is_reconciled": False, "amount": -50000, "journal_id": [9, "Cash"], "date": "2026-12-02", "payment_ref": "x"}]
+            return [{"id": 11, "amount_residual": -6210, "reconciled": False, "parent_state": "posted", "move_id": [1, "B"], "move_name": "B",
+                     "account_id": [20, "P"], "payment_id": False}]
+    monkeypatch.setattr(reconcile, "odoo", lambda: O())
+    made = []
+    monkeypatch.setattr(bank, "create_payment", lambda *a: made.append(a))
+    import pytest
+    with pytest.raises(ValueError, match="Nothing was changed"):
+        reconcile.reconcile_mix(5, [11], [], 620)
+    assert made == []

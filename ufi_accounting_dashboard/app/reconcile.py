@@ -211,3 +211,76 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
                             "why": ("same container" if finish._cont_fit(finish._conts(x), lc) else "the line names it" if named else "same amount only")
                             + f", {abs(days)} day(s) apart"}
     return out
+
+
+def reconcile_mix(line_id: int, item_ids: list[int], doc_ids: list[int], fee_account_id: int | None) -> str:
+    """One bank/cash line against any mix of: Odoo invoices/bills/receipts (a payment is made for each), payments
+    already in Odoo (only matched) and uploaded documents (created, posted, then paid). Everything is checked before
+    anything is created: right side, and the total within the fee tolerance of the line (the gap goes to bank fees).
+    If something fails after payments were made, they wait as step 2 on this page."""
+    from . import bills
+    o = odoo()
+    st = o.read("account.bank.statement.line", [line_id], ["is_reconciled", "amount", "journal_id", "date", "payment_ref"])[0]
+    if st["is_reconciled"]:
+        raise ValueError("this line is already matched in Odoo")
+    amt = rnd(st["amount"], 2)
+    tol = float(store.get_setting("fee_tolerance", "1000") or 0)
+    items = o.read("account.move.line", item_ids, ["amount_residual", "reconciled", "parent_state", "move_id", "move_name",
+                                                   "account_id", "payment_id"]) if item_ids else []
+    if len(items) != len(item_ids) or any(i["reconciled"] or i["parent_state"] != "posted" or not i["amount_residual"] for i in items):
+        raise ValueError("one of the picked entries was paid or changed in Odoo; search again")
+    docs = [store.q1("SELECT * FROM documents WHERE id=?", (d,)) for d in doc_ids]
+    if any(not d for d in docs):
+        raise ValueError("a picked document is gone; search again")
+    total = sum(i["amount_residual"] for i in items)
+    for d in docs:
+        x = store.jload(d["data"], {})
+        s = finish._sign(x.get("doc_type") or "")
+        if not s or not x.get("printed_total"):
+            raise ValueError(f"document #{d['id']} has no total or type")
+        if d["status"] == "needs_review":
+            raise ValueError(f"document #{d['id']} needs your check first")
+        total += s * abs(x["printed_total"])
+    for i in items:
+        if (i["amount_residual"] > 0) != (amt > 0):
+            raise ValueError(f"{i['move_name']} is on the other side (money in pays invoices, money out pays bills)")
+    gap = rnd(total - amt, 2)
+    if abs(gap) >= 0.5 and (abs(gap) > tol or not fee_account_id):
+        raise ValueError(f"the picked entries come to {yen(total)} but the line is {yen(amt)} (difference {yen(gap)}, allowed "
+                         f"{yen(tol)}). Nothing was changed")
+    # 1) uploaded documents: create + post, then their open item joins the list
+    for d in docs:
+        if not d["odoo_id"]:
+            bills.create_draft(d["id"])
+            d = store.q1("SELECT * FROM documents WHERE id=?", (d["id"],))
+        if o.read("account.move", [d["odoo_id"]], ["state"])[0]["state"] == "draft":
+            bills.post(d["id"])
+        if bank.booked_lines_for(d["odoo_id"]):
+            raise ValueError(f"document #{d['id']} was posted but not paid: its cost may already be booked on another line")
+        got = o.search_read("account.move.line", [["move_id", "=", d["odoo_id"]], ["reconciled", "=", False],
+                                                  ["account_id.account_type", "in", ["asset_receivable", "liability_payable"]]],
+                            ["id", "amount_residual", "move_id", "move_name", "account_id", "payment_id"])
+        items += got
+    # 2) a payment for each open invoice/bill/receipt, in the line's journal on its date; existing payments as they are
+    outs, made = [], []
+    try:
+        for i in items:
+            atype = (ref_data()["acc_by_id"].get(i["account_id"][0]) or {}).get("account_type")
+            if atype in ("asset_receivable", "liability_payable"):
+                p = bank.create_payment(i["move_id"][0], st["journal_id"][0], st["date"])
+                outs.append(p["item"])
+                made.append(p["payment"]["name"])
+            else:
+                outs.append(i["id"])
+    finally:
+        if made:
+            store.ex("INSERT OR REPLACE INTO pending_pay(line_id, items, payments, rest, rest_account, fee, at) VALUES(?,?,?,?,?,?,?)",
+                     (line_id, store.jdump(outs), store.jdump(made), 0, None, 1, store.now()))
+    # 3) match the line with all of them; a small gap goes to the fee account
+    bank.reconcile(line_id, outs, fee_account_id)
+    store.ex("DELETE FROM pending_pay WHERE line_id=?", (line_id,))
+    if doc_ids:
+        store.ex(f"UPDATE documents SET paid_line=? WHERE id IN ({','.join('?' * len(doc_ids))})", (line_id, *doc_ids))
+    store.log("line reconciled with several", {"line": line_id, "text": st["payment_ref"], "items": [i.get("move_name") for i in items],
+                                               "payments": made, "difference": gap})
+    return f"“{st['payment_ref']}”: {len(items)} entr{'y' if len(items) == 1 else 'ies'}" + (f", {len(made)} payment(s) made" if made else "")

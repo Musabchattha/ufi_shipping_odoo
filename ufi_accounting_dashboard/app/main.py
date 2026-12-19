@@ -1007,6 +1007,15 @@ async def match_do(request: Request):
                                                       int(racc) if racc.isdigit() else None)
                 done += 1
                 continue
+            if kind == "mix":
+                # picked in 🔍 Find: any mix of Odoo bills/invoices, payments and uploaded documents
+                docs = [int(x) for x in (form.get(f"docs_{line_id}") or "").split(",") if x.isdigit()]
+                if act == "pay":
+                    waiting += 1
+                    continue
+                reconcile.reconcile_mix(line_id, items, docs, fee_acc["id"] if fee_acc else None)
+                done += 1
+                continue
             if kind == "doc":
                 # uploaded documents not posted yet: create, post, pay from this line and match
                 docs = [int(x) for x in (form.get(f"docs_{line_id}") or "").split(",") if x.isdigit()]

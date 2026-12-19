@@ -184,14 +184,13 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
     const x = field('xfer_' + lineId); if (x) x.value = '';
     const acc = field('acc_' + lineId); if (acc && picked.length) acc.value = '';
     if (!picked.length) { box.innerHTML = ''; return; }
-    if (kinds.has('doc')) {
-      setField('kind_' + lineId, 'doc'); setField('docs_' + lineId, picked.map(p => p.id).join(',')); setField('items_' + lineId, '');
-    } else {
-      setField('kind_' + lineId, kinds.has('item') ? 'pay' : 'match'); setField('items_' + lineId, picked.map(p => p.id).join(',')); setField('docs_' + lineId, '');
-    }
+    // any mix: Odoo bills/invoices (a payment is made), payments already in Odoo (matched) and uploaded documents (posted + paid)
+    setField('kind_' + lineId, 'mix');
+    setField('docs_' + lineId, picked.filter(p => p.kind === 'doc').map(p => p.id).join(','));
+    setField('items_' + lineId, picked.filter(p => p.kind !== 'doc').map(p => p.id).join(','));
     const total = picked.reduce((a, p) => a + p.amount, 0), diff = total - amount;
     box.innerHTML = `<b>Picked:</b> ${picked.map(p => esc(p.label)).join(', ')} · total ${yen(total)}` +
-      (Math.abs(diff) >= 0.5 ? ` · <span class="bad">difference ${yen(diff)}</span>` : ' · <span class="good">exact</span>');
+      (Math.abs(diff) >= 0.5 ? ` · <span class="bad">difference ${yen(diff)}</span> <small class="muted">(a small one goes to bank fees; a big one is refused)</small>` : ' · <span class="good">exact</span>');
     const tr = box.closest('tr'); const pick = tr.querySelector('input[name=pick]');
     if (pick) pick.checked = true;
     else { const c = document.createElement('input'); c.type = 'checkbox'; c.name = 'pick'; c.value = lineId; c.checked = true; tr.cells[0].prepend(c); }
@@ -233,8 +232,6 @@ document.querySelectorAll('.fbtn').forEach(b => b.addEventListener('click', () =
           const c = data.candidates[+cb.dataset.i];
           const j = picked.findIndex(p => p.kind === c.kind && p.id === c.id);
           if (cb.checked) {
-            const mixed = picked.length && ((c.kind === 'doc') !== (picked[0].kind === 'doc'));
-            if (mixed) { cb.checked = false; UI.toast('Pick either uploaded documents or Odoo entries for one line, not both.', 'warn'); return; }
             picked.push(c);
           } else if (j >= 0) picked.splice(j, 1);
           apply(lineId, amount, picked);
