@@ -264,3 +264,14 @@ def test_suggestions_need_a_shared_name_and_one_journal_only(monkeypatch):
     monkeypatch.setattr(reconcile, "odoo", lambda: type("X", (), {"search_read": lambda *a, **k: []})())
     out3 = reconcile.doc_suggestions(lines[1:])
     assert out3[2]["doc"]["id"] == d1 and "EAA" in out3[2]["why"]
+
+
+def test_activity_words_never_make_it_sure(monkeypatch):
+    store.ex("DELETE FROM documents")
+    store.ex("INSERT INTO documents(file_id,part,status,data,checks,created_at,updated_at) VALUES(1,1,'ready',?,?,?,?)",
+             (store.jdump({"doc_type": "in_receipt", "printed_total": 8000, "invoice_date": "2026-12-01",
+                           "lines": [{"english": "Diesel", "description": ""}]}), "[]", store.now(), store.now()))
+    monkeypatch.setattr(reconcile, "odoo", lambda: type("X", (), {"search_read": lambda *a, **k: []})())
+    monkeypatch.setattr(reconcile, "ref_data", lambda: {"bank_journals": [{"id": 7}]})
+    out = reconcile.doc_suggestions([{"id": 1, "amount": -8000, "date": "2026-12-02", "payment_ref": "Diesel yard"}])
+    assert out[1] and not out[1]["sure"] and "only a shared word" in out[1]["why"]

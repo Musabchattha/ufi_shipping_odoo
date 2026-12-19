@@ -216,7 +216,7 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
             words = finish._tokens(x, generic) & lt
             if not (fit is True or words):
                 continue        # the same amount alone is no evidence (office software vs a fuel receipt)
-            scored.append(((d["status"] == "needs_review", fit is not True, abs(days)), l, d, x, fit is True, words, days))
+            scored.append(((d["status"] == "needs_review", fit is not True, not finish.strong(words), abs(days)), l, d, x, fit is True, words, days))
     scored.sort(key=lambda z: (z[0], z[1]["id"], z[2]["id"]))
     out, used_d, used_l = {}, set(), set()
     for k, l, d, x, cont, words, days in scored:
@@ -230,11 +230,12 @@ def doc_suggestions(lines: list[dict]) -> dict[int, dict]:
         if l["id"] not in mine:
             continue        # it belongs to a line in another journal
         held = d["status"] == "needs_review"
-        out[l["id"]] = {"doc": d, "d": x, "sure": abs(days) <= 7 and not held, "held": held,
+        out[l["id"]] = {"doc": d, "d": x, "sure": abs(days) <= 7 and not held and (cont or bool(finish.strong(words))), "held": held,
                         "can_ack": held and not d["_red"] and not d["_dup"],
                         "held_why": ("red items to fix on its page" if d["_red"] else "possible duplicate: check it on its page"
                                      if d["_dup"] else "warnings to confirm"),
-                        "why": ("same container" if cont else "the line names " + ", ".join(sorted(words))[:40]) + f", {abs(days)} day(s) apart"}
+                        "why": ("same container" if cont else ("the line names " if finish.strong(words) else "only a shared word: ")
+                                + ", ".join(sorted(words))[:40]) + f", {abs(days)} day(s) apart"}
     return out
 
 

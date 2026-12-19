@@ -38,6 +38,20 @@ def flat_abbr(text: str) -> str:
     return _ABBR.sub(lambda m: _re0.sub(r"[.\s]", "", m.group(1)), text or "")
 
 
+# words that say WHAT was bought, not WHO: they may support a suggestion but never make it "sure"
+ACTIVITY_WORDS = {"DIESEL", "FUEL", "PETROL", "GASOLINE", "GAS", "OIL", "ADBLUE", "UREA", "YARD", "DRAYAGE", "INSTALLMENT",
+                  "INSTALMENT", "ADVANCE", "GIGA", "HEAD", "BOARD", "PARTS", "PART", "REPAIR", "REPAIRS", "SALARY", "WAGES",
+                  "RENT", "OFFICE", "PAYMENT", "TRANSFER", "CHARGE", "CHARGES", "FEE", "FEES", "PARKING", "TOLL", "TOLLS",
+                  "HIGHWAY", "TRUCK", "TRAILER", "CONTAINER", "INSPECTION", "STORAGE", "FREIGHT", "SHIPPING", "TAX", "INSURANCE",
+                  "CASH", "BANK", "RECEIPT", "INVOICE", "BILL", "TRIP", "LOAN", "DEPOSIT", "REFUND", "SUPPLIES", "TOOLS",
+                  "FOOD", "MEAL", "LUNCH", "WATER", "ELECTRICITY", "PHONE", "INTERNET", "MAINTENANCE", "SERVICE", "TYRE", "TIRE"}
+
+
+def strong(words: set[str]) -> set[str]:
+    """The name words (person, shop, company) among shared words."""
+    return {w for w in words if w not in ACTIVITY_WORDS}
+
+
 def _text(d: dict) -> str:
     return flat_abbr(" ".join([d.get("spent_by") or "", d.get("partner_english") or "", d.get("partner_printed_name") or "", d.get("ref") or ""]
                               + [(l.get("english") or "") + " " + (l.get("description") or "") for l in d.get("lines") or []]))
@@ -171,7 +185,7 @@ def _find_lines(rows: list[dict]) -> None:
             if fit is False:
                 continue
             words = r["toks"] & l["toks"]
-            named = fit is True or bool(words)
+            named = fit is True or bool(strong(words))          # only a container or a name makes it sure
             r["cands"].append({**l, "days": days, "named": named, "cont": fit is True, "words": sorted(words)})
         r["cands"].sort(key=lambda c: (not c["cont"], not c["named"], abs(c["days"])))
         for c in r["cands"]:
