@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 
 from . import ai, jpbank, learn, store
 from .bank import norm as _norm
-from .core import odoo, ref_data, rnd, yen
+from .core import guarded, odoo, ref_data, rnd, yen
 
 DOC_TYPES = {
     "in_invoice": "Vendor bill",
@@ -45,7 +45,13 @@ def process_file(file_id: int) -> None:
         docs = out.get("documents") or []
         if not docs:
             raise ai.AIError("No invoice, bill or receipt was found in this file.")
+        # read before (a retry, or a restart in the middle): drop the old readings that never went to Odoo, keep the
+        # ones already in Odoo and do not add their part again (that would make a second entry in Odoo)
+        store.ex("DELETE FROM documents WHERE file_id=? AND odoo_id IS NULL", (file_id,))
+        in_odoo = {r["part"] for r in store.q("SELECT part FROM documents WHERE file_id=?", (file_id,))}
         for i, raw in enumerate(docs, 1):
+            if i in in_odoo:
+                continue
             d = normalise(raw, rd)
             try:
                 apply_history(d, rd)
@@ -288,7 +294,7 @@ def run_checks(doc: dict, rd: dict) -> list[dict]:
     for w in d.get("ai_warnings") or []:
         warn("AI note: " + w)
     # Odoo duplicates and history
-    if d.get("partner_id") or d.get("ref"):
+    if d.get("partner_id") or d.get("ref") or (t == "in_receipt" and d.get("invoice_date") and d.get("printed_total")):
         try:
             out.extend(odoo_checks(doc, d, rd, tt))
         except Exception as e:
@@ -300,6 +306,20 @@ def run_checks(doc: dict, rd: dict) -> list[dict]:
                   and store.jload(o["data"], {}).get("partner_id") == d.get("partner_id")]
         if others:
             err(f"Another uploaded document has the same contact and number {d['ref']} (document #{others[0]['id']}).")
+    if t == "in_receipt" and d.get("printed_total") and d.get("invoice_date"):
+        # receipts have no contact: the same shop (or no shop name), date and amount is most likely the same receipt
+        # uploaded twice (a second photo or scan)
+        shop = _norm(d.get("partner_printed_name") or "")
+        for o in store.q("SELECT id,data FROM documents WHERE id!=? AND status!='skipped'", (doc["id"],)):
+            od = store.jload(o["data"], {})
+            if (od.get("doc_type") == "in_receipt" and od.get("invoice_date") == d["invoice_date"]
+                    and abs((od.get("printed_total") or 0) - d["printed_total"]) < 0.5
+                    and (not shop or not od.get("partner_printed_name") or _norm(od["partner_printed_name"]) == shop)
+                    # two tolls of ¥1,130 on one day are real: different printed receipt numbers mean different receipts
+                    and not (d.get("ref") and od.get("ref") and _norm(d["ref"]) != _norm(od["ref"]))):
+                warn(f"Possible duplicate: uploaded receipt #{o['id']} has the same date {d['invoice_date']} and amount "
+                     f"{yen(d['printed_total'])}{' from the same shop' if shop else ''}.")
+                break
     if d.get("partner_id") and d.get("printed_total"):
         same = []
         for o in store.q("SELECT id,data FROM documents WHERE id!=? AND status!='skipped'", (doc["id"],)):
@@ -323,14 +343,28 @@ def odoo_checks(doc, d, rd, tt) -> list[dict]:
         base.append(["partner_id", "=", d["partner_id"]])
     found = []
     if d.get("ref"):
-        found = o.search_read("account.move", base + [["ref", "=ilike", d["ref"].strip()]], ["name", "ref", "state"], limit=3)
+        found = o.search_read("account.move", base + [["ref", "=ilike", d["ref"].strip()]], ["id", "name", "ref", "state"], limit=3)
     if not found and d.get("partner_id") and d.get("invoice_date") and d.get("printed_total"):
         found = o.search_read("account.move", base + [["invoice_date", "=", d["invoice_date"]],
-                                                    ["amount_total", "=", d["printed_total"]]], ["name", "ref", "state"], limit=3)
+                                                    ["amount_total", "=", d["printed_total"]]], ["id", "name", "ref", "state"], limit=3)
+    receipt_twin = False
+    if not found and t == "in_receipt" and not d.get("partner_id") and d.get("invoice_date") and d.get("printed_total"):
+        # a receipt with no contact: same date and total, and the shop name in the reference when there is one
+        dom = base + [["invoice_date", "=", d["invoice_date"]], ["amount_total", "=", d["printed_total"]]]
+        for f in o.search_read("account.move", dom, ["name", "ref", "state"], limit=5):
+            shop = (d.get("partner_english") or d.get("partner_printed_name") or "").strip().lower()
+            same_shop = not shop or not f["ref"] or shop[:12] in f["ref"].lower()
+            other_number = d.get("ref") and f["ref"] and d["ref"].strip().lower() not in f["ref"].lower()
+            if same_shop and not other_number:
+                out.append({"level": "warning", "text": f"Possible duplicate: {f['name'] or 'a draft'} in Odoo is a purchase receipt "
+                            f"with the same date and amount {yen(d['printed_total'])} (ref {f['ref'] or '–'}). Check it is a different receipt."})
+                receipt_twin = True
+                break
     if found:
         f = found[0]
-        out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate."})
-    else:
+        out.append({"level": "error", "text": f"Already in Odoo: {f['name'] or 'draft'} (ref {f['ref'] or '–'}, {f['state']}). This looks like a duplicate.",
+                    "dup_of": f["id"]})
+    elif not receipt_twin:
         out.append({"level": "ok", "text": "Not in Odoo yet (no bill with the same contact and number or date and total)."})
         # softer look-alikes: they may be real, so they wait for you instead of blocking
         near = []
@@ -370,9 +404,26 @@ def recheck(doc_id: int) -> dict:
     d = store.jload(doc["data"], {})
     status = doc["status"]
     if status in ("needs_review", "ready"):
-        status = "ready" if not errors and (not warnings or d.get("checked_warnings")) else "needs_review"
+        dup_open = any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") and c["text"] not in (d.get("acked") or [])
+                       for c in checks)
+        status = "ready" if not errors and not dup_open and (not warnings or d.get("checked_warnings")) else "needs_review"
     store.ex("UPDATE documents SET checks=?, status=?, updated_at=? WHERE id=?", (store.jdump(checks), status, store.now(), doc_id))
     return {"checks": checks, "status": status}
+
+
+def ack_warnings(doc_id: int) -> bool:
+    """Same as ticking "I have checked the warnings" on the document page, for bulk use. Possible duplicates are left
+    for a look one by one; returns True when one is still open. Red items still block posting."""
+    recheck(doc_id)
+    doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
+    d = store.jload(doc["data"], {})
+    checks = store.jload(doc["checks"], [])
+    d["checked_warnings"] = True
+    d["acked"] = sorted(set(d.get("acked") or []) | {c["text"] for c in checks if c["level"] == "warning"
+                                                    and not c["text"].startswith("Possible duplicate")})
+    store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), doc_id))
+    recheck(doc_id)
+    return any(c["level"] == "warning" and c["text"].startswith("Possible duplicate") and c["text"] not in d["acked"] for c in checks)
 
 
 def can_post(doc: dict) -> tuple[bool, str]:
@@ -505,6 +556,7 @@ def move_vals(d: dict) -> dict:
     return vals
 
 
+@guarded("doc")
 def create_draft(doc_id: int) -> None:
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
     if doc["odoo_id"]:
@@ -543,6 +595,7 @@ def _attach(o, doc, move_id):
         store.log("attach failed", {"document": doc["id"], "error": str(e)})
 
 
+@guarded("doc")
 def update_draft(doc_id: int) -> None:
     """Send the edited lines to the draft already in Odoo."""
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
@@ -560,6 +613,7 @@ def update_draft(doc_id: int) -> None:
     recheck(doc_id)
 
 
+@guarded("doc")
 def post(doc_id: int) -> None:
     doc = store.q1("SELECT * FROM documents WHERE id=?", (doc_id,))
     if not doc["odoo_id"]:

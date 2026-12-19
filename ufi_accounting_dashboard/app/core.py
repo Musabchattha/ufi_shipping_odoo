@@ -98,3 +98,42 @@ def yen(x) -> str:
     except (TypeError, ValueError):
         return str(x)
     return f"¥{x:,.0f}" if x == int(x) else f"¥{x:,.2f}"
+
+
+# -- one press at a time: a double click or a second browser tab must not create a second payment or draft ----------
+_busy_guard = threading.Lock()
+_busy: dict = {}
+
+
+class one_at_a_time:
+    """`with one_at_a_time("line", 123):` refuses a second request for the same bank line, document or payment
+    while the first is still writing to Odoo. The same request may go in again (nested steps)."""
+
+    def __init__(self, kind: str, key):
+        self.key = (kind, key)
+
+    def __enter__(self):
+        with _busy_guard:
+            lk = _busy.setdefault(self.key, threading.RLock())
+        if not lk.acquire(blocking=False):
+            raise ValueError("This is already being done (pressed twice or open in another tab). "
+                             "Wait a few seconds and refresh the page.")
+        self.lk = lk
+        return self
+
+    def __exit__(self, *exc):
+        self.lk.release()
+        return False
+
+
+def guarded(kind: str):
+    """Decorator: one_at_a_time(kind, first argument) around the whole function."""
+    import functools
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrap(key, *a, **k):
+            with one_at_a_time(kind, key):
+                return fn(key, *a, **k)
+        return wrap
+    return deco

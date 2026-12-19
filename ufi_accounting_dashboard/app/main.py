@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import ai, bank, bills, chaser, contacts, jpbank, repair, reread, learn, ledgers, mailbox, store
+from . import ai, bank, bills, chaser, contacts, finish, reconcile, jpbank, repair, reread, learn, ledgers, mailbox, store
 from .core import clear_cache, ref_data, yen
 from .rules import DEFAULT_RULES
 
@@ -258,7 +258,14 @@ async def file_action(request: Request, fid: int):
     form = await request.form(max_fields=50000, max_files=300)
     act = form.get("action")
     f = store.q1("SELECT * FROM files WHERE id=?", (fid,))
-    if not f:
+    if not f and act != "retry_all":
+        return RedirectResponse("/", 303)
+    if act == "retry_all":
+        bad = store.q("SELECT id FROM files WHERE status='error'")
+        for b in bad:
+            store.ex("UPDATE files SET status='queued', error=NULL WHERE id=?", (b["id"],))
+            jobs.put(b["id"])
+        flash(request, f"Reading {len(bad)} file(s) again.")
         return RedirectResponse("/", 303)
     if act == "retry":
         store.ex("UPDATE files SET status='queued', error=NULL WHERE id=?", (fid,))
@@ -286,11 +293,86 @@ def status_json():
 
 
 # -- documents -------------------------------------------------------------------
+# -- finish an upload: draft, post, payment and match in one press --------------------------------------
+@app.get("/finish", response_class=HTMLResponse)
+def finish_page(request: Request, file: int = 0, ids: str = ""):
+    rows, error = [], None
+    f = store.q1("SELECT * FROM files WHERE id=?", (file,)) if file else None
+    only = [int(x) for x in ids.split(",") if x.isdigit()]
+    qp = request.query_params
+    filt = {k: (qp.get(k) or "").strip() for k in ("q", "spent_by", "doc_type", "date_from", "date_to")}
+    try:
+        rows = finish.plan(file or None, only or None, filt)
+    except Exception as e:
+        error = str(e)
+    people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
+    try:
+        ps = finish.pay_status([r["doc"] for r in rows])
+    except Exception:
+        ps = {}
+    for r in rows:
+        r["pay"] = ps.get(r["doc"]["id"])
+        if r["pay"] == "duplicate":
+            r["pay_note"] = r["doc"].get("dup_note")
+    show = qp.get("show") or "todo"          # pending by default; matched ones and duplicates have their own tabs
+    n_matched = sum(1 for r in rows if r["pay"] == "matched")
+    n_dup = sum(1 for r in rows if r["pay"] == "duplicate")
+    n_todo = len(rows) - n_matched - n_dup
+    if show == "todo":
+        rows = [r for r in rows if r["pay"] not in ("matched", "duplicate")]
+    elif show != "all":
+        rows = [r for r in rows if r["pay"] == show]
+    return render(request, "finish.html", show=show, PAY=finish.PAY_LABELS, n_matched=n_matched, n_dup=n_dup, n_todo=n_todo, rows=rows, error=error, file=f, doc_types=bills.DOC_TYPES, ids=",".join(map(str, only)),
+                  filt=filt, people=people, filtering=any(filt.values()),
+                  reading=store.q1("SELECT COUNT(*) n FROM files WHERE status IN ('queued','reading')")["n"])
+
+
+@app.post("/finish")
+async def finish_do(request: Request):
+    form = await request.form(max_fields=50000, max_files=300)
+    picks = {}
+    for k in form.getlist("pick"):
+        if k.isdigit():
+            line = form.get(f"line_{k}") or ""
+            picks[int(k)] = int(line) if line.isdigit() else None
+    file = form.get("file") or ""
+    if form.get("action") == "ack":
+        fix = [int(k) for k in form.getlist("fix") if k.isdigit()]
+        dups, done = [], 0
+        for i in fix:
+            try:
+                if bills.ack_warnings(i):
+                    dups.append(f"#{i}")
+                done += 1
+            except Exception as e:
+                dups.append(f"#{i} ({e})")
+        flash(request, f"Warnings marked as checked on {done} document(s)." + (f" Still to look at one by one (possible duplicate): {', '.join(dups[:12])}." if dups else ""),
+              "warn" if dups else "ok")
+        picks = {}
+    elif not picks:
+        flash(request, "Nothing was ticked.", "warn")
+    else:
+        res = finish.run(picks)
+        bad = [r for r in res if "stopped" in r or "not paid" in r]
+        flash(request, " | ".join(res), "warn" if bad else "ok")
+    back = form.get("back") or ""
+    if back.startswith("/finish"):
+        return RedirectResponse(back, 303)
+    ids = form.get("ids") or ""
+    return RedirectResponse("/finish" + (f"?file={file}" if file.isdigit() else f"?ids={ids}" if ids else ""), 303)
+
+
 @app.get("/documents", response_class=HTMLResponse)
 def documents(request: Request, status: str = ""):
     sql = "SELECT d.*, f.filename FROM documents d JOIN files f ON f.id=d.file_id"
     args = ()
-    if status:
+    matched_tab = status == "matched"      # matched with bank/cash: their own tab, left out of every other tab
+    dup_tab = status == "duplicate"        # second uploads of entries already in Odoo: their own tab too
+    if matched_tab:
+        sql += " WHERE d.status='posted'"
+    elif dup_tab:
+        sql += " WHERE d.odoo_id IS NULL AND d.status!='skipped'"
+    elif status:
         sql += " WHERE d.status=?"
         args = (status,)
     qp = request.query_params
@@ -305,15 +387,42 @@ def documents(request: Request, status: str = ""):
         r["d"] = store.jload(r["data"], {})
         r["errors"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "error")
         r["warnings"] = sum(1 for c in store.jload(r["checks"], []) if c["level"] == "warning")
+        r["check_text"] = "\n".join(("✗ " if c["level"] == "error" else "! ") + c["text"]
+                                    for c in store.jload(r["checks"], []) if c["level"] in ("error", "warning"))
         r["partner"] = (rd["partner_by_id"].get(r["d"].get("partner_id"), {}).get("name") if rd else None) or r["d"].get("partner_english") or r["d"].get("partner_printed_name")
         r["no_vendor"] = bills.no_vendor(r, r["d"])
     people = sorted({(r["d"].get("spent_by") or "").strip() for r in rows if (r["d"].get("spent_by") or "").strip()}, key=str.lower)
     if filtering:
         rows = [r for r in rows if _doc_matches(r, f)]
+    try:
+        ps = finish.pay_status(rows)
+    except Exception:
+        ps = {}
+    for r in rows:
+        r["pay"] = ps.get(r["id"])
+        if r["pay"] == "duplicate":
+            r["pay_note"] = r.get("dup_note")
+    pay_f = qp.get("pay") or ""
+    pay_counts = {}
+    for r in rows:
+        pay_counts[r["pay"]] = pay_counts.get(r["pay"], 0) + 1
+    n_matched = pay_counts.get("matched", 0)
+    if not matched_tab and not dup_tab and status not in ("", "posted"):
+        try:      # the tab count covers every posted document, not only this tab's
+            posted = store.q("SELECT id, odoo_id FROM documents WHERE status='posted' AND odoo_id IS NOT NULL ORDER BY id DESC LIMIT 5000")
+            n_matched = sum(1 for v in finish.pay_status(posted).values() if v == "matched")
+        except Exception:
+            pass
+    n_dup = store.q1("SELECT COUNT(*) n FROM documents WHERE odoo_id IS NULL AND status!='skipped' AND checks LIKE '%Already in Odoo%'")["n"]
+    rows = [r for r in rows if (r["pay"] == "matched") == matched_tab and (r["pay"] == "duplicate") == dup_tab]
+    if pay_f:
+        rows = [r for r in rows if r["pay"] == pay_f or (pay_f == "open" and r["pay"] in ("unpaid", "partial", "waiting"))]
     n_novendor = sum(1 for r in rows if r["no_vendor"])
     if request.query_params.get("novendor"):
         rows = [r for r in rows if r["no_vendor"]]
-    return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor,
+    accounts = [a for a in (rd["accounts"] if rd else []) if a["account_type"] not in bank.BLOCKED_TYPES]
+    return render(request, "documents.html", rows=rows, status=status, n_novendor=n_novendor, accounts=accounts,
+                  pay_f=pay_f, pay_counts=pay_counts, PAY=finish.PAY_LABELS, n_matched=n_matched,
                   novendor=bool(request.query_params.get("novendor")), f=f, people=people, filtering=filtering,
                   total=sum(r["d"].get("printed_total") or 0 for r in rows))
 
@@ -472,6 +581,10 @@ async def document_action(request: Request, doc_id: int):
         elif act == "reread":
             if doc["odoo_id"]:
                 raise ValueError("This document is already in Odoo; change it there.")
+            if store.q1("SELECT 1 FROM documents WHERE file_id=? AND odoo_id IS NOT NULL", (doc["file_id"],)):
+                # other receipts from the same file are already in Odoo: re-reading the whole file would add them again
+                raise ValueError("Other entries from the same file are already in Odoo, so the whole file was not read again. "
+                                 "Tick this one on Bills & invoices and use “Read ticked again” instead.")
             store.ex("DELETE FROM documents WHERE file_id=?", (doc["file_id"],))
             store.ex("UPDATE files SET status='queued' WHERE id=?", (doc["file_id"],))
             jobs.put(doc["file_id"])
@@ -522,7 +635,17 @@ async def documents_bulk(request: Request):
         return RedirectResponse("/rereads", 303)
     if (act or "").startswith("add_vendor_"):
         ids, act = [int(act[11:])], "add_vendor"
+    if act == "finish":
+        if not ids:
+            flash(request, "Tick the documents to finish first.", "warn")
+            return RedirectResponse(form.get("back") or "/documents", 303)
+        return RedirectResponse("/finish?ids=" + ",".join(map(str, ids)), 303)
+    acc_id = int(form.get("bulk_account")) if (form.get("bulk_account") or "").isdigit() else None
+    if act == "set_account" and not acc_id:
+        flash(request, "Pick the account first.", "warn")
+        return RedirectResponse(form.get("back") or "/documents", 303)
     added, named = 0, set()
+    dup_left: list[str] = []
     for i in ids:
         try:
             doc = store.q1("SELECT * FROM documents WHERE id=?", (i,))
@@ -541,6 +664,28 @@ async def documents_bulk(request: Request):
                 bills.set_type(i, "in_receipt" if act == "as_receipt" else "in_invoice")
             elif act == "recheck":
                 bills.recheck(i)
+            elif act == "ack":
+                if bills.ack_warnings(i):
+                    dup_left.append(f"#{i}")
+            elif act == "set_account":
+                if doc["odoo_id"] and doc["status"] == "posted":
+                    raise ValueError("already posted; change it in Odoo")
+                d = store.jload(doc["data"], {})
+                for l in d.get("lines") or []:
+                    l["account_id"] = acc_id
+                store.ex("UPDATE documents SET data=? WHERE id=?", (store.jdump(d), i))
+                if doc["odoo_id"]:
+                    bills.update_draft(i)
+                else:
+                    bills.recheck(i)
+            elif act == "skip":
+                if doc["odoo_id"]:
+                    raise ValueError("already in Odoo")
+                store.ex("UPDATE documents SET status='skipped' WHERE id=?", (i,))
+            elif act == "unskip":
+                if doc["status"] == "skipped":
+                    store.ex("UPDATE documents SET status='needs_review' WHERE id=?", (i,))
+                    bills.recheck(i)
             elif act == "add_vendor":
                 if not bills.no_vendor(doc, store.jload(doc["data"])):
                     continue        # already got its vendor (e.g. same name added just before)
@@ -555,6 +700,8 @@ async def documents_bulk(request: Request):
         flash(request, (f"{len(named)} vendor(s) added to Odoo and picked on {added} bill(s): {', '.join(sorted(named))}" if named else "No bill needed a new vendor.")
               + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
         return RedirectResponse(form.get("back") or "/documents", 303)
+    if dup_left:
+        failed.append(f"{len(dup_left)} may be duplicates ({', '.join(dup_left[:10])}): open each one and tick its warnings box there")
     flash(request, f"{done} done." + (f" {paid_n} receipt(s) paid from their bank/cash line." if paid_n else "")
           + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed else "ok")
     return RedirectResponse(form.get("back") or "/documents", 303)
@@ -772,13 +919,58 @@ def match(request: Request, journal_id: int = 0):
                 and not (fee_acc_ and r["acc_guess"] == fee_acc_["id"] and abs(r["line"]["amount"]) > bank.BANK_FEE_TICK_MAX)
             if r.get("xfer_hint") and not r["acc_guess"]:
                 r["acc_guess"] = xacc["id"]
+    try:
+        docsug = reconcile.doc_suggestions([r["line"] for r in results if not r["suggestion"] and not r.get("transfer")])
+    except Exception:
+        docsug = {}
+    for r in results:
+        r["doc_sug"] = docsug.get(r["line"]["id"])
+    # filters: text/amount, dates, what is shown
+    qp = request.query_params
+    filt = {k: (qp.get(k) or "").strip() for k in ("q", "date_from", "date_to", "show")}
+    total_n = len(results)
+    if filt["q"]:
+        words = filt["q"].lower().replace(",", "").split()
+        results = [r for r in results if all(w.replace("¥", "") in (f"{r['line']['payment_ref'] or ''} {r.get('partner_hint') or ''} "
+                                                                    f"{abs(r['line']['amount']):.0f}").lower() for w in words)]
+    if filt["date_from"]:
+        results = [r for r in results if r["line"]["date"] >= filt["date_from"]]
+    if filt["date_to"]:
+        results = [r for r in results if r["line"]["date"] <= filt["date_to"]]
+    has = lambda r: bool(r["suggestion"] or r.get("transfer") or r.get("doc_sug"))
+    if filt["show"] == "found":
+        results = [r for r in results if has(r)]
+    elif filt["show"] == "none":
+        results = [r for r in results if not has(r)]
     fee_code = store.get_setting("fee_account_code", "620000")
     fee_acc = rd["acc_by_code"].get(fee_code)
-    return render(request, "match.html", journals=journals, journal_id=journal_id, results=results, error=error,
+    return render(request, "match.html", filt=filt, total_n=total_n, journals=journals, journal_id=journal_id, results=results, error=error,
                   fee_acc=fee_acc, odoo_url=store.get_setting("odoo_url").rstrip("/"),
                   accounts=[a for a in rd["accounts"] if a["account_type"] not in bank.BLOCKED_TYPES and a["id"] not in bank.blocked_ids(rd)
                             and (not a.get("reconcile") or (xacc and a["id"] == xacc["id"]))],
                   n_sug=sum(1 for r in results if r["suggestion"] or r.get("transfer")), n_open=len(results), xacc=xacc)
+
+
+@app.get("/match/find")
+def match_find(line_id: int, q: str = ""):
+    try:
+        return reconcile.find(line_id, q)
+    except Exception as e:
+        return {"error": str(e), "candidates": []}
+
+
+@app.post("/match/ack")
+async def match_ack(request: Request):
+    """From the Find list: confirm a held-back document's warnings (same as its page's box). Duplicates and red items
+    still need its page."""
+    form = await request.form()
+    did = int(form.get("doc") or 0)
+    try:
+        dup = bills.ack_warnings(did)
+        doc = store.q1("SELECT status FROM documents WHERE id=?", (did,))
+        return {"ok": doc["status"] != "needs_review" and not dup, "status": doc["status"]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 @app.post("/match")
@@ -792,7 +984,8 @@ async def match_do(request: Request):
     fee_acc = rd["acc_by_code"].get(store.get_setting("fee_account_code", "620000"))
     done, failed, waiting = 0, [], 0
     made: list[str] = []
-    for key in form.getlist("pick"):
+    one_go = act == "reconcile"      # everything for the ticked line in one press: payment and match, or post+pay+match
+    for key in dict.fromkeys(form.getlist("pick")):
         line_id = int(key)
         text = form.get(f"text_{line_id}") or str(line_id)
         items = [int(x) for x in (form.get(f"items_{line_id}") or "").split(",") if x.isdigit()]
@@ -814,6 +1007,31 @@ async def match_do(request: Request):
                                                       int(racc) if racc.isdigit() else None)
                 done += 1
                 continue
+            if kind == "doc":
+                # uploaded documents not posted yet: create, post, pay from this line and match
+                docs = [int(x) for x in (form.get(f"docs_{line_id}") or "").split(",") if x.isdigit()]
+                if not docs:
+                    continue
+                if act == "pay":
+                    waiting += 1
+                    continue
+                res = finish.run({d: line_id for d in docs})
+                bad = [r for r in res if "stopped" in r or "not paid" in r]
+                if bad:
+                    raise ValueError(" | ".join(bad))
+                done += 1
+                continue
+            if kind == "pay" and one_go:
+                parts = {}
+                for p_ in (form.get(f"parts_{line_id}") or "").split(","):
+                    k, _, v = p_.partition(":")
+                    if k.isdigit() and v:
+                        parts[int(k)] = float(v)
+                rest = form.get(f"rest_{line_id}") or ""
+                racc = form.get(f"rest_acc_{line_id}") or ""
+                made += bank.create_payments_for_line(line_id, items, parts, float(rest) if rest else 0,
+                                                      int(racc) if racc.isdigit() else None)
+                kind = "pending"
             # step 2 and everything that needs no payment
             if kind == "pay":
                 waiting += 1
@@ -837,6 +1055,8 @@ async def match_do(request: Request):
     if act == "pay":
         msg = (f"Step 1 done: {len(made)} payment(s) created for {done} line(s) ({', '.join(made[:8])}{'…' if len(made) > 8 else ''}). "
                "Nothing is matched yet: check them, tick the lines again and press “2. Match ticked lines”.") if done else "No ticked line needed a payment."
+    elif one_go:
+        msg = f"{done} line(s) reconciled in Odoo" + (f" ({len(made)} payment(s) made: {', '.join(made[:8])}{'…' if len(made) > 8 else ''})" if made else "") + "."
     else:
         msg = f"{done} line(s) matched in Odoo." + (f" {waiting} line(s) need their payment first (step 1)." if waiting else "")
     flash(request, msg + (" Not done: " + " | ".join(failed) if failed else ""), "warn" if failed or waiting else "ok")
@@ -1053,7 +1273,7 @@ def ledger_page(request: Request, lid: int):
             error = str(e)
     f = store.q1("SELECT * FROM files WHERE id=?", (row["file_id"],))
     return render(request, "ledger.html", row=row, lg=lg, rd=rd, res=res, error=error, f=f,
-                  own=ledgers.own_checks(lg), odoo_url=store.get_setting("odoo_url").rstrip("/"))
+                  own=ledgers.own_checks(lg), fit=ledgers.contact_fit(lg, rd) if rd else None, odoo_url=store.get_setting("odoo_url").rstrip("/"))
 
 
 @app.post("/ledgers/{lid}")

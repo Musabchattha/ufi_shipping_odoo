@@ -19,6 +19,7 @@
 <ul class="checks">{% for c in own %}<li class="{{ c.level }}">{{ c.text }}</li>{% endfor %}
 {% for w in lg.warnings or [] %}<li class="warning">AI note: {{ w }}</li>{% endfor %}</ul>
 {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% if fit %}<div class="flash warn"><b>Check the contact:</b> {{ fit }}</div>{% endif %}
 {% if not lg.partner_id %}<div class="flash warn">Pick the Odoo contact this ledger belongs to, then press Save.</div>{% endif %}
 {% if res %}
 <div class="kpis">
@@ -28,6 +29,24 @@
 {% if res.gap %}<small>{{ 'Fully explained by the lines below.' if not res.unexplained else 'Not explained by the lines: ' ~ (res.unexplained|yen) }}</small>{% endif %}</div>
 </div>
 {% if (res.ledger_open - res.odoo_open)|abs >= 0.5 %}<div class="flash warn">Opening balances differ: ledger {{ res.ledger_open|yen }}, Odoo {{ res.odoo_open|yen }} on {{ res.start }}. Part of the difference comes from before this period.</div>{% endif %}
+
+{% set bk = res.bank or {} %}
+{% if bk.error %}<div class="flash warn">Could not check the bank and cash lines: {{ bk.error }}</div>{% endif %}
+{% if bk.rows %}
+{% set nbad = bk.rows|rejectattr('kind', 'equalto', 'split')|list|length %}
+<h2 class="{{ 'bad' if nbad }}">Paid in the bank, but not on this contact in Odoo ({{ nbad }})</h2>
+<p class="muted small">These payments from the manual ledger are in a bank or cash journal (same amount, within 5 days), but in Odoo they were
+matched to another contact, booked straight to an account, or not matched at all. So {{ 'the customer' if res.side == 'customer' else 'the vendor' }}
+still looks unpaid in Odoo. Green rows are fine: Odoo has the same payment on this contact, split over several payments.
+Open the line in Odoo to check it; nothing is changed from here.</p>
+<table class="list compact"><tr><th>Ledger date</th><th>Number</th><th>Description</th><th class="num">Payment</th><th>Bank / cash line</th><th>In Odoo</th></tr>
+{% for r in bk.rows %}<tr class="{{ 'sug-low' if r.kind in ('other_contact','account') else 'sug-high' if r.kind == 'split' else 'sug-check' }}"><td class="nowrap">{{ r.ledger.date }}</td><td>{{ r.ledger.ref or '' }}</td>
+<td>{{ r.ledger.description }}</td><td class="num">{{ r.ledger.payment|yen }}</td>
+<td><b>{{ r.line.journal_id[1] }}</b> {{ r.line.date }}<br><a target="_blank" href="{{ odoo_url }}/odoo/account.move/{{ r.line.move_id[0] }}">“{{ r.line.payment_ref }}”</a> {{ r.line.amount|yen }}
+{% if r.others %}<br><small class="muted">{{ r.others }} other line(s) with this amount nearby</small>{% endif %}</td>
+<td><span class="tag {{ 'red' if r.kind in ('other_contact','account') else 'green' if r.kind == 'split' else 'yellow' }}">{{ r.where }}</span>
+{% if r.kind == 'open' %}<br><a class="small" href="/match?journal_id={{ r.line.journal_id[0] }}">Match it</a>{% endif %}</td></tr>{% endfor %}</table>
+{% endif %}
 
 <h2>In the manual ledger, not in Odoo ({{ res.only_ledger|length }})</h2>
 <p class="muted small">Usually invoices not yet entered or receipts not yet matched in Odoo, or mistakes in the ledger.</p>

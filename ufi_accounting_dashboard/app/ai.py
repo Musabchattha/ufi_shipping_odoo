@@ -7,6 +7,8 @@ import io
 import json
 import os
 
+import time
+
 import httpx
 
 OPENAI_URL = os.environ.get("OPENAI_URL", "https://api.openai.com/v1/responses")
@@ -153,6 +155,17 @@ def table_text(data: bytes, filename: str) -> str:
     return "\n".join("\t".join(r) for r in rows)
 
 
+RETRY_WAIT = 3
+
+
+def _out_of_credit(r) -> bool:
+    """A 429 that waiting will not fix (no credit left on the OpenAI account)."""
+    try:
+        return (r.json().get("error") or {}).get("code") == "insufficient_quota"
+    except ValueError:
+        return False
+
+
 def _call(api_key: str, model: str, system: str, content: list[dict], schema: dict, name: str) -> dict:
     if not api_key:
         raise AIError("The OpenAI API key is not set. Open Settings and add it.")
@@ -164,11 +177,29 @@ def _call(api_key: str, model: str, system: str, content: list[dict], schema: di
         ],
         "text": {"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
     }
-    try:
-        r = httpx.post(OPENAI_URL, json=body, timeout=300,
-                       headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
-    except httpx.HTTPError as e:
-        raise AIError(f"Cannot reach OpenAI: {e}") from e
+    # busy (429) or hiccup (5xx, network): wait and try again instead of failing the upload; many files at once hit this
+    r = None
+    for attempt in range(5):
+        try:
+            r = httpx.post(OPENAI_URL, json=body, timeout=300,
+                           headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+        except httpx.HTTPError as e:
+            if attempt == 4:
+                raise AIError(f"Cannot reach OpenAI: {e}") from e
+            time.sleep(RETRY_WAIT * 2 ** attempt)
+            continue
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < 4 and not _out_of_credit(r):
+            try:
+                wait = float(r.headers.get("retry-after") or 0)
+            except ValueError:
+                wait = 0
+            time.sleep(min(max(wait, RETRY_WAIT * 2 ** attempt), 60))
+            continue
+        break
+    if r.status_code == 429 and _out_of_credit(r):
+        raise AIError("Your OpenAI account has no credit left. Add credit on the OpenAI billing page, then press Retry on the file.")
+    if r.status_code == 401:
+        raise AIError("OpenAI did not accept the API key. Check it in Settings, then press Retry on the file.")
     if r.status_code != 200:
         try:
             msg = r.json().get("error", {}).get("message") or r.text

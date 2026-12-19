@@ -1,0 +1,68 @@
+{% extends "base.html" %}{% block title %}Finish uploads{% endblock %}
+{% block body %}
+<h1>Finish {{ 'upload: ' ~ file.filename if file else ('the ticked documents' if ids else 'uploads') }}</h1>
+{% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+{% if reading %}<div class="flash warn">The AI is still reading {{ reading }} file(s). This list grows when they are read; refresh in a minute.</div>{% endif %}
+<p class="muted">Every bill, receipt and invoice {{ 'in this file' if file else 'not finished yet' }}, with what is left to do and the bank or cash line that pays it.
+Green rows are sure (same amount, within a week, and the line names the container or the person, with no other line that does) and are ticked for you.
+Yellow rows need a look. Press the button once: for each ticked row the dashboard creates the draft, posts it, records the payment on the line's date
+in that line's journal, and matches it. Every step is checked again in Odoo just before it is saved; nothing else is touched.</p>
+{% set base = '/finish?' ~ ('file=' ~ file.id ~ '&' if file else '') ~ ('ids=' ~ ids ~ '&' if ids else '') %}
+<div class="tabs"><a href="{{ base }}show=todo" class="{{ 'on' if show == 'todo' }}">Still to do <b>{{ n_todo }}</b></a>
+<a href="{{ base }}show=matched" class="{{ 'on' if show == 'matched' }}">✓ Matched <b>{{ n_matched }}</b></a>
+{% if n_dup %}<a href="{{ base }}show=duplicate" class="{{ 'on' if show == 'duplicate' }}">Duplicates <b>{{ n_dup }}</b></a>{% endif %}</div>
+{% if show == 'duplicate' %}<p class="muted small">Uploaded again although already in Odoo; the tag shows the original and whether it is paid. Skip them on Bills &amp; invoices (Duplicates tab).</p>{% endif %}
+<form method="get" class="row card filters" style="align-items:flex-end">
+{% if file %}<input type="hidden" name="file" value="{{ file.id }}">{% endif %}{% if ids %}<input type="hidden" name="ids" value="{{ ids }}">{% endif %}
+<label class="grow">Search<input name="q" value="{{ filt.q }}" placeholder="shop, vendor, number, amount, container…"></label>
+<label>Spent by<select name="spent_by"><option value="">Anyone</option>{% for p in people %}<option {{ 'selected' if filt.spent_by|lower == p|lower }}>{{ p }}</option>{% endfor %}</select></label>
+<label>Type<select name="doc_type"><option value="">All</option>{% for k, v in doc_types.items() if k != 'not_accounting' %}<option value="{{ k }}" {{ 'selected' if filt.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
+<label>From<input type="date" name="date_from" value="{{ filt.date_from }}"></label>
+<label>To<input type="date" name="date_to" value="{{ filt.date_to }}"></label>
+<input type="hidden" name="show" value="{{ show }}">
+<button class="btn">Search</button>{% if filtering %}<a class="btn ghost" href="/finish{{ '?file=' ~ file.id if file else ('?ids=' ~ ids if ids else '') }}">Clear</a>{% endif %}
+</form>
+{% set todo = rows|rejectattr('block')|rejectattr('done')|list %}
+{% set held = rows|selectattr('block')|selectattr('only_yellow')|list %}
+<p class="small"><span class="muted">{{ rows|length }} shown · {{ todo|length }} to finish · {{ rows|selectattr('block')|list|length }} held back. Tick:</span>
+<a href="#" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=c.dataset.sure==='1');return false">sure ones</a> ·
+<a href="#" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=c.dataset.line==='1');return false">all with a line</a> ·
+<a href="#" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=true);return false">all</a> ·
+<a href="#" onclick="document.querySelectorAll('input[name=pick],input[name=fix]').forEach(c=>c.checked=false);return false">none</a>
+{% if held %} · <a href="#" onclick="document.querySelectorAll('input[name=fix]').forEach(c=>c.checked=true);return false">held back with only warnings</a>{% endif %}</p>
+<form method="post" action="/finish" data-busy="Posting, paying and matching…">
+<input type="hidden" name="file" value="{{ file.id if file else '' }}"><input type="hidden" name="ids" value="{{ ids }}">
+<input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+<table class="list match">
+<tr><th><input type="checkbox" onclick="document.querySelectorAll('input[name=pick]').forEach(c=>c.checked=this.checked)" title="Tick all"></th>
+<th>Document</th><th>Date</th><th class="num">Total</th><th>Payment now</th><th>Still to do</th><th>Paid by</th><th>Why</th></tr>
+{% for r in rows %}{% set d = r.d %}{% set p = r.pick %}
+<tr class="{{ 'sug-high' if r.tick else ('nosug' if r.block or r.done else 'sug-check' if p else '') }}">
+<td>{% if not r.block and not r.done and r.steps %}<input type="checkbox" name="pick" value="{{ r.doc.id }}" {{ 'checked' if r.tick }} data-sure="{{ '1' if r.tick else '0' }}" data-line="{{ '1' if p else '0' }}">
+{% elif r.block and r.only_yellow %}<input type="checkbox" name="fix" value="{{ r.doc.id }}" title="Tick, then press “Mark warnings checked”">{% endif %}
+{% if p %}<input type="hidden" name="line_{{ r.doc.id }}" value="{{ p.id }}">{% endif %}</td>
+<td><a href="/documents/{{ r.doc.id }}">{{ doc_types.get(d.doc_type, d.doc_type) }}</a>
+ <div>{{ receipt_ref(d) or (d.partner_english or d.partner_printed_name) or '–' }}</div>
+ {% if r.move %}<small class="muted">{{ r.move.name or 'draft' }} in Odoo</small>{% endif %}</td>
+<td class="nowrap">{{ d.invoice_date or '–' }}</td>
+<td class="num">{{ r.total|yen }}</td>
+<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ r.pay_note or pl[1] }}</span>{% endif %}</td>
+<td{% if r.checks %} title="{{ r.checks }}"{% endif %}>{% if r.block %}<a href="/documents/{{ r.doc.id }}" class="tag {{ 'red' if not r.only_yellow else 'yellow' }}">{{ r.block }}</a>
+{% elif r.done %}<span class="tag green">done</span>
+{% else %}{% for s in r.steps %}<span class="tag blue">{{ s }}</span> {% endfor %}{% endif %}</td>
+<td>{% if p %}<b>{{ p.journal_id[1] }}</b> {{ p.date }}<br>“{{ p.payment_ref }}” <span class="{{ 'in' if p.amount > 0 else 'out' }}">{{ p.amount|yen }}</span>
+{% if r.group %}<br><span class="tag blue">{{ r.group|length }} receipts, one line</span>{% endif %}
+{% if r.cands|length > 1 and not r.group %}<details><summary class="muted">{{ r.cands|length - 1 }} other line(s) with this amount</summary>
+<select onchange="this.form.querySelector('input[type=hidden][name=line_{{ r.doc.id }}]').value=this.value">
+{% for c in r.cands %}<option value="{{ c.id }}" {{ 'selected' if c.id == p.id }}>{{ c.date }} {{ c.journal_id[1] }} “{{ c.payment_ref }}”</option>{% endfor %}
+<option value="">Only post it, no payment now</option></select></details>{% endif %}
+{% elif not r.block and not r.done %}<span class="muted">–</span>{% endif %}</td>
+<td><small>{{ r.note }}</small></td></tr>
+{% else %}<tr><td colspan="8" class="muted">Nothing to finish.</td></tr>{% endfor %}
+</table>
+{% if held %}<p><button class="btn" name="action" value="ack" data-need="input[name=fix]" data-confirm="Same as ticking “I have checked the warnings” on each ticked held-back row (hover over the yellow tag to read them). Possible duplicates still need a look one by one." data-title="Warnings checked?" data-ok="Yes, checked" data-busy="Saving…">Mark warnings checked on ticked held-back rows</button>
+<span class="muted"> They then join the list above, ready to finish.</span></p>{% endif %}
+{% if todo %}<p><button class="btn primary" name="action" value="run" data-need="input[name=pick]">Do the ticked rows</button>
+<span class="muted"> Rows without a line are only posted; they are matched later when the statement or cash book arrives.</span></p>{% endif %}
+</form>
+{% endblock %}

@@ -4,7 +4,11 @@
 <div class="tabs">
 {% for key, label in [('needs_review','Needs your check'),('ready','Ready for Odoo'),('draft','Draft in Odoo'),('posted','Posted'),('skipped','Skipped'),('','All')] %}
 <a href="/documents?status={{ key }}{% for k, v in f.items() if v %}&{{ k }}={{ v|urlencode }}{% endfor %}" class="{{ 'on' if status == key }}">{{ label }}{% if key and counts.get(key) %} <b>{{ counts.get(key) }}</b>{% endif %}</a>
-{% endfor %}</div>
+{% endfor %}<a href="/documents?status=matched" class="{{ 'on' if status == 'matched' }}">✓ Matched{% if n_matched %} <b>{{ n_matched }}</b>{% endif %}</a>
+<a href="/documents?status=duplicate" class="{{ 'on' if status == 'duplicate' }}">Duplicates{% if n_dup %} <b>{{ n_dup }}</b>{% endif %}</a></div>
+{% if status == 'duplicate' %}<p class="muted small">Uploaded again although already in Odoo. The tag shows the original entry and whether it is paid. Nothing is sent for these: tick them and press <b>Skip ticked</b> to clear them away.</p>
+{% elif status == 'matched' %}<p class="muted small">Posted, paid and matched with their bank or cash line: nothing left to do. They are left out of the other tabs.</p>
+{% else %}<p class="muted small">Matched documents are on the <a href="/documents?status=matched">✓ Matched</a> tab; this list shows only what still needs something.</p>{% endif %}
 <form method="get" class="row card filters" style="align-items:flex-end">
 <input type="hidden" name="status" value="{{ status }}">
 <label class="grow">Search<input name="q" value="{{ f.q }}" placeholder="shop, vendor, number, amount, line text…"></label>
@@ -12,19 +16,27 @@
 <label>Type<select name="doc_type"><option value="">All</option>{% for k, v in DOC_TYPES.items() %}<option value="{{ k }}" {{ 'selected' if f.doc_type == k }}>{{ v }}</option>{% endfor %}</select></label>
 <label>From<input type="date" name="date_from" value="{{ f.date_from }}"></label>
 <label>To<input type="date" name="date_to" value="{{ f.date_to }}"></label>
-<button class="btn">Search</button>{% if filtering %}<a class="btn ghost" href="/documents?status={{ status }}">Clear</a>{% endif %}
+<label>Payment<select name="pay"><option value="">Any</option>
+<option value="open" {{ 'selected' if pay_f == 'open' }}>Not matched yet (all kinds)</option>
+{% for k, v in PAY.items() if k not in ('matched', 'duplicate') %}<option value="{{ k }}" {{ 'selected' if pay_f == k }}>{{ v[1] }}{% if pay_counts.get(k) %} ({{ pay_counts.get(k) }}){% endif %}</option>{% endfor %}</select></label>
+<button class="btn">Search</button>{% if filtering or pay_f %}<a class="btn ghost" href="/documents?status={{ status }}">Clear</a>{% endif %}
 </form>
 {% if filtering %}<p class="muted small">{{ rows|length }} found, together {{ total|yen }}.</p>{% endif %}
 {% if n_novendor %}<div class="flash warn novendor-note">⚠ <b>{{ n_novendor }} bill{{ 's' if n_novendor > 1 }} with a vendor that is not in Odoo yet</b>, highlighted in orange. Check the English name and press <b>Add to Odoo</b> on the row, or tick them and press <b>Add ticked vendors to Odoo</b>. Shop receipts don't need a vendor: use <b>Make ticked purchase receipts</b> for those.
 {% if novendor %}<a href="/documents?status={{ status }}">Show all</a>{% else %}<a href="/documents?status={{ status }}&novendor=1">Show only these</a>{% endif %}</div>{% endif %}
 <form method="post" action="/documents-bulk">
 <input type="hidden" name="back" value="{{ request.url.path }}?{{ request.url.query }}">
+<p class="small"><span class="muted">Tick:</span>
+<a href="#" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=true);return false">all</a> ·
+<a href="#" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=c.dataset.ok==='1');return false">all good (no red)</a> ·
+<a href="#" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=c.dataset.warn==='1');return false">only warnings</a> ·
+<a href="#" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=false);return false">none</a></p>
 <table class="list">
 <tr><th><input type="checkbox" onclick="document.querySelectorAll('.pick').forEach(c=>c.checked=this.checked)"></th>
-<th>#</th><th>Type</th><th>Contact</th><th>Number</th><th>Date</th><th class="num">Total</th><th>Checks</th><th>Status</th><th>Odoo</th></tr>
+<th>#</th><th>Type</th><th>Contact</th><th>Number</th><th>Date</th><th class="num">Total</th><th>Checks</th><th>Status</th><th>Payment</th><th>Odoo</th></tr>
 {% for r in rows %}
 <tr class="{{ 'rownovendor' if r.no_vendor else ('rowred' if r.errors) }}">
-<td><input type="checkbox" class="pick" name="ids" value="{{ r.id }}"></td>
+<td><input type="checkbox" class="pick" name="ids" value="{{ r.id }}" data-ok="{{ '0' if r.errors else '1' }}" data-warn="{{ '1' if r.warnings and not r.errors else '0' }}"></td>
 <td><a href="/documents/{{ r.id }}">{{ r.id }}</a></td>
 <td>{{ DOC_TYPES.get(r.d.doc_type, r.d.doc_type) }}</td>
 <td>{% if r.no_vendor %}<span class="tag orange">Vendor not in Odoo</span>{% if r.d.partner_printed_name and r.d.partner_printed_name != (r.d.partner_english or '') %} <small class="muted jp">{{ r.d.partner_printed_name }}</small>{% endif %}
@@ -33,12 +45,13 @@
 {% else %}<a href="/documents/{{ r.id }}">{{ r.partner|en if r.partner else (('🧾 ' ~ (r.d.partner_english or r.d.partner_printed_name)) if r.d.doc_type == 'in_receipt' and (r.d.partner_english or r.d.partner_printed_name) else '—') }}</a>{% if r.d.spent_by %} <small class="tag blue">👤 {{ r.d.spent_by }}</small>{% endif %}{% endif %}</td>
 <td>{{ r.d.ref or '' }}</td><td class="nowrap">{{ r.d.invoice_date or '' }}</td>
 <td class="num">{{ r.d.printed_total|yen }}</td>
-<td>{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}
+<td title="{{ r.check_text }}">{% if r.errors %}<span class="tag red">{{ r.errors }} to fix</span>{% endif %}
 {% if r.warnings %}<span class="tag yellow">{{ r.warnings }} warning{{ 's' if r.warnings > 1 }}</span>{% endif %}
 {% if not r.errors and not r.warnings %}<span class="tag green">all good</span>{% endif %}</td>
 <td>{{ STATUS.get(r.status, r.status) }}</td>
+<td>{% if r.pay %}{% set pl = PAY[r.pay] %}<span class="tag {{ pl[0] }}">{{ r.pay_note or pl[1] }}</span>{% endif %}</td>
 <td>{{ r.odoo_name or '' }}</td></tr>
-{% else %}<tr><td colspan="10" class="muted">Nothing here.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="11" class="muted">Nothing here.</td></tr>{% endfor %}
 </table>
 {% if rows %}<div class="bar">
 <span class="muted">With the ticked ones:</span>
@@ -47,8 +60,15 @@
 {% if n_novendor %}<button name="action" value="add_vendor" class="btn" data-need="input.pick" data-confirm="Each ticked bill whose vendor is not in Odoo gets a new vendor with the English name shown on its row. Bills printed with the same name get the same vendor." data-title="Add vendors to Odoo?" data-ok="Add to Odoo" data-busy="Adding vendors to Odoo…">Add ticked vendors to Odoo</button>{% endif %}
 <button name="action" value="as_receipt" class="btn" data-need="input.pick" data-busy="Changing to purchase receipts…" title="Shop or till receipts: no vendor in Odoo">Make ticked purchase receipts</button>
 <button name="action" value="as_bill" class="btn" data-need="input.pick" data-busy="Changing to vendor bills…">Make ticked vendor bills</button>
+<button name="action" value="ack" class="btn" data-need="input.pick" data-confirm="Same as ticking “I have checked the warnings” on each ticked document (hover over a row's checks to read them). Red items still block posting, and possible duplicates must be checked one by one on their own page." data-title="Warnings checked?" data-ok="Yes, checked" data-busy="Saving…">Mark warnings checked</button>
+<span class="row tight nowrap"><select name="bulk_account" style="max-width:240px"><option value="">Account for all lines…</option>
+{% for a in accounts %}<option value="{{ a.id }}">{{ a.code }} {{ a.name }}</option>{% endfor %}</select>
+<button name="action" value="set_account" class="btn" data-need="input.pick" data-busy="Setting the account…">Set on ticked</button></span>
+<button name="action" value="skip" class="btn ghost" data-need="input.pick" data-busy="Skipping…">Skip ticked</button>
+{% if status == 'skipped' %}<button name="action" value="unskip" class="btn ghost" data-need="input.pick">Un-skip ticked</button>{% endif %}
 <button name="action" value="draft" class="btn">Create drafts in Odoo</button>
 <button name="action" value="post" class="btn primary" data-need="input.pick" data-confirm="Post the ticked documents in Odoo? Only those with no red items and checked warnings will be posted." data-title="Post in Odoo" data-ok="Post now" data-busy="Posting in Odoo…">Post in Odoo</button>
+<button name="action" value="finish" class="btn primary" data-need="input.pick" title="One screen: post, pay from the right bank/cash line and match">Post, pay &amp; match ticked…</button>
 </div>{% endif %}
 </form>
 {% endblock %}

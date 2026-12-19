@@ -18,6 +18,7 @@
   <label class="dropzone"><input type="file" name="files" multiple accept=".pdf,.png,.jpg,.jpeg,.webp" required>
     <span>Drop files here or click to choose</span></label>
   <button class="btn primary">Upload and read</button>
+  <p class="muted small">When it is read, press <b>Finish</b> next to the file: one screen shows each bill with the bank or cash line that pays it.</p>
 </form>
 <form method="post" action="/upload" enctype="multipart/form-data" class="card drop upload" data-kind="statement">
   <h2>Bank &amp; cash statements</h2>
@@ -51,6 +52,7 @@
 </div>
 
 <h2>Recent uploads</h2>
+{% if counts.file_errors %}<form method="post" action="/files/0" class="inline"><button name="action" value="retry_all" class="btn small" data-busy="Starting…">Try all {{ counts.file_errors }} failed file(s) again</button></form>{% endif %}
 <table class="list">
 <tr><th>File</th><th>Type</th><th>Uploaded</th><th>Status</th><th></th></tr>
 {% for f in files %}
@@ -60,6 +62,7 @@
 {% elif f.status in ('queued','reading') %}<span class="tag blue readtag">{{ "Reading" if f.status == "reading" else "Waiting" }}</span>
 {% else %}<span class="tag green">Read</span>{% endif %}</td>
 <td class="nowrap">
+{% if f.status == 'done' and f.kind not in ('statement','cash','ledger') %}<a class="btn small primary" href="/finish?file={{ f.id }}" title="Post, pay and match everything in this file">Finish</a>{% endif %}
 {% if f.status == 'done' %}<a class="btn small" href="{{ {'statement': '/statements', 'cash': '/statements', 'ledger': '/ledgers'}.get(f.kind, '/documents?status=') }}">Open</a>{% endif %}
 {% if f.status == 'error' %}<form method="post" action="/files/{{ f.id }}" class="inline"><button name="action" value="retry" class="btn small">Try again</button></form>{% endif %}
 <form method="post" action="/files/{{ f.id }}" class="inline" data-confirm="Delete this upload? Nothing in Odoo is changed." data-title="Delete upload" data-ok="Delete" data-danger data-busy="Deleting…"><button name="action" value="delete" class="btn small ghost">Delete</button></form>
