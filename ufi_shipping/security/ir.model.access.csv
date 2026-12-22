@@ -201,3 +201,15 @@ access_ufi_service_template_accounts,ufi_service_template.accounts,product.model
 access_ufi_service_product_accounts,ufi_service_product.accounts,product.model_product_product,group_ufi_accounts,1,1,0,0
 access_ufi_portal_invite_sales,ufi_portal_invite.sales,model_ufi_portal_invite,group_ufi_sales,1,1,1,1
 access_ufi_portal_invite_admin,ufi_portal_invite.admin,model_ufi_portal_invite,group_ufi_admin,1,1,1,1
+access_ufi_booking_container_yard,ufi_booking_container.yard,model_ufi_booking_container,group_ufi_yard,1,1,0,0
+access_ufi_vanning_operations,ufi_vanning.operations,model_ufi_vanning,group_ufi_operations,1,1,1,0
+access_ufi_vanning_yard,ufi_vanning.yard,model_ufi_vanning,group_ufi_yard,1,1,1,0
+access_ufi_vanning_accounts,ufi_vanning.accounts,model_ufi_vanning,group_ufi_accounts,1,0,0,0
+access_ufi_vanning_admin,ufi_vanning.admin,model_ufi_vanning,group_ufi_admin,1,1,1,1
+access_ufi_vanning_base_user,ufi_vanning.base_user,model_ufi_vanning,base.group_user,1,0,0,0
+access_ufi_inspection_fault_operations,ufi_inspection_fault.operations,model_ufi_inspection_fault,group_ufi_operations,1,1,1,1
+access_ufi_inspection_fault_yard,ufi_inspection_fault.yard,model_ufi_inspection_fault,group_ufi_yard,1,1,1,1
+access_ufi_inspection_fault_admin,ufi_inspection_fault.admin,model_ufi_inspection_fault,group_ufi_admin,1,1,1,1
+access_ufi_inspection_fault_base_user,ufi_inspection_fault.base_user,model_ufi_inspection_fault,base.group_user,1,0,0,0
+access_ufi_drayage_board_user,ufi_drayage_board.user,model_ufi_drayage_board,base.group_user,1,1,1,1
+access_ufi_yard_board_user,ufi_yard_board.user,model_ufi_yard_board,base.group_user,1,1,1,1

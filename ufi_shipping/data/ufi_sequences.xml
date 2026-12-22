@@ -8,6 +8,13 @@
             <field name="padding">4</field>
             <field name="company_id" eval="False"/>
         </record>
+        <record id="seq_ufi_vanning" model="ir.sequence">
+            <field name="name">UFI vanning</field>
+            <field name="code">ufi.vanning</field>
+            <field name="prefix">VAN-%(y)s-</field>
+            <field name="padding">4</field>
+            <field name="company_id" eval="False"/>
+        </record>
         <record id="seq_ufi_trip_truck" model="ir.sequence">
             <field name="name">UFI truck trip</field>
             <field name="code">ufi.trip.truck</field>

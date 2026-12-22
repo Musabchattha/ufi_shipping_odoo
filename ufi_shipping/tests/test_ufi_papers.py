@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from odoo import Command, fields
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
@@ -73,7 +75,7 @@ class TestUfiPapers(TransactionCase):
     def test_paste_loading_list_to_receipts(self):
         """The yard's WhatsApp message loads the containers; then loading list, hybrid paper and port receipts."""
         booking = self.env["ufi.booking"].create({"carrier_id": self.line.id, "carrier_reference": "PASTE-1",
-                                                  "pod_id": self.port.id, "container_count": 2})
+                                                  "pod_id": self.port.id, "container_count": 2, "cutoff": fields.Datetime.now() + timedelta(days=7)})
         text = ("Container Number 1\nContainer Number: UFIU1234560\nSeal: ML-1\nTotal Vehicle Loaded 2\n"
                 "Harrier Chassis: ACU30-9000001\nLand Cruiser Chassis: TRJ250-9000002\n"
                 "Container Number 2\nContainer Number:UFIU2208713\nTotal Vehicle Loaded 3\n"

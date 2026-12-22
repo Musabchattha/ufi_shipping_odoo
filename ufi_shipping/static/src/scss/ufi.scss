@@ -310,3 +310,38 @@
     border-radius: 10px;
     background-color: #f8f9fa;
 }
+
+// ---- 1.14 process screens -------------------------------------------------
+.o_ufi_pbox {
+    background: #fff;
+    border: 1px solid #e3e6ea;
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin-bottom: 16px;
+    .o_ufi_pbox_title {
+        font-size: 1.15rem;
+        font-weight: 600;
+        margin-bottom: 10px;
+    }
+    .o_group { margin-top: 0; margin-bottom: 0; }
+}
+.o_ufi_pbox_hint {
+    background: #eaf4f3;
+    border-color: #0f6b66;
+}
+.o_ufi_proc_table {
+    th { color: #6c757d; font-weight: 600; background: #f6f7f9; }
+    td, th { padding: 6px 10px; vertical-align: middle; }
+}
+.o_ufi_vbars {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+    .o_ufi_vbar {
+        flex: 1;
+        height: 12px;
+        border-radius: 4px;
+        background: #dfe3e8;
+    }
+    .o_ufi_vbar_on { background: #0f6b66; }
+}

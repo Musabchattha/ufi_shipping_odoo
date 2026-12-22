@@ -39,6 +39,7 @@
     <record id="ufi_booking_view_form" model="ir.ui.view">
         <field name="name">ufi.booking.form</field>
         <field name="model">ufi.booking</field>
+        <field name="priority">30</field>
         <field name="arch" type="xml">
             <form>
                 <field name="currency_id" invisible="1"/>
@@ -672,6 +673,10 @@
         <field name="view_mode">kanban,list,form,calendar</field>
         <field name="domain">[('booking_type', '=', 'roro')]</field>
         <field name="context">{'default_booking_type': 'roro', 'default_max_cars': 0}</field>
+        <field name="view_ids" eval="[Command.clear(),
+            Command.create({'view_mode': 'kanban'}),
+            Command.create({'view_mode': 'list'}),
+            Command.create({'view_mode': 'form', 'view_id': ref('ufi_booking_view_form')})]"/>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No RoRo bookings yet</p>
             <p>Press New to book a RoRo sailing. Cars go on board one by one, with no container.</p>

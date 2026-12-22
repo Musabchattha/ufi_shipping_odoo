@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from dateutil.relativedelta import relativedelta
 from odoo import Command, fields
 from odoo.exceptions import UserError
@@ -39,7 +41,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         home = self.env.ref("ufi_shipping.menu_ufi_home")
         self.assertEqual(app.action, home.action, "The app opens on the main menu cards")
         roots = app.child_id - home
-        self.assertEqual(len(roots), 7, "Six menus, plus My trips for drivers")
+        self.assertEqual(len(roots), 9, "Five processes, contacts, reports, configuration, plus My trips for drivers")
         leaves = self.env["ir.ui.menu"].search([("id", "child_of", app.id), ("id", "not in", (app | home).ids)])
         actions = [m.action for m in leaves if m.action]
         self.assertEqual(len(actions), len(set(actions)), "Every screen is in one place only")
@@ -52,15 +54,15 @@ class TestUfiUi(AccountTestInvoicingCommon):
             visible = self.env["ir.ui.menu"].with_user(user)._visible_menu_ids()
             return set(roots.filtered(lambda m: m.id in visible).mapped("name"))
 
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_yard"), {"Purchases", "Cars & Parking"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_yard"), {"Parking", "Vanning"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_driver"), {"My trips"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Sales", "Purchases", "Reports"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_accounts"), {"Invoice & B/L", "Contacts", "Reports"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_operations"),
-                         {"Purchases", "Containers", "Cars & Parking", "Reports"})
-        self.assertEqual(visible_roots("ufi_shipping.group_ufi_sales"), {"Sales", "Cars & Parking", "Reports"})
+                         {"Booking", "Drayage", "Parking", "Vanning", "Invoice & B/L", "Reports"})
+        self.assertEqual(visible_roots("ufi_shipping.group_ufi_sales"), {"Booking", "Parking", "Contacts", "Reports"})
         self.assertEqual(visible_roots("ufi_shipping.group_ufi_admin"), {
-            "Sales", "Purchases", "Containers", "Cars & Parking", "Reports", "Configuration"})
-        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 5)
+            "Booking", "Drayage", "Parking", "Vanning", "Invoice & B/L", "Contacts", "Reports", "Configuration"})
+        self.assertEqual(len(visible_roots("ufi_shipping.group_ufi_management")), 7)
 
     def test_install_hook_sets_accounts_and_tax(self):
         Account = self.env["account.account"]
@@ -102,9 +104,9 @@ class TestUfiUi(AccountTestInvoicingCommon):
         data = self.env["ufi.home"].get_menu()
         names = [a["name"] for a in data["areas"]]
         self.assertEqual([n for n in names if n != "My trips"], [
-            "Sales", "Purchases", "Containers", "Cars & Parking", "Reports", "Configuration"])
-        purchases = next(a for a in data["areas"] if a["name"] == "Purchases")
-        insp = next(i for i in purchases["items"] if i["name"].endswith("Inspections"))
+            "Booking", "Drayage", "Parking", "Vanning", "Invoice & B/L", "Contacts", "Reports", "Configuration"])
+        parking = next(a for a in data["areas"] if a["name"] == "Parking")
+        insp = next(i for i in parking["items"] if i["name"].endswith("Inspections"))
         self.assertIsInstance(insp["count"], int)
         self.assertTrue(all(i["action_id"] for a in data["areas"] for i in a["items"]))
         driver = self.env["res.users"].create({
@@ -187,7 +189,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         self.assertFalse(car.current_stay_id.unexpected)
         # Add cars lists the waiting car with a tick box
         carrier = self.env["res.partner"].create({"name": "RD line", "ufi_is_carrier": True})
-        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "RD", "pod_id": port.id})
+        booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "RD", "pod_id": port.id, "cutoff": fields.Datetime.now() + timedelta(days=7)})
         booking.action_confirm()
         wizard = self.env["ufi.booking.add.cars"].with_context(default_booking_id=booking.id).create({"freight_price": 1000})
         line = wizard.line_ids.filtered(lambda l: l.vehicle_id == car)
@@ -208,7 +210,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         port = self.env["ufi.port"].create({"name": "CB port", "code": "CBPRT"})
         carrier = self.env["res.partner"].create({"name": "CB line", "ufi_is_carrier": True})
         booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "CB-1",
-                                                  "pod_id": port.id, "container_size": "40"})
+                                                  "pod_id": port.id, "container_size": "40", "cutoff": fields.Datetime.now() + timedelta(days=7)})
         booking.action_confirm()
         with self.assertRaises(UserError):
             booking.action_create_carrier_bill()
@@ -391,7 +393,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         port = self.env["ufi.port"].create({"name": "EZ port", "code": "EZPRT"})
         carrier = self.env["res.partner"].create({"name": "EZ line", "ufi_is_carrier": True})
         booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "EZ-1",
-                                                  "pod_id": port.id, "carrier_cost": 200000})
+                                                  "pod_id": port.id, "carrier_cost": 200000, "cutoff": fields.Datetime.now() + timedelta(days=7)})
         booking.action_confirm()
         self.assertTrue(booking.guide_setup_missing)
         booking.action_guide_setup_accounts()
@@ -455,7 +457,7 @@ class TestUfiUi(AccountTestInvoicingCommon):
         car.action_papers_ready()
         self.assertEqual(car.state, "ready")
         booking = self.env["ufi.booking"].create({"carrier_id": carrier.id, "carrier_reference": "FS-1",
-                                                  "pod_id": port.id, "carrier_cost": 70000, "max_cars": 1})
+                                                  "pod_id": port.id, "carrier_cost": 70000, "max_cars": 1, "cutoff": fields.Datetime.now() + timedelta(days=7)})
         self.assertEqual(booking.state, "open")
         booking.action_guide_record_carrier_bill()  # also sets up the missing WIP accounts
         booking.invalidate_recordset()

@@ -39,7 +39,7 @@ class UfiTrip(models.Model):
         [("train", "Train"), ("shared_van", "Shared van"), ("carrier", "Riding on a carrier"), ("other", "Other")],
         "Outbound travel", help="Auction pickups: how the driver travels to the auction (to confirm).")
     drayage_pattern = fields.Selection(
-        [("round", "One container: collect empty, load cars, take to port"),
+        [("round", "One container: its own truck for each move"),
          ("combined", "Two containers: take a loaded one to port, bring an empty one back")],
         "Kind of drayage", default="round", tracking=True)
     booking_id = fields.Many2one("ufi.booking", "Booking (drayage)", index=True)

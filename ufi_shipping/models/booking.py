@@ -20,7 +20,7 @@ class UfiBooking(models.Model):
     booking_type = fields.Selection([("container", "Container"), ("roro", "RoRo")], default="container",
                                     required=True, tracking=True)
     state = fields.Selection(
-        [("draft", "Draft"), ("open", "Booked, filling"), ("vanning", "Vanning"), ("closed", "Loaded"),
+        [("draft", "Draft"), ("open", "Confirmed"), ("vanning", "Vanning"), ("closed", "Loaded"),
          ("shipped", "Sailed"), ("done", "Closed"), ("cancel", "Cancelled")],
         default="draft", required=True, tracking=True, index=True)
     carrier_id = fields.Many2one("res.partner", "Shipping line", required=True, tracking=True,
@@ -184,7 +184,8 @@ class UfiBooking(models.Model):
                     f"Booking {rec.name} holds at most {rec.max_cars} cars. "
                     "Remove a car or raise the maximum on the booking.")
             customers = rec.customer_line_ids.partner_id
-            for car in rec.vehicle_ids:
+            # a car loaded by Vanning may wait for its price: Invoice and B/L lists its customer (1.14)
+            for car in rec.vehicle_ids.filtered(lambda v: not v.loaded):
                 if car.partner_id not in customers:
                     raise ValidationError(
                         f"Car {car.chassis_number}: add its customer {car.partner_id.name} to the booking first.")

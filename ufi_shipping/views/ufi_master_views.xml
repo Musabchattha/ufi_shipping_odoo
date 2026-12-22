@@ -246,6 +246,7 @@
                     <group>
                         <group string="Role">
                             <field name="ufi_is_carrier"/>
+                            <field name="ufi_is_forwarder"/>
                             <field name="ufi_is_inspection_company"/>
                             <field name="ufi_is_auction_house"/>
                             <field name="ufi_is_transport_vendor"/>
@@ -275,7 +276,7 @@
         <field name="name">Vendors, lines and auction houses</field>
         <field name="res_model">res.partner</field>
         <field name="view_mode">list,form</field>
-        <field name="domain">['|', '|', '|', '|', ('ufi_is_carrier', '=', True), ('ufi_is_inspection_company', '=', True),
+        <field name="domain">['|', '|', '|', '|', '|', ('ufi_is_forwarder', '=', True), ('ufi_is_carrier', '=', True), ('ufi_is_inspection_company', '=', True),
                               ('ufi_is_auction_house', '=', True), ('ufi_is_transport_vendor', '=', True), ('supplier_rank', '>', 0)]</field>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No vendors yet</p>

@@ -27,6 +27,18 @@ See "Six menus (version 1.9)" below for what is in each menu.
 
 UFI Shipping is now **one app** on the Odoo home screen. Open it and the 8 menus (Dashboard, Sales, Vehicles, Pickup & Transport, Yard, Shipping, Billing, Configuration) are in its top bar. Each person still sees only the menus of their role, and the app opens on the first menu they may use.
 
+### Separate processes: Booking, Drayage, Parking, Vanning, Invoice & B/L (version 1.14)
+
+The top bar now has one menu per process. Each process has its own screens, and they hand over to each other automatically.
+
+* **Booking:** a short booking page (route, confirmation, containers). New fields: freight forwarder, whole or shared container, booking window, CY open date, booked by, source country, sailing date. A container booking needs a cut-off before it can be confirmed. The page shows each container's stage (Ready for pickup, On the road, Waiting, Loading, Vanning complete, To port, At port, Sailed). **Record sailing** closes the loading and books unused space. RoRo bookings keep the old step-by-step page.
+* **Drayage:** "bring the empty container" now lives here, not in the booking. The **Trip board** lists empties to collect and sealed containers to take to the port, and suggests pairs for a combined trip (same port, same depot, date between CY open and cut-off, within the pair days set in Settings, 7 by default). One press plans a single or combined trip; a pair can be dismissed.
+* **Parking:** **Yard today** shows the cars and containers in the yard, their position, days, condition and documents, and warns about containers without a position. Each car has an **Inspection and repair** page: list the faults found, send them to repair, finish the repair, re-inspect. The car's history is shown on the same page.
+* **Vanning:** one vanning record per container (VAN-26-0001), opened when the empty container arrives. Scan or press Load for cars going to the same destination (the matching destination comes first), Unload puts a car back in its yard position, and **Seal and finish** needs a container number and a seal. When every container of the booking is sealed (or marked not needed), the loading is closed and WIP is released per car, as before.
+* **Invoice & B/L:** one page per booking with each customer's cars, what is waiting to invoice, prices still missing, and the carrier cost (WIP, moved to cars, unused space). The booking cannot be closed while a price is missing or WIP is left after sailing.
+* **Settings (to confirm with UFI, the current behaviour is kept until then):** show all services as one "Container Service Fee" line on the invoice (off), one car per yard position (off), pair days (7).
+* **Upgrade from 1.13:** existing bookings keep their data. Containers get a vanning record (done, loading or waiting) and sealed dates are filled for closed loadings.
+
 ### Customer portal (version 1.13)
 
 Each customer can sign in (`/my`) on a computer or phone and follow their own cars, shipments, B/Ls and invoices.
@@ -193,8 +205,8 @@ If the carrier bill is confirmed after the container was closed or sailed, its c
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passes 55 automated tests (`ufi_shipping/tests`), which cover:
-numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, and a booking with several containers.
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passes 66 automated tests (`ufi_shipping/tests`), which cover:
+numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, a booking with several containers, and the 1.14 processes (vanning, trip board pairing, sealing closes the booking, inspection faults to repair, yard positions, the money page and the service fee setting).
 
 The same tests run on GitHub after every change (Actions tab).
 

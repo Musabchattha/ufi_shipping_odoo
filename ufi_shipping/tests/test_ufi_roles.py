@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from lxml import etree
 
 from odoo import fields
@@ -60,7 +62,7 @@ class TestUfiRoles(UfiCommon):
         # operations books, loads, closes
         booking = env["ufi.booking"].with_user(self.u_operations).create({
             "carrier_id": self.carrier.id, "carrier_reference": "ROLE-REF", "pod_id": self.port.id, "max_cars": 2,
-            "carrier_cost": 100000, "container_size": "40"})
+            "carrier_cost": 100000, "container_size": "40", "cutoff": fields.Datetime.now() + timedelta(days=7)})
         booking.action_confirm()
         self._read_form(booking, self.u_operations)
         booking.action_guide_empty_arrived()

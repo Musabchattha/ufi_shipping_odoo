@@ -334,7 +334,7 @@ class TestUfiFlow(UfiCommon):
         self.env["ufi.trip"].create({"trip_type": "pickup", "driver_id": self.driver2.id})
         self.assertEqual(self.env["ufi.trip"].with_user(user).search([]), mine)
         with self.assertRaises(AccessError):
-            self.env["ufi.booking"].with_user(user).create({"carrier_id": self.carrier.id, "pod_id": self.port.id})
+            self.env["ufi.booking"].with_user(user).create({"carrier_id": self.carrier.id, "pod_id": self.port.id, "cutoff": fields.Datetime.now() + timedelta(days=7)})
 
     def test_complaint_sla(self):
         cat = self.env.ref("ufi_shipping.complaint_cat_delay")
@@ -796,6 +796,7 @@ class TestUfiFlow(UfiCommon):
             form.carrier_id = self.carrier
             form.pod_id = self.port
             form.carrier_reference = "MAEU-3BOX"
+            form.cutoff = fields.Datetime.now() + timedelta(days=7)
             form.container_count = 3
         booking = form.record
         self.assertEqual((booking.state, len(booking.container_ids), booking.container_count), ("open", 3, 3))
@@ -889,6 +890,7 @@ class TestUfiFlow(UfiCommon):
             form.destination_country_id = kenya
             self.assertEqual(form.pod_id, mombasa)
             form.carrier_reference = "KE-5"
+            form.cutoff = fields.Datetime.now() + timedelta(days=9)
             form.container_count = 5
         booking = form.record
         boxes = booking.container_ids
@@ -915,13 +917,14 @@ class TestUfiFlow(UfiCommon):
         self.assertEqual(counts(), (5, 2, 1, 1, 1, 0))
         line = self.env["ufi.destination.report"].search([("destination_country_id", "=", kenya.id)])
         self.assertEqual(self.env["ufi.booking.container"].search(line.action_open_containers()["domain"]), boxes)
-        self.assertIn("Containers ready for drayage to port", [t["text"] for t in self.env["ufi.home"]._todo()])
+        self.assertIn("Sealed containers to take to the port", [t["text"] for t in self.env["ufi.home"]._todo()])
         # Uganda has no port: it keeps its own country although the ship goes to Mombasa
         with Form(self.env["ufi.booking"]) as form:
             form.carrier_id = self.carrier
             form.pod_id = mombasa
             form.destination_country_id = uganda
             form.carrier_reference = "UG-1"
+            form.cutoff = fields.Datetime.now() + timedelta(days=9)
         self.assertEqual((form.record.destination_country_id, form.record.pod_id), (uganda, mombasa))
         self.assertEqual(counts(uganda), (1, 1, 0, 0, 0, 0))
         self.assertEqual(counts()[0], 5)

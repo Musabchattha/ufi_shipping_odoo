@@ -7,11 +7,12 @@ from odoo import api, fields, models
 # Look of each area card, keyed by the menu's xml id.
 AREAS = {
     "menu_ufi_mytrips": ("fa-truck", "orange", "Your trips and the cars or containers to move"),
-    "menu_ufi_sales": ("fa-handshake-o", "purple", "What we sell: customers, services, rates, invoices and payments"),
-    "menu_ufi_purchases": ("fa-shopping-cart", "orange",
-                           "What we buy: container bookings, transport, inspections, repairs and vendor bills"),
-    "menu_ufi_containers": ("fa-cube", "blue", "Where every container is: at port, in yard, loaded, sailed"),
-    "menu_ufi_parking": ("fa-car", "green", "Gate, parking, and every car in its journey"),
+    "menu_ufi_proc_booking": ("fa-book", "blue", "Reserve containers with the shipping line: route, dates, cut-off"),
+    "menu_ufi_proc_drayage": ("fa-truck", "orange", "Trip board: empties to collect, loaded containers to deliver"),
+    "menu_ufi_proc_parking": ("fa-car", "green", "Cars and containers in the yard, inspections and repairs"),
+    "menu_ufi_proc_vanning": ("fa-cube", "purple", "Load parked cars into a container and seal it"),
+    "menu_ufi_proc_money": ("fa-file-text-o", "teal", "Carrier bill and WIP, customer invoices, B/Ls, vendor bills"),
+    "menu_ufi_contacts": ("fa-address-book", "grey", "Customers, shipping lines, forwarders, vendors, complaints"),
     "menu_ufi_reports": ("fa-line-chart", "teal", "Today's numbers, profit, late money and month-end"),
     "menu_ufi_settings": ("fa-cogs", "grey", "Accounts, ports, yards, fleet and lists"),
 }
@@ -35,6 +36,9 @@ COUNTS = {
                                               ("free_places", ">", 0)]),
     "menu_ufi_shipping_roro": ("ufi.booking", [("booking_type", "=", "roro"), ("state", "not in", ("done", "cancel"))]),
     "menu_ufi_billing_charges": ("ufi.charge", [("state", "=", "to_invoice")]),
+    "menu_ufi_vanning": ("ufi.vanning", [("state", "in", ("waiting", "loading"))]),
+    "menu_ufi_yard_containers": ("ufi.booking.container", [("empty_in_date", "!=", False), ("returned_date", "=", False),
+                                                          ("booking_id.state", "not in", ("cancel", "done", "shipped"))]),
     "menu_ufi_billing_recycle": ("ufi.vehicle", [("recycle_refund_state", "in", ("to_claim", "claimed"))]),
 }
 
@@ -42,6 +46,7 @@ COUNTS = {
 COUNT_HINT = {
     "ufi.vehicle": "cars", "ufi.complaint": "open", "ufi.trip": "open", "ufi.yard.stay": "cars",
     "ufi.inspection": "pending", "ufi.repair": "open", "ufi.booking": "open", "ufi.booking.container": "in Japan", "ufi.charge": "waiting",
+    "ufi.vanning": "to load",
 }
 
 
@@ -74,8 +79,17 @@ STARTS = [
      "Enter the inspection result. If it fails, the app guides you to repair and re-inspection.", "fa-search",
      _new("ufi.inspection", "New inspection")),
     (("operations",), "ufi.booking", "Book a container",
-     "Reserve space with a shipping line, then add cars until the cut-off.", "fa-cube",
+     "Reserve containers with a shipping line. Trucks and loading follow in Drayage and Vanning.", "fa-book",
      _new("ufi.booking", "New booking")),
+    (("operations",), "ufi.trip", "Open the trip board",
+     "Empties to collect and sealed containers to deliver, with combined trips suggested.", "fa-truck",
+     "ufi_shipping.action_ufi_drayage_board"),
+    (("yard",), "ufi.yard.stay", "See the yard today",
+     "Cars and containers in the yard, their positions, inspections and repairs.", "fa-map-marker",
+     "ufi_shipping.action_ufi_yard_board"),
+    (("operations", "yard"), "ufi.vanning", "Load a container",
+     "Containers in the yard waiting for cars. Load, then seal.", "fa-cube",
+     "ufi_shipping.action_ufi_vanning"),
     (("accounts",), "ufi.charge.invoice.wizard", "Invoice a customer",
      "Turn the lines waiting to be invoiced into one invoice.", "fa-file-text-o",
      "ufi_shipping.action_ufi_charge_invoice_wizard"),
@@ -96,7 +110,7 @@ STEPS = [
     (("pickup",), "Pick up", "Transport", "Driver brings the car from the auction"),
     (("in_yard",), "Yard", "Yard", "Gate check-in, parking, inspection, repair"),
     (("ready",), "Ready", "Yard", "Papers ready, waiting for a container"),
-    (("vanned",), "Vanning", "Shipping", "Add cars to a booking, scan them in, close"),
+    (("vanned",), "Vanning", "Vanning", "Load parked cars into the container, seal it"),
     (("customs", "bl"), "Customs & B/L", "Shipping", "Export cancellation and bill of lading"),
     (("payment",), "Invoice & payment", "Accounts", "Invoice the booking, release each customer's B/L when paid"),
     (("transit",), "On the way", "Shipping", "Track the ETA, close on arrival"),
@@ -141,20 +155,26 @@ class UfiHome(models.AbstractModel):
             "Record the inspection result", "fa-search")
         add(("yard", "operations"), "ufi.inspection", [("result", "=", "failed"), ("reinspection_ids", "=", False)],
             "Failed inspections to follow up", "Send to repair, then book the re-inspection", "fa-wrench")
-        add(("operations",), "ufi.vehicle", [("state", "in", ("in_yard", "ready")), ("booking_id", "=", False),
-                            ("export_papers_ready", "=", True)], "Cars ready, no container yet",
-            "Add them to a booking", "fa-cube")
+        add(("operations",), "ufi.booking.container", [("process_stage", "=", "pickup")],
+            "Empty containers to collect", "Plan the truck on the Drayage trip board", "fa-truck",
+            env["ir.actions.server"]._for_xml_id("ufi_shipping.action_ufi_drayage_board"))
+        add(("yard", "operations"), "ufi.booking.container", [("empty_in_date", "!=", False), ("returned_date", "=", False),
+                                                            ("yard_position", "=", False),
+                                                            ("booking_id.state", "not in", ("cancel", "done", "shipped"))],
+            "Containers without a yard position", "Type where each container stands", "fa-map-marker",
+            env["ir.actions.act_window"]._for_xml_id("ufi_shipping.action_ufi_containers_in_yard"))
+        add(("operations", "yard"), "ufi.vanning", [("state", "in", ("waiting", "loading"))], "Containers to load",
+            "Open the vanning, load parked cars and seal", "fa-cube",
+            env["ir.actions.act_window"]._for_xml_id("ufi_shipping.action_ufi_vanning"))
         add(("operations",), "ufi.booking", [("state", "in", ("open", "vanning")), ("cutoff", "!=", False),
                             ("cutoff", "<=", now + timedelta(days=warn))], "Containers closing soon",
-            "Scan the cars and close the container before the cut-off", "fa-clock-o")
+            "Load and seal in Vanning before the cut-off, or record the sailing with unused space", "fa-clock-o")
         add(("operations",), "ufi.booking", [("state", "in", ("open", "vanning", "closed")), ("hybrid_papers_sent", "=", False),
                             ("vehicle_ids.fuel_type", "in", ("hybrid", "electric"))], "Hybrid cars: declaration to send",
             "The shipping line needs an extra paper for hybrid and electric cars", "fa-bolt")
-        add(("operations",), "ufi.booking.container", [("stage", "=", "ready")], "Containers ready for drayage to port",
-            "Plan the truck that takes them to the port", "fa-truck",
-            _list(
-                "Containers ready for drayage to port", "ufi.booking.container", [("stage", "=", "ready")],
-                ("list", "kanban")))
+        add(("operations",), "ufi.booking.container", [("process_stage", "=", "sealed")],
+            "Sealed containers to take to the port", "Plan the truck on the Drayage trip board", "fa-truck",
+            env["ir.actions.server"]._for_xml_id("ufi_shipping.action_ufi_drayage_board"))
         add(("operations",), "ufi.booking", [("state", "in", ("closed", "shipped")), ("bl_issued", "=", False)], "Master B/L to record",
             "Type the shipping line's B/L number: each customer's own B/L is then made", "fa-file-text-o")
         add(("accounts",), "ufi.charge", [("state", "=", "to_invoice")], "Lines waiting to be invoiced",
