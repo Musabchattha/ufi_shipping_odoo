@@ -302,3 +302,40 @@ class TestUfiProcesses(UfiCommon):
         trip2.action_plan()
         trip2.action_record_pickup()
         self.assertEqual(trip2.state, "picked_up")
+
+    def test_pickup_correction_and_closed_containers(self):
+        vendor = self.env["res.partner"].create({"name": "Haulier 2", "ufi_is_transport_vendor": True})
+        first = self._booking(carrier_reference="FIX-1")
+        good = _iso("MSCU", "600300")
+        first.container_ids.container_number = good
+        booking = self._booking(carrier_reference="FIX-2")
+        box = booking.container_ids
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "drayage", "booking_id": booking.id, "operator": "vendor", "vendor_id": vendor.id,
+            "leg_ids": [fields.Command.create({"leg_type": "1_empty", "container_id": box.id})]})
+        trip.action_plan()
+        wizard = self.env["ufi.trip.pickup"].browse(trip.action_record_pickup()["res_id"])
+        wizard.line_ids.write({"container_number": good, "accept": True})
+        with self.assertRaises(UserError):
+            wizard.action_confirm()  # already on FIX-1: "Number is right" does not override that
+        typo = _iso("TGHU", "800400")
+        wizard.line_ids.container_number = typo
+        wizard.action_confirm()
+        # correct the typo: recorded in the booking history
+        right = _iso("TGHU", "800401")
+        fix = self.env["ufi.container.renumber"].with_context(
+            **box.action_open_renumber()["context"]).create({"new_number": right, "reason": "typed wrong"})
+        fix.action_confirm()
+        self.assertEqual(box.container_number, right)
+        self.assertEqual(trip.leg_ids.container_number, right)
+        self.assertIn("typed wrong", booking.message_ids[0].body)
+        fix2 = self.env["ufi.container.renumber"].create(
+            {"booking_id": booking.id, "container_id": box.id, "new_number": good, "reason": "x"})
+        with self.assertRaises(UserError):
+            fix2.action_confirm()  # number of another live booking
+        # a sailed booking's container gets no new truck move
+        booking.state = "shipped"
+        with self.assertRaises(UserError):
+            self.env["ufi.trip"].create({
+                "trip_type": "drayage", "booking_id": booking.id, "operator": "vendor", "vendor_id": vendor.id,
+                "leg_ids": [fields.Command.create({"leg_type": "2_loaded", "container_id": box.id})]})

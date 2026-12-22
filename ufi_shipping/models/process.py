@@ -186,6 +186,13 @@ class UfiBookingProcess(models.Model):
                 rec.action_sail()
         return True
 
+    def action_open_renumber(self):
+        self.ensure_one()
+        return {"type": "ir.actions.act_window", "res_model": "ufi.container.renumber", "view_mode": "form",
+                "target": "new", "name": "Correct a container number",
+                "context": {"default_booking_id": self.id,
+                            "default_container_id": self.container_ids.filtered("container_number")[:1].id}}
+
     def action_open_vanning(self):
         self.ensure_one()
         return {"type": "ir.actions.act_window", "name": f"Vanning {self.name}", "res_model": "ufi.vanning",
@@ -426,6 +433,12 @@ class UfiContainerProcess(models.Model):
         return {"type": "ir.actions.act_window", "res_model": "ufi.trip", "res_id": trip.id, "view_mode": "form",
                 "views": [[False, "form"]], "name": "Drayage trip"}
 
+    def action_open_renumber(self):
+        self.ensure_one()
+        return {"type": "ir.actions.act_window", "res_model": "ufi.container.renumber", "view_mode": "form",
+                "target": "new", "name": "Correct a container number",
+                "context": {"default_booking_id": self.booking_id.id, "default_container_id": self.id}}
+
     def action_open_vanning(self):
         self.ensure_one()
         vanning = self.vanning_id
@@ -458,6 +471,14 @@ class UfiTripProcess(models.Model):
             else:
                 rec.drayage_kind = "One container, both moves"
 
+    def action_plan(self):
+        self.leg_ids._check_container_open()
+        return super().action_plan()
+
+    def action_picked_up(self):
+        self.leg_ids._check_container_open()
+        return super().action_picked_up()
+
     def _pickup_legs(self):
         """Empty containers this trip collects and whose number is not known yet."""
         self.ensure_one()
@@ -468,6 +489,7 @@ class UfiTripProcess(models.Model):
         """Picked up. On a drayage trip that collects empty containers, the container numbers are only known now:
         ask for one number per container, then record the pickup."""
         self.ensure_one()
+        self.leg_ids._check_container_open()
         legs = self._pickup_legs() if self.trip_type == "drayage" else self.env["ufi.trip.leg"]
         if not legs:
             return self.action_picked_up()
@@ -484,6 +506,36 @@ class UfiTripProcess(models.Model):
 
 class UfiTripLegProcess(models.Model):
     _inherit = "ufi.trip.leg"
+
+    def _container_closed_reason(self, at_create=False):
+        """Why this move can no longer happen, or ''. A container back at the port, sailed or on a closed booking
+        belongs to the B/L stage and gets no new truck move."""
+        self.ensure_one()
+        box, booking = self.sudo().container_id, self.sudo().booking_id
+        if self.state == "done" or not booking:
+            return ""
+        label = box.name or booking.display_name
+        if booking.state in ("shipped", "done", "cancel"):
+            what = dict(booking._fields["state"].selection)[booking.state].lower()
+            return f"{label}: booking {booking.display_name} is {what}, so the container gets no more truck moves."
+        if at_create:
+            return ""
+        if box and box.returned_date:
+            return f"{label} is already back at the port (since {box.returned_date:%d %b})."
+        if box and self.leg_type == "1_empty" and box.empty_in_date:
+            return f"{label} is already in the yard, so it cannot be collected empty again."
+        return ""
+
+    def _check_container_open(self, at_create=False):
+        reasons = [r for r in (leg._container_closed_reason(at_create) for leg in self) if r]
+        if reasons:
+            raise UserError("\n".join(reasons))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        legs = super().create(vals_list)
+        legs._check_container_open(at_create=True)
+        return legs
 
     def write(self, vals):
         """A number typed on a container move reaches the booking's container (and Vanning) at once."""

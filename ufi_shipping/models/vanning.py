@@ -142,6 +142,10 @@ class UfiVanning(models.Model):
         note = f" Warning: {', '.join(problems)}." if problems else ""
         self.message_post(body=f"Loaded {car.chassis_number} ({car.partner_id.name}).{note}")
 
+    def action_open_renumber(self):
+        self.ensure_one()
+        return self.container_id.action_open_renumber()
+
     def action_scan(self):
         self.ensure_one()
         chassis = (self.scan_chassis or "").strip()

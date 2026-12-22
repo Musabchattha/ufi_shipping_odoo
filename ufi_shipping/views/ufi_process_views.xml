@@ -101,8 +101,14 @@
                     <div class="o_ufi_pbox" invisible="state == 'draft' and not container_ids">
                         <div class="o_ufi_pbox_title">Containers (<field name="container_count" readonly="1" class="oe_inline"/> booked)</div>
                         <field name="container_ids" invisible="1"/>
+                        <field name="container_number" invisible="1"/>
                         <field name="process_containers_html" nolabel="1" readonly="1"/>
-                        <div class="small text-muted mt-2">Booking only shows these lines. Numbers and stages come from Drayage, Parking and Vanning.</div>
+                        <div class="d-flex align-items-center gap-3 mt-2">
+                            <div class="small text-muted">Booking only shows these lines. Numbers and stages come from Drayage, Parking and Vanning.</div>
+                            <button name="action_open_renumber" type="object" string="Correct a container number" icon="fa-pencil"
+                                    class="btn-link ms-auto p-0" invisible="not container_number"
+                                    groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                        </div>
                     </div>
                     <notebook>
                         <page string="Cars" name="cars" invisible="not vehicle_ids">
@@ -389,7 +395,12 @@
                         <group>
                             <group>
                                 <field name="container_id" readonly="1"/>
-                                <field name="container_number" readonly="state in ('done', 'cancel')" placeholder="Normally entered by Drayage at pickup"/>
+                                <label for="container_number"/>
+                                <div class="o_row">
+                                    <field name="container_number" readonly="state in ('done', 'cancel') or container_number" placeholder="Normally entered by Drayage at pickup"/>
+                                    <button name="action_open_renumber" type="object" string="Correct" icon="fa-pencil" class="btn-link p-0"
+                                            invisible="not container_number" groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
+                                </div>
                                 <field name="yard_position"/>
                             </group>
                             <group>
@@ -592,6 +603,9 @@
                 <field name="yard_state" string="State" widget="badge" decoration-success="yard_state == 'loaded'" decoration-info="yard_state == 'loading'"/>
                 <field name="number_problem" string="Number check" decoration-danger="number_problem"/>
                 <button name="action_open_vanning" type="object" string="Vanning" icon="fa-cube"/>
+                <field name="container_number" column_invisible="1"/>
+                <button name="action_open_renumber" type="object" string="Correct number" icon="fa-pencil" invisible="not container_number"
+                        groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_admin"/>
             </list>
         </field>
     </record>
@@ -803,6 +817,36 @@
                 </field>
                 <footer>
                     <button name="action_confirm" type="object" string="Record pickup" class="btn-primary"/>
+                    <button special="cancel" string="Cancel" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="ufi_container_renumber_view_form" model="ir.ui.view">
+        <field name="name">ufi.container.renumber.form</field>
+        <field name="model">ufi.container.renumber</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="twin_label" invisible="1"/>
+                <group>
+                    <field name="booking_id" invisible="1"/>
+                    <field name="container_id" options="{'no_create': True, 'no_open': True}"/>
+                    <field name="old_number"/>
+                    <field name="new_number" placeholder="e.g. MSCU1234565"/>
+                    <field name="problem" decoration-success="problem == 'Format is correct'"
+                           decoration-danger="problem and problem != 'Format is correct'"/>
+                    <field name="accept" widget="boolean_toggle" invisible="not problem or problem == 'Format is correct' or twin_label"/>
+                    <field name="reason"/>
+                </group>
+                <div class="alert alert-warning" role="alert" invisible="not bl_names">
+                    <i class="fa fa-exclamation-triangle me-1" title="B/L"/>B/L <field name="bl_names" class="oe_inline"/> was received
+                    with the old number. Changing it here does not change the B/L: ask the shipping line for a corrected B/L.
+                    <div class="mt-2"><field name="bl_confirm" widget="boolean_toggle" class="oe_inline"/> The shipping line will correct the B/L</div>
+                </div>
+                <div class="text-muted small">The change and the reason are written in the booking's history.</div>
+                <footer>
+                    <button name="action_confirm" type="object" string="Save the correct number" class="btn-primary"/>
                     <button special="cancel" string="Cancel" class="btn-secondary"/>
                 </footer>
             </form>
