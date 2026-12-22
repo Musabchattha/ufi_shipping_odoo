@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_bl_view_list" model="ir.ui.view">
+        <field name="name">ufi.bl.list</field>
+        <field name="model">ufi.bl</field>
+        <field name="arch" type="xml">
+            <list decoration-muted="state == 'cancel'">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="name"/>
+                <field name="carrier_id"/>
+                <field name="vessel_id" optional="show"/>
+                <field name="pod_id"/>
+                <field name="consignee_id" optional="hide"/>
+                <field name="house_summary" optional="show"/>
+                <field name="container_count" string="Boxes" optional="hide"/>
+                <field name="container_list" optional="show"/>
+                <field name="car_count"/>
+                <field name="amount_due" optional="show"/>
+                <field name="issue_date" optional="hide"/>
+                <field name="state" widget="badge" decoration-info="state == 'draft'" decoration-warning="state == 'issued'"
+                       decoration-success="state == 'released'"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="ufi_bl_view_search" model="ir.ui.view">
+        <field name="name">ufi.bl.search</field>
+        <field name="model">ufi.bl</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="container_ids" string="Container"/>
+                <field name="booking_ids" string="Booking"/>
+                <field name="consignee_id"/>
+                <field name="carrier_id"/>
+                <filter name="held" string="Held (not released)" domain="[('state', '=', 'issued')]"/>
+                <filter name="draft" string="Draft" domain="[('state', '=', 'draft')]"/>
+                <filter name="released" string="Released" domain="[('state', '=', 'released')]"/>
+                <filter name="active_bl" string="Not cancelled" domain="[('state', '!=', 'cancel')]"/>
+                <group>
+                    <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
+                    <filter name="group_carrier" string="Shipping line" context="{'group_by': 'carrier_id'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="ufi_bl_view_form" model="ir.ui.view">
+        <field name="name">ufi.bl.form</field>
+        <field name="model">ufi.bl</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="currency_id" invisible="1"/>
+                <header>
+                    <button name="action_issue" type="object" string="Master B/L received" class="btn-primary" icon="fa-file-o" invisible="state != 'draft'"/>
+                    <button name="action_make_house" type="object" string="Make customer B/Ls" icon="fa-files-o"
+                            invisible="state == 'cancel' or not missing_car_count"/>
+                    <button name="action_release" type="object" string="Release paid B/Ls" class="btn-primary" icon="fa-unlock" invisible="state != 'issued'"/>
+                    <button name="action_draft" type="object" string="Back to draft" invisible="state != 'issued'"/>
+                    <button name="action_cancel" type="object" string="Cancel" invisible="state not in ('draft', 'issued')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,issued,released"/>
+                </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_cars" type="object" class="oe_stat_button" icon="fa-car">
+                            <field name="car_count" widget="statinfo" string="Cars"/>
+                        </button>
+                        <button name="action_open_invoices" type="object" class="oe_stat_button" icon="fa-pencil-square-o"
+                                groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <div class="o_stat_info">
+                                <span class="o_stat_value"><field name="amount_due" widget="monetary"/></span>
+                                <span class="o_stat_text">Still to pay</span>
+                            </div>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Received" bg_color="text-bg-info" invisible="state != 'issued'"/>
+                    <widget name="web_ribbon" title="Released" bg_color="text-bg-success" invisible="state != 'released'"/>
+                    <field name="missing_car_count" invisible="1"/>
+                    <div class="oe_title">
+                        <label for="name" string="Master B/L number (from the shipping line)"/>
+                        <h1><field name="name" placeholder="e.g. BHLKHI2611042" readonly="state not in ('draft',)"/></h1>
+                        <div class="text-muted"><field name="container_count" class="oe_inline"/> container(s): <field name="container_list" class="oe_inline"/></div>
+                        <div class="text-muted" invisible="not house_summary">Customer B/Ls released: <field name="house_summary" class="oe_inline"/></div>
+                    </div>
+                    <group>
+                        <group string="Voyage">
+                            <field name="carrier_id"/>
+                            <field name="vessel_id"/>
+                            <field name="voyage"/>
+                            <field name="pol_id"/>
+                            <field name="pod_id"/>
+                        </group>
+                        <group string="Parties">
+                            <field name="shipper"/>
+                            <field name="consignee_id"/>
+                            <field name="notify_party"/>
+                            <field name="issue_date"/>
+                            <field name="release_date" invisible="not release_date"/>
+                            <field name="released_early_by" invisible="not released_early_by"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Customer B/Ls" name="houses">
+                            <p class="text-muted">Each customer gets a B/L for their own cars only. It is held until that
+                                customer pays. Click a line to check the shipper and consignee.</p>
+                            <field name="house_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="partner_id"/>
+                                    <field name="car_count" string="Cars"/>
+                                    <field name="currency_id" column_invisible="1"/>
+                                    <field name="amount_due"/>
+                                    <field name="paid"/>
+                                    <field name="state" widget="badge" decoration-info="state == 'draft'"
+                                           decoration-warning="state == 'issued'" decoration-success="state == 'released'"/>
+                                    <button name="action_release" type="object" string="Release" icon="fa-unlock"
+                                            invisible="state != 'issued' or not paid"/>
+                                    <button name="action_release_early" type="object" string="Release early" icon="fa-unlock"
+                                            invisible="state != 'issued' or paid"
+                                            groups="ufi_shipping.group_ufi_operator,ufi_shipping.group_ufi_admin"
+                                            confirm="This customer has not paid everything. Release the B/L anyway? It is recorded in your name."/>
+                                    <button name="action_print" type="object" string="Print" icon="fa-print"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Containers on this master B/L" name="containers">
+                            <p class="text-muted">Add every container this B/L covers, also from different bookings
+                                (same shipping line and destination). Each container keeps its booking, cars and cost.</p>
+                            <field name="container_ids" readonly="state not in ('draft',)" options="{'no_create': True}">
+                                <list>
+                                    <field name="booking_id"/>
+                                    <field name="container_number"/>
+                                    <field name="seal_number"/>
+                                    <field name="container_size"/>
+                                    <field name="loaded_count" string="Cars loaded"/>
+                                    <field name="state" widget="badge" string="Booking status"/>
+                                </list>
+                            </field>
+                            <div class="text-muted mt-3">RoRo (no container): add the RoRo booking here.</div>
+                            <field name="roro_booking_ids" readonly="state not in ('draft',)" options="{'no_create': True}">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="vessel_id"/>
+                                    <field name="loaded_count" string="Cars loaded"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Cars" name="cars">
+                            <field name="vehicle_ids" readonly="1">
+                                <list>
+                                    <field name="chassis_number"/>
+                                    <field name="partner_id"/>
+                                    <field name="house_bl_id"/>
+                                    <field name="make_id"/>
+                                    <field name="model_id"/>
+                                    <field name="booking_id" string="Booking"/>
+                                    <field name="container_number"/>
+                                    <field name="state" widget="badge"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Payment" name="payment" groups="ufi_shipping.group_ufi_accounts,ufi_shipping.group_ufi_management">
+                            <group>
+                                <field name="to_invoice_amount"/>
+                                <field name="amount_due"/>
+                            </group>
+                            <field name="invoice_ids" readonly="1">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="partner_id"/>
+                                    <field name="invoice_date"/>
+                                    <field name="amount_total" sum="Total"/>
+                                    <field name="amount_residual" sum="Due"/>
+                                    <field name="payment_state" widget="badge"/>
+                                    <field name="state" column_invisible="1"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_ufi_bl" model="ir.actions.act_window">
+        <field name="name">Master B/Ls</field>
+        <field name="res_model">ufi.bl</field>
+        <field name="view_mode">list,form</field>
+        <field name="context">{'search_default_active_bl': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No master B/L yet</p>
+            <p>The shipping line gives you this B/L. It can cover several containers. Press New, type its number and
+                add its containers, or type the number in step 5 of the booking.</p>
+        </field>
+    </record>
+</odoo>

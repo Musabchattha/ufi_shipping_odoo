@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ufi_car_paste_form" model="ir.ui.view">
+        <field name="name">ufi.car.paste.form</field>
+        <field name="model">ufi.car.paste</field>
+        <field name="arch" type="xml">
+            <form>
+                <field name="booking_id" invisible="1"/>
+                <field name="currency_id" invisible="1"/>
+                <field name="problem_count" invisible="1"/>
+                <header>
+                    <field name="step" widget="statusbar"/>
+                </header>
+                <div invisible="step != 'paste'">
+                    <p invisible="booking_id">Copy the rows from the customer's Excel list, <b>with the heading row</b>, or a message from
+                        WhatsApp, and paste it here. Nothing is saved until you have checked it.</p>
+                    <p invisible="not booking_id">Paste the yard's message with the container number and the chassis numbers. The cars go into
+                        their containers and are marked as loaded. Nothing is saved until you have checked it.</p>
+                    <field name="text" nolabel="1" class="font-monospace o_ufi_paste"
+                           placeholder="Container Number: UFIU1234560&#10;Total Vehicle Loaded 2&#10;Harrier Chassis: ACU30-0000001&#10;Alphard Chassis: ANH20-0000002"/>
+                </div>
+                <div invisible="step != 'check'">
+                    <div class="alert alert-warning" role="alert" invisible="not warning"><field name="warning" readonly="1" nolabel="1"/></div>
+                    <div class="mb-2"><b><field name="summary" class="oe_inline"/></b></div>
+                    <group>
+                        <group>
+                            <field name="partner_id" placeholder="For cars with no customer in the list"/>
+                            <field name="port_id" placeholder="For cars with no port" invisible="booking_id"/>
+                        </group>
+                        <group>
+                            <field name="yard_id"/>
+                            <field name="freight_price" invisible="not booking_id or not new_customer_names" required="booking_id and new_customer_names"/>
+                            <field name="new_customer_names" string="New on this booking" invisible="not booking_id or not new_customer_names"/>
+                        </group>
+                    </group>
+                    <field name="line_ids" nolabel="1">
+                        <list editable="bottom" create="0" delete="0" limit="200" decoration-muted="skip" decoration-danger="status == 'problem' and not skip">
+                            <field name="vehicle_id" column_invisible="1"/>
+                            <field name="status" widget="badge" decoration-success="status == 'new'" decoration-info="status == 'known'" decoration-danger="status == 'problem'"/>
+                            <field name="chassis_number" readonly="1" force_save="1" class="fw-bold" width="140px"/>
+                            <field name="car_name" readonly="1" force_save="1" string="In the list" optional="hide"/>
+                            <field name="model_id"/>
+                            <field name="partner_id" readonly="vehicle_id" force_save="1"/>
+                            <field name="consignee_name" optional="show"/>
+                            <field name="container_number" column_invisible="not parent.booking_id" readonly="1" force_save="1"/>
+                            <field name="seal_number" column_invisible="1"/>
+                            <field name="year" optional="hide" options="{'enable_formatting': false}"/>
+                            <field name="arrival_date" column_invisible="parent.booking_id" optional="show"/>
+                            <field name="destination" column_invisible="1"/>
+                            <field name="port_id" column_invisible="parent.booking_id" optional="show"/>
+                            <field name="in_yard" string="In yard" width="75px" column_invisible="parent.booking_id" optional="show"/>
+                            <field name="papers" string="Papers" width="75px" optional="show"/>
+                            <field name="inspection_needed" string="Inspect" width="75px" column_invisible="parent.booking_id" optional="show"/>
+                            <field name="fuel_type" optional="show"/>
+                            <field name="note" readonly="1"/>
+                            <field name="skip" string="Skip" widget="boolean_toggle"/>
+                        </list>
+                    </field>
+                </div>
+                <footer>
+                    <button name="action_read" type="object" string="Read the list" class="btn-primary" invisible="step != 'paste'"/>
+                    <button name="action_save" type="object" string="Save the cars" class="btn-primary" invisible="step != 'check' or booking_id"/>
+                    <button name="action_save" type="object" string="Load these cars" class="btn-primary" invisible="step != 'check' or not booking_id"/>
+                    <button name="action_back" type="object" string="Back to the text" invisible="step != 'check'"/>
+                    <button special="cancel" string="Cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+    <record id="action_ufi_car_paste" model="ir.actions.act_window">
+        <field name="name">Paste a list of cars</field>
+        <field name="res_model">ufi.car.paste</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+        <field name="context">{'dialog_size': 'extra-large'}</field>
+    </record>
+</odoo>

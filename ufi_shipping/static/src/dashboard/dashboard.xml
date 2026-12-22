@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="ufi_shipping.Dashboard">
+        <div class="o_action o_ufi_dashboard h-100 overflow-auto">
+            <div class="container-fluid py-3 px-4">
+                <div class="d-flex align-items-center justify-content-between mb-3">
+                    <div>
+                        <div class="small text-primary">Dashboard / Overview</div>
+                        <h2 class="mb-0">Operations dashboard</h2>
+                        <div class="text-muted small" t-if="state.data"><t t-esc="state.data.company"/> · <t t-esc="state.data.today"/></div>
+                    </div>
+                    <button class="btn btn-secondary" t-on-click="() => this.load()" title="Refresh">
+                        <i class="fa fa-refresh" t-att-class="{'fa-spin': state.loading}"/> Refresh
+                    </button>
+                </div>
+
+                <t t-if="state.data">
+                    <!-- KPI tiles -->
+                    <div class="o_ufi_tiles mb-4">
+                        <button t-foreach="state.data.tiles" t-as="tile" t-key="tile.key"
+                                t-att-class="'o_ufi_tile o_ufi_tone_' + tile.tone"
+                                t-on-click="() => this.open(tile.action)">
+                            <span class="o_ufi_tile_icon"><i t-att-class="'fa ' + tile.icon"/></span>
+                            <span class="o_ufi_tile_body">
+                                <span class="o_ufi_tile_value" t-esc="tileValue(tile)"/>
+                                <span class="o_ufi_tile_label" t-esc="tile.label"/>
+                                <span class="o_ufi_tile_sub" t-esc="tile.sub"/>
+                            </span>
+                        </button>
+                    </div>
+
+                    <div class="row g-3">
+                        <!-- Needs attention -->
+                        <div class="col-lg-5" t-if="state.data.attention">
+                            <div class="o_ufi_card h-100">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-bell-o me-2"/>Needs attention</h5>
+                                </div>
+                                <div t-if="!state.data.attention.length" class="text-muted p-3"><i class="fa fa-check-circle text-success me-1"/>Nothing urgent today.</div>
+                                <ul class="list-unstyled mb-0" t-else="">
+                                    <li t-foreach="state.data.attention" t-as="item" t-key="item_index"
+                                        class="o_ufi_attention cursor-pointer" t-on-click="() => this.open(item.action)">
+                                        <span t-att-class="'o_ufi_tag o_ufi_tone_' + item.tone" t-esc="item.tag"/>
+                                        <span class="flex-grow-1" t-esc="item.text"/>
+                                        <i class="fa fa-angle-right text-muted"/>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+                        <!-- Bookings closing soon -->
+                        <div class="col-lg-7" t-if="state.data.bookings">
+                            <div class="o_ufi_card h-100">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-cube me-2"/>Open containers by cut-off</h5>
+                                    <span class="text-muted small">Free places to fill before the cut-off</span>
+                                </div>
+                                <div t-if="!state.data.bookings.length" class="text-muted p-3">No open container bookings.</div>
+                                <table class="table table-sm table-hover align-middle mb-0" t-else="">
+                                    <thead><tr class="small text-muted">
+                                        <th>Booking</th><th>Destination</th><th class="w-25">Space</th><th class="text-end">Cut-off</th>
+                                    </tr></thead>
+                                    <tbody>
+                                        <tr t-foreach="state.data.bookings" t-as="b" t-key="b.id" class="cursor-pointer"
+                                            t-on-click="() => this.openRecord('ufi.booking', b.id)">
+                                            <td><b t-esc="b.name"/><div class="small text-muted" t-esc="b.carrier"/></td>
+                                            <td t-esc="b.port"/>
+                                            <td>
+                                                <div class="d-flex justify-content-between small">
+                                                    <span><t t-esc="b.cars"/> / <t t-esc="b.max"/> cars</span>
+                                                    <span class="text-success" t-if="b.max - b.cars &gt; 0"><t t-esc="b.max - b.cars"/> free</span>
+                                                </div>
+                                                <div class="progress o_ufi_bar"><div t-att-class="'progress-bar ' + fillClass(b)" t-att-style="'width:' + b.percent + '%'"/></div>
+                                            </td>
+                                            <td class="text-end">
+                                                <div class="small" t-esc="b.cutoff"/>
+                                                <span t-att-class="'badge ' + cutoffClass(b)" t-esc="cutoffLabel(b)"/>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <!-- Car journey pipeline -->
+                        <div class="col-12" t-if="state.data.journey">
+                            <div class="o_ufi_card">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-road me-2"/>Car journey</h5>
+                                    <span class="text-muted small">Cars in each stage (closed cars not shown). Click a stage to open it.</span>
+                                </div>
+                                <div class="o_ufi_pipeline">
+                                    <button t-foreach="state.data.journey" t-as="stage" t-key="stage.state"
+                                            class="o_ufi_stage" t-on-click="() => this.open(stage.action)">
+                                        <span class="o_ufi_stage_count" t-esc="stage.count"/>
+                                        <span class="o_ufi_stage_bar"><span t-att-style="'height:' + pct(stage.count, journeyMax) + '%'"/></span>
+                                        <span class="o_ufi_stage_label" t-esc="stage.label"/>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Today's trips -->
+                        <div class="col-lg-7" t-if="state.data.trips">
+                            <div class="o_ufi_card h-100">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-truck me-2"/>Trips today</h5>
+                                </div>
+                                <div t-if="!state.data.trips.length" class="text-muted p-3">No trips planned today.</div>
+                                <ul class="list-unstyled mb-0" t-else="">
+                                    <li t-foreach="state.data.trips" t-as="t" t-key="t.id"
+                                        class="o_ufi_trip cursor-pointer" t-on-click="() => this.openRecord('ufi.trip', t.id)">
+                                        <span t-att-class="'o_ufi_trip_type o_ufi_trip_' + t.type"/>
+                                        <span class="fw-bold me-2" t-esc="t.time"/>
+                                        <span class="flex-grow-1 text-truncate">
+                                            <b t-esc="t.name"/> · <t t-esc="t.type_label"/>
+                                            <div class="small text-muted"><t t-esc="t.driver"/><t t-if="t.cars"> · <t t-esc="t.cars"/> car(s)</t></div>
+                                        </span>
+                                        <span class="badge text-bg-light border" t-esc="t.state_label"/>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+
+                        <!-- Cars by destination -->
+                        <div class="col-lg-5" t-if="state.data.ports">
+                            <div class="o_ufi_card h-100">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-anchor me-2"/>Cars by destination</h5>
+                                </div>
+                                <div t-if="!state.data.ports.length" class="text-muted p-3">No cars yet.</div>
+                                <div t-foreach="state.data.ports" t-as="p" t-key="p.label"
+                                     class="o_ufi_hbar cursor-pointer" t-on-click="() => this.open(p.action)">
+                                    <span class="o_ufi_hbar_label" t-esc="p.label"/>
+                                    <span class="o_ufi_hbar_track"><span t-att-style="'width:' + pct(p.count, portMax) + '%'"/></span>
+                                    <span class="o_ufi_hbar_value" t-esc="p.count"/>
+                                </div>
+                            </div>
+                        </div>
+                        <!-- Profit per month -->
+                        <div class="col-12" t-if="state.data.profit">
+                            <div class="o_ufi_card h-100">
+                                <div class="o_ufi_card_head">
+                                    <h5><i class="fa fa-line-chart me-2"/>Revenue and cost of sales</h5>
+                                    <span class="small"><span class="o_ufi_key o_ufi_key_rev"/>Revenue <span class="o_ufi_key o_ufi_key_cost ms-2"/>Cost</span>
+                                </div>
+                                <div t-if="!hasProfit" class="text-muted p-3">No posted invoices or bills linked to bookings or cars in the last 6 months yet.</div>
+                                <div class="o_ufi_columns" t-else="">
+                                    <div t-foreach="state.data.profit" t-as="m" t-key="m.label" class="o_ufi_column">
+                                        <div class="o_ufi_column_bars">
+                                            <span class="o_ufi_col_rev" t-att-style="'height:' + pct(m.revenue, profitMax) + '%'" t-att-title="money(m.revenue, false)"/>
+                                            <span class="o_ufi_col_cost" t-att-style="'height:' + pct(m.cost, profitMax) + '%'" t-att-title="money(m.cost, false)"/>
+                                        </div>
+                                        <div class="small fw-bold" t-att-class="m.profit &lt; 0 ? 'text-danger' : 'text-success'" t-esc="money(m.profit)"/>
+                                        <div class="small text-muted" t-esc="m.label"/>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                    </div>
+                </t>
+            </div>
+        </div>
+    </t>
+</templates>

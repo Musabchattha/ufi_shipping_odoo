@@ -1,5 +1,5 @@
 from odoo import api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, ValidationError
 
 JOURNEY = [
     ("new", "New request"),
@@ -27,7 +27,7 @@ class UfiVehicle(models.Model):
     chassis_number = fields.Char("Chassis number", required=True, tracking=True, index="trigram")
     partner_id = fields.Many2one("res.partner", "Customer", required=True, tracking=True, index=True)
     make_id = fields.Many2one("ufi.car.make", "Make", tracking=True)
-    model_id = fields.Many2one("ufi.car.model", "Model", domain="[('make_id', '=', make_id)]", tracking=True)
+    model_id = fields.Many2one("ufi.car.model", "Model", domain="[('make_id', '=?', make_id)]", tracking=True)
     year = fields.Integer("Year")
     color = fields.Char("Colour")
     lot_number = fields.Char("Auction lot number")
@@ -67,7 +67,11 @@ class UfiVehicle(models.Model):
     loaded = fields.Boolean("Loaded (scanned)", tracking=True, copy=False)
     loading_sequence = fields.Integer("Loading order")
     terminal_receipt = fields.Char("RoRo terminal receipt")
-    bl_number = fields.Char("B/L number", tracking=True)
+    bl_number = fields.Char("B/L number", tracking=True, help="The B/L UFI gives this customer.")
+    house_bl_id = fields.Many2one("ufi.house.bl", "Customer B/L", copy=False, index=True, ondelete="set null")
+    master_bl_id = fields.Many2one(related="house_bl_id.master_id", string="Master B/L")
+    weight_kg = fields.Float("Weight (kg)", digits=(10, 0), help="Printed on the customer's B/L when filled.")
+    volume_m3 = fields.Float("Volume (m3)", digits=(10, 3), help="Printed on the customer's B/L when filled.")
     waiting_days = fields.Integer(compute="_compute_waiting_days", help="Days since check-in to the yard.")
 
     trip_line_ids = fields.One2many("ufi.trip.line", "vehicle_id", "Trips")
@@ -89,6 +93,16 @@ class UfiVehicle(models.Model):
     def _check_booking(self):
         self.booking_id._check_vehicles()
 
+    @api.constrains("house_bl_id", "partner_id")
+    def _check_house_bl(self):
+        for rec in self.filtered("house_bl_id"):
+            if rec.partner_id != rec.house_bl_id.partner_id:
+                raise ValidationError(f"Car {rec.chassis_number} belongs to {rec.partner_id.name}, but B/L "
+                                      f"{rec.house_bl_id.name} is for {rec.house_bl_id.partner_id.name}.")
+            if rec not in rec.house_bl_id.master_id._cars():
+                raise ValidationError(f"Car {rec.chassis_number} is not loaded in a container of master B/L "
+                                      f"{rec.house_bl_id.master_id.name}.")
+
     @api.model
     def _expand_states(self, states, domain):
         return JOURNEY_ORDER
@@ -98,11 +112,12 @@ class UfiVehicle(models.Model):
         for rec in self:
             rec.current_stay_id = rec.yard_stay_ids.filtered(lambda s: s.state == "in")[:1]
 
-    @api.depends("inspection_ids.result", "inspection_ids.date")
+    @api.depends("inspection_ids.result", "inspection_ids.date", "inspection_ids.attempt")
     def _compute_inspection_result(self):
+        # The latest attempt decides: a passed re-inspection clears the failed flag.
         for rec in self:
             done = rec.inspection_ids.filtered(lambda i: i.result in ("passed", "failed")).sorted(
-                lambda i: (i.date or fields.Date.today(), i.id))
+                lambda i: (i.date or fields.Date.today(), i.attempt, i.id))
             rec.inspection_result = done[-1:].result if done else "none"
             rec.inspection_failed = rec.inspection_result == "failed"
 
@@ -151,8 +166,40 @@ class UfiVehicle(models.Model):
 
     def _check_make_model(self):
         for rec in self:
+            if rec.model_id.make_id and not rec.make_id:
+                rec.make_id = rec.model_id.make_id  # the model says the make
             if rec.state != "new" and (not rec.make_id or not rec.model_id):
-                raise UserError(f"Car {rec.chassis_number}: pick the make and model before it leaves New request (P3.3).")
+                raise UserError(f"Car {rec.chassis_number}: pick the make and model first, then the car can move on.")
+
+    @api.model
+    def _guess_model(self, chassis):
+        """The model of the last car with the same chassis code (NZE161-... is always a Corolla Fielder)."""
+        code = (chassis or "").strip().upper().rpartition("-")[0]
+        if len(code) < 2:
+            return self.env["ufi.car.model"]
+        return self.search([("chassis_number", "=ilike", f"{code}-%"), ("model_id", "!=", False)],
+                           order="id desc", limit=1).model_id
+
+    @api.onchange("chassis_number")
+    def _onchange_chassis_model(self):
+        if self.chassis_number and not self.model_id and not self.make_id:
+            self.model_id = self._guess_model(self.chassis_number)
+            self.make_id = self.model_id.make_id
+
+    @api.onchange("model_id")
+    def _onchange_model_make(self):
+        if self.model_id:
+            self.make_id = self.model_id.make_id
+
+    @api.onchange("make_id")
+    def _onchange_make_model(self):
+        if self.make_id and self.model_id.make_id != self.make_id:
+            self.model_id = False
+
+    def action_papers_ready(self):
+        """Export papers ready: a car already in the yard is ready for vanning at once (one press)."""
+        self.write({"export_papers_ready": True})
+        self.filtered(lambda v: v.state == "in_yard")._advance_to("ready")
 
     def action_mark_ready(self):
         for rec in self:
@@ -168,6 +215,7 @@ class UfiVehicle(models.Model):
 
     def action_close(self):
         self._advance_to("closed")
+        self.yard_stay_ids.action_cancel()  # nobody waits at the gate for a car that has arrived abroad
 
     def action_open_journey(self):
         """Full history of the car (P2.9): pickup, yard, inspection, vanning, B/L, invoice, payment."""

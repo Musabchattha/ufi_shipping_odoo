@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="paperformat_house_bl" model="report.paperformat">
+        <field name="name">UFI customer B/L (A4)</field>
+        <field name="format">A4</field>
+        <field name="orientation">Portrait</field>
+        <field name="margin_top">10</field>
+        <field name="margin_bottom">10</field>
+        <field name="margin_left">10</field>
+        <field name="margin_right">10</field>
+        <field name="header_spacing">0</field>
+        <field name="dpi">90</field>
+    </record>
+
+    <record id="action_report_house_bl" model="ir.actions.report">
+        <field name="name">Customer B/L</field>
+        <field name="model">ufi.house.bl</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">ufi_shipping.report_house_bl</field>
+        <field name="report_file">ufi_shipping.report_house_bl</field>
+        <field name="print_report_name">'BL %s' % object.name</field>
+        <field name="paperformat_id" ref="paperformat_house_bl"/>
+        <field name="binding_model_id" ref="model_ufi_house_bl"/>
+        <field name="binding_type">report</field>
+    </record>
+
+    <template id="report_house_bl_party">
+        <div style="font-size: 9px; color: #555;" t-out="label"/>
+        <t t-if="partner">
+            <div><b t-out="partner.name"/></div>
+            <div style="white-space: pre-line;" t-out="partner._display_address(without_company=True).strip()"/>
+            <div t-if="partner.phone">Tel: <t t-out="partner.phone"/></div>
+            <div t-if="partner.email">Email: <t t-out="partner.email"/></div>
+        </t>
+    </template>
+
+    <template id="report_house_bl_page">
+        <div class="page" t-attf-style="font-size: 11px; color: #000; {{ '' if last else 'page-break-after: always;' }}">
+            <style>
+                .ufi_bl { width: 100%; border-collapse: collapse; }
+                .ufi_bl td, .ufi_bl th { border: 1px solid #000; padding: 4px 6px; vertical-align: top; text-align: left; }
+                .ufi_bl .lbl { font-size: 9px; color: #555; }
+            </style>
+            <table class="ufi_bl">
+                <tr>
+                    <td rowspan="2" style="width: 50%; height: 95px;">
+                        <t t-call="ufi_shipping.report_house_bl_party"><t t-set="label">SHIPPER</t><t t-set="partner" t-value="o.shipper_id"/></t>
+                    </td>
+                    <td><div class="lbl">B/L NUMBER</div><b style="font-size: 16px;" t-out="o.name"/></td>
+                </tr>
+                <tr>
+                    <td style="text-align: center; font-size: 15px;">
+                        <b t-if="o.bl_type == 'seaway'">SEA WAYBILL</b><b t-else="">BILL OF LADING</b>
+                        <div style="font-size: 12px; border: 2px solid #000; margin: 4px 20px; padding: 3px;"><b t-out="copy_label"/></div>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="height: 95px;">
+                        <t t-call="ufi_shipping.report_house_bl_party"><t t-set="label">CONSIGNEE</t><t t-set="partner" t-value="o.consignee_id"/></t>
+                    </td>
+                    <td rowspan="2">
+                        <div class="lbl">ISSUED BY</div>
+                        <img t-if="company.logo" t-att-src="image_data_uri(company.logo)" style="max-height: 55px; max-width: 220px;" alt="Logo"/>
+                        <div><b t-out="company.name"/></div>
+                        <div style="white-space: pre-line;" t-out="company.partner_id._display_address(without_company=True).strip()"/>
+                        <div t-if="company.phone">Tel: <t t-out="company.phone"/></div>
+                        <div t-if="company.email">Email: <t t-out="company.email"/></div>
+                    </td>
+                </tr>
+                <tr>
+                    <td style="height: 60px;"><div class="lbl">NOTIFY PARTY</div><div style="white-space: pre-line;" t-out="o.notify_party"/></td>
+                </tr>
+            </table>
+            <table class="ufi_bl" style="margin-top: -1px;">
+                <tr>
+                    <td style="width: 25%;"><div class="lbl">PLACE OF RECEIPT</div><t t-out="o.place_receipt"/>&#160;</td>
+                    <td style="width: 25%;"><div class="lbl">PORT OF LOADING</div><t t-out="o.pol_id.name"/></td>
+                    <td style="width: 25%;"><div class="lbl">VESSEL</div><t t-out="o.vessel_id.name"/></td>
+                    <td style="width: 25%;"><div class="lbl">VOYAGE</div><t t-out="o.voyage"/></td>
+                </tr>
+                <tr>
+                    <td><div class="lbl">PORT OF DISCHARGE</div><t t-out="o.pod_id.name"/></td>
+                    <td><div class="lbl">PLACE OF DELIVERY</div><t t-out="o.place_delivery"/>&#160;</td>
+                    <td><div class="lbl">FREIGHT</div><t t-out="dict(o._fields['freight_term'].selection)[o.freight_term].upper()"/></td>
+                    <td><div class="lbl">NUMBER OF ORIGINALS</div><t t-out="o.original_count if o.bl_type == 'original' else 'NONE'"/></td>
+                </tr>
+            </table>
+            <table class="ufi_bl" style="margin-top: 8px;">
+                <tr style="background-color: #eee;">
+                    <th>No.</th><th>CONTAINER / SEAL</th><th>DESCRIPTION OF GOODS</th><th>CHASSIS NUMBER</th>
+                    <th t-if="weights">WEIGHT (KG)</th><th t-if="volumes">M3</th>
+                </tr>
+                <t t-foreach="cars" t-as="car">
+                    <tr>
+                        <td t-out="car_index + 1"/>
+                        <td><t t-if="car.container_id"><t t-out="car.container_id.container_number"/><br/>Seal <t t-out="car.container_id.seal_number"/></t><t t-else="">RoRo</t></td>
+                        <td>1 UNIT USED VEHICLE<br/><t t-out="' '.join(str(x) for x in (car.make_id.name, car.model_id.name, car.year, car.color) if x)"/></td>
+                        <td><b t-out="car.chassis_number"/></td>
+                        <td t-if="weights" style="text-align: right;" t-out="'{:,.0f}'.format(car.weight_kg) if car.weight_kg else ''"/>
+                        <td t-if="volumes" style="text-align: right;" t-out="'{:,.3f}'.format(car.volume_m3) if car.volume_m3 else ''"/>
+                    </tr>
+                </t>
+                <tr>
+                    <td colspan="4"><b>TOTAL: <t t-out="len(cars)"/> UNIT(S)</b></td>
+                    <td t-if="weights" style="text-align: right;"><b t-out="'{:,.0f}'.format(sum(cars.mapped('weight_kg')))"/></td>
+                    <td t-if="volumes" style="text-align: right;"><b t-out="'{:,.3f}'.format(sum(cars.mapped('volume_m3')))"/></td>
+                </tr>
+            </table>
+            <div t-foreach="o._print_containers()" t-as="part" style="margin-top: 3px;">
+                <t t-if="part[2]">Part of container <t t-out="part[0].container_number"/>: <t t-out="len(part[1])"/> unit(s) only.</t>
+            </div>
+            <div t-if="o.remarks" style="margin-top: 8px; white-space: pre-line;" t-out="o.remarks"/>
+            <div t-if="company.ufi_bl_terms" style="margin-top: 10px; font-size: 9px; white-space: pre-line;" t-out="company.ufi_bl_terms"/>
+            <table class="ufi_bl" style="margin-top: 14px;">
+                <tr>
+                    <td style="width: 50%; height: 80px;"><div class="lbl">PLACE AND DATE OF ISSUE</div>
+                        <t t-out="' '.join(x for x in (company.city, company.country_id.name) if x)"/><br/>
+                        <span t-if="o.issue_date" t-field="o.issue_date"/>
+                    </td>
+                    <td><div class="lbl">SIGNED FOR <t t-out="company.name"/></div></td>
+                </tr>
+            </table>
+        </div>
+    </template>
+
+    <template id="report_house_bl">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.basic_layout">
+                    <t t-set="company" t-value="o.company_id.sudo()"/>
+                    <t t-set="cars" t-value="o.vehicle_ids"/>
+                    <t t-set="weights" t-value="any(cars.mapped('weight_kg'))"/>
+                    <t t-set="volumes" t-value="any(cars.mapped('volume_m3'))"/>
+                    <t t-set="labels" t-value="o._print_copies()"/>
+                    <t t-foreach="labels" t-as="copy_label">
+                        <t t-set="last" t-value="copy_label_last"/>
+                        <t t-call="ufi_shipping.report_house_bl_page"/>
+                    </t>
+                </t>
+            </t>
+        </t>
+    </template>
+</odoo>

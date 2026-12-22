@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from markupsafe import Markup
 
 from odoo import api, fields, models
@@ -13,17 +15,21 @@ class UfiBooking(models.Model):
     _description = "Container / RoRo booking"
     _inherit = ["mail.thread", "mail.activity.mixin"]
     _order = "cutoff, id desc"
+    _rec_names_search = ["carrier_reference", "name"]
 
-    name = fields.Char("Booking", readonly=True, copy=False, default="New")
+    name = fields.Char("UFI reference", readonly=True, copy=False, default="New",
+                       help="Our own number, used until the shipping line gives its booking number.")
     booking_type = fields.Selection([("container", "Container"), ("roro", "RoRo")], default="container",
                                     required=True, tracking=True)
     state = fields.Selection(
-        [("draft", "Draft"), ("open", "Booked, filling"), ("vanning", "Vanning"), ("closed", "Loaded"),
+        [("draft", "Draft"), ("open", "Confirmed"), ("vanning", "Vanning"), ("closed", "Loaded"),
          ("shipped", "Sailed"), ("done", "Closed"), ("cancel", "Cancelled")],
         default="draft", required=True, tracking=True, index=True)
     carrier_id = fields.Many2one("res.partner", "Shipping line", required=True, tracking=True,
                                  domain=[("ufi_is_carrier", "=", True)])
-    carrier_reference = fields.Char("Carrier booking number", tracking=True)
+    carrier_reference = fields.Char("Booking number", tracking=True, copy=False,
+                                    help="The booking number given by the shipping line. The booking is shown and "
+                                         "picked by this number everywhere; until it is known, the UFI reference is used.")
     vessel_id = fields.Many2one("ufi.vessel", "Vessel", tracking=True)
     voyage = fields.Char(tracking=True)
     pol_id = fields.Many2one("ufi.port", "Port of loading")
@@ -71,12 +77,16 @@ class UfiBooking(models.Model):
     # papers
     export_papers_done = fields.Boolean("Export cancellation papers done", tracking=True)
     customs_reference = fields.Char("Customs declaration number")
-    bl_number = fields.Char("B/L number", tracking=True)
-    bl_released = fields.Boolean("B/L released", readonly=True, tracking=True, copy=False)
+    bl_number = fields.Char("Master B/L number", tracking=True)
+    bl_released = fields.Boolean("All customer B/Ls released", readonly=True, tracking=True, copy=False)
     bl_release_approved_by = fields.Many2one("res.users", "Early release approved by", readonly=True, copy=False)
     notify_customers = fields.Boolean("Email customers on changes", default=True)
 
-    drayage_trip_ids = fields.One2many("ufi.trip", "booking_id", "Drayage")
+    drayage_main_trip_ids = fields.One2many("ufi.trip", "booking_id", "Own drayage trips")
+    drayage_leg_ids = fields.One2many("ufi.trip.leg", "booking_id", "Container moves")
+    drayage_trip_ids = fields.Many2many("ufi.trip", string="Drayage", compute="_compute_drayage_trips",
+                                        compute_sudo=True,
+                                        help="Also the combined trips that bring this booking its empty container.")
     charge_ids = fields.One2many("ufi.charge", "booking_id", "Lines to invoice")
     move_line_ids = fields.One2many("account.move.line", "ufi_booking_id", "Invoice and bill lines")
     company_id = fields.Many2one("res.company", default=lambda self: self.env.company, required=True)
@@ -87,6 +97,8 @@ class UfiBooking(models.Model):
         for vals in vals_list:
             if vals.get("name", "New") == "New":
                 vals["name"] = self.env["ir.sequence"].next_by_code("ufi.booking") or "New"
+            if vals.get("booking_type") == "roro":
+                vals["container_count"] = 0
         return super().create(vals_list)
 
     def write(self, vals):
@@ -143,15 +155,18 @@ class UfiBooking(models.Model):
             if not account or not rec.id:
                 rec.wip_balance = 0.0
                 continue
-            lines = self.env["account.move.line"].search([
+            lines = self.env["account.move.line"].sudo().search([
                 ("ufi_booking_id", "=", rec.id), ("account_id", "=", account.id), ("parent_state", "=", "posted")])
             rec.wip_balance = sum(lines.mapped("balance"))
 
-    @api.depends("container_out_date", "container_return_date", "customer_free_days")
+    @api.depends("container_out_date", "container_return_date", "customer_free_days",
+                 "container_ids.empty_in_date", "container_ids.returned_date")
     def _compute_demurrage(self):
         today = fields.Date.context_today(self)
         for rec in self:
-            if rec.container_out_date:
+            if len(rec.container_ids) > 1:  # the container that is out longest
+                rec.container_days = max(rec.container_ids.mapped("days_used"))
+            elif rec.container_out_date:
                 end = rec.container_return_date or today
                 rec.container_days = max((end - rec.container_out_date).days, 0)
             else:
@@ -173,7 +188,8 @@ class UfiBooking(models.Model):
                     f"Booking {rec.name} holds at most {rec.max_cars} cars. "
                     "Remove a car or raise the maximum on the booking.")
             customers = rec.customer_line_ids.partner_id
-            for car in rec.vehicle_ids:
+            # a car loaded by Vanning may wait for its price: Invoice and B/L lists its customer (1.14)
+            for car in rec.vehicle_ids.filtered(lambda v: not v.loaded):
                 if car.partner_id not in customers:
                     raise ValidationError(
                         f"Car {car.chassis_number}: add its customer {car.partner_id.name} to the booking first.")
@@ -218,25 +234,71 @@ class UfiBooking(models.Model):
                 raise UserError("Add cars before vanning.")
             rec.state = "vanning"
 
+    @api.depends("drayage_main_trip_ids", "drayage_leg_ids.trip_id")
+    def _compute_drayage_trips(self):
+        for rec in self:
+            rec.drayage_trip_ids = rec.drayage_main_trip_ids | rec.drayage_leg_ids.trip_id
+
+    def _drayage_legs(self, leg_type):
+        """This booking's own container moves of one kind, on trips that are not cancelled."""
+        self.ensure_one()
+        return self.drayage_leg_ids.filtered(lambda l: l.leg_type == leg_type and l.trip_id.state != "cancel")
+
+    def _drayage_leg_vals(self, leg_type, container=None):
+        self.ensure_one()
+        container = container or self.env["ufi.booking.container"]
+        vals = {"leg_type": leg_type, "container_id": container.id, "container_number": container.container_number}
+        if leg_type == "1_empty":
+            vals.update(from_location=self.depot, to_location="Yard", release_number=self.release_number)
+        else:
+            vals.update(from_location="Yard", to_location=self.pol_id.name or "Port")
+        return vals
+
+    def _create_drayage_trip(self, leg_types, container=None):
+        self.ensure_one()
+        now = fields.Datetime.now()
+        container = container or self._next_container(leg_types[0])
+        return self.env["ufi.trip"].create({
+            "trip_type": "drayage", "booking_id": self.id,
+            "date_start": now, "date_end": now + timedelta(hours=4),
+            "customer_charge": self.env["ufi.charge"]._usual_price("drayage") if "2_loaded" in leg_types else 0,
+            "leg_ids": [(0, 0, dict(self._drayage_leg_vals(leg_type, container), sequence=10 * i))
+                        for i, leg_type in enumerate(leg_types, 1)],
+        })
+
     def action_create_drayage(self):
+        """Open the booking's drayage trip, or make one with the moves that are still to do."""
         self.ensure_one()
         if self.booking_type != "container":
             raise UserError("RoRo has no drayage.")
-        trip = self.drayage_trip_ids.filtered(lambda t: t.state != "cancel")[:1]
+        if self.container_count > 1:  # one truck per container
+            for box in self.container_ids.filtered(lambda c: not c.empty_in_date and not c._drayage_legs("1_empty")):
+                self._create_drayage_trip(["1_empty", "2_loaded"], box)
+            return self.action_ui_drayage()
+        trips = self.drayage_trip_ids.filtered(lambda t: t.state != "cancel")
+        trip = (trips.filtered(lambda t: t.state != "done") or trips)[:1]
         if not trip:
-            trip = self.env["ufi.trip"].create({
-                "trip_type": "drayage", "booking_id": self.id,
-                "date_start": fields.Datetime.now(), "date_end": self.cutoff or fields.Datetime.now(),
-                "leg_ids": [(0, 0, {"leg_type": "1_empty", "from_location": self.depot, "to_location": "Yard",
-                                    "container_number": self.container_number,
-                                    "release_number": self.release_number})],
-            })
+            trip = self._create_drayage_trip(["2_loaded"] if self.container_out_date else ["1_empty", "2_loaded"])
         return {"type": "ir.actions.act_window", "res_model": "ufi.trip", "res_id": trip.id, "view_mode": "form"}
+
+    def action_plan_combined_drayage(self):
+        """New trip: this loaded container goes to the port and the truck brings an empty one back."""
+        self.ensure_one()
+        planned = self._drayage_legs("2_loaded").filtered(lambda l: l.state != "done")
+        combined = planned.trip_id.filtered(lambda t: t.drayage_pattern == "combined")[:1]
+        action = {"type": "ir.actions.act_window", "res_model": "ufi.trip", "view_mode": "form",
+                  "views": [[False, "form"]], "name": "Take to port, bring an empty back"}
+        if combined and not self._next_container("2_loaded", planned=True).filtered(
+                lambda c: c not in planned.filtered(lambda l: l.trip_id.drayage_pattern == "combined").container_id):
+            return dict(action, res_id=combined.id)
+        return dict(action, context={"default_trip_type": "drayage", "default_drayage_pattern": "combined",
+                                     "default_booking_id": self.id})
 
     def action_scan(self):
         self.ensure_one()
         return {
-            "type": "ir.actions.act_window", "res_model": "ufi.vanning.scan", "view_mode": "form",
+            "type": "ir.actions.act_window", "name": f"Scan cars into {self.name}", "res_model": "ufi.vanning.scan",
+            "view_mode": "form",
             "target": "new", "context": {"default_booking_id": self.id},
         }
 
@@ -262,43 +324,56 @@ class UfiBooking(models.Model):
             rec._create_shipping_charges()
             rec._release_wip()
             if rec.booking_type == "container":
-                trip = rec.drayage_trip_ids.filtered(lambda t: t.state != "cancel")[:1]
-                if trip and not trip.leg_ids.filtered(lambda l: l.leg_type == "2_loaded"):
-                    trip.leg_ids = [(0, 0, {"leg_type": "2_loaded", "from_location": "Yard",
-                                            "to_location": rec.pol_id.name or "Port",
-                                            "container_number": rec.container_number})]
+                for box in rec.container_ids.filtered("loaded_count"):
+                    planned, trip = box._drayage_legs("2_loaded"), box._own_trip()
+                    if trip and not planned:
+                        trip.leg_ids = [(0, 0, dict(rec._drayage_leg_vals("2_loaded", box), sequence=20))]
+                    planned.filtered(lambda l: l.state != "done" and not l.container_number).write(
+                        {"container_number": box.container_number})
             rec.state = "closed"
-            rec._notify_customers(f"Your cars were loaded on booking {rec.name} (container {rec.container_number or '-'}).")
+            # combined trips that brought this container: its cars are known now, so charge them
+            for trip in rec.drayage_leg_ids.trip_id.filtered(
+                    lambda t: t.state == "done" and t.drayage_pattern == "combined" and t.empty_booking_id == rec):
+                trip._charge_drayage(rec, trip.empty_customer_charge, "1_empty")
+            where = f" (container {rec.container_number})" if rec.container_number else ""
+            what = "handed in at the RoRo terminal for" if rec.booking_type == "roro" else "loaded on"
+            rec._notify_customers(f"Your cars were {what} booking {rec.name}{where}.")
+
+    bl_issued = fields.Boolean("Master B/L received", copy=False, tracking=True)
 
     def action_export_done(self):
         self.write({"export_papers_done": True})
+        self.vehicle_ids.filtered("loaded").write({"export_cancel_done": True})
         self._sync_vehicle_states()
 
     def action_issue_bl(self):
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Type the B/L number first.")
+                raise UserError("Type the B/L number in the Customs and B/L tab first, then press Master B/L received again.")
+            rec.bl_issued = True
             rec._sync_vehicle_states()
             rec._notify_customers(f"B/L {rec.bl_number} is ready for booking {rec.name}.")
 
     def _customer_invoices(self):
         self.ensure_one()
-        moves = self.charge_ids.invoice_id | self.move_line_ids.move_id
+        moves = self.sudo().charge_ids.invoice_id | self.sudo().move_line_ids.move_id
         return moves.filtered(lambda m: m.move_type == "out_invoice" and m.state == "posted")
 
     def action_release_bl(self):
         """The B/L is released only after the customer has paid, unless a manager approves (P2.9)."""
-        is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin")
+        # the one-person operator may release early too: the button asks first and the name is recorded
+        is_manager = self.env.user.has_group("ufi_shipping.group_ufi_admin") \
+            or self.env.user.has_group("ufi_shipping.group_ufi_operator")
         for rec in self:
             if not rec.bl_number:
-                raise UserError("Issue the B/L first.")
+                raise UserError("Type the master B/L number and press Master B/L received first.")
             invoices = rec._customer_invoices()
             unpaid = rec.charge_ids.filtered(lambda c: c.state == "to_invoice")
             paid = invoices and not unpaid and all(m.payment_state in PAID_STATES for m in invoices)
             if not paid:
                 if not is_manager:
                     raise UserError("The customer has not paid every invoice for this booking. "
-                                    "A UFI administrator must approve an early release.")
+                                    "The operator or a UFI administrator must approve an early release.")
                 rec.bl_release_approved_by = self.env.user
                 rec.message_post(body=f"B/L released before full payment, approved by {self.env.user.name}.")
             rec.bl_released = True
@@ -311,7 +386,9 @@ class UfiBooking(models.Model):
             rec._book_unused_space()
             rec.state = "shipped"
             rec._sync_vehicle_states()
-            rec._notify_customers(f"Booking {rec.name} has sailed on {rec.vessel_id.name or 'the vessel'}. ETA {rec.eta or '-'}.")
+            vessel = f" on {rec.vessel_id.name}" if rec.vessel_id else ""
+            eta = f" Expected arrival: {rec.eta}." if rec.eta else ""
+            rec._notify_customers(f"Booking {rec.name} has sailed{vessel}.{eta}")
 
     def action_done(self):
         self.write({"state": "done"})
@@ -339,7 +416,12 @@ class UfiBooking(models.Model):
                 target = "customs"
             else:
                 continue
-            rec.vehicle_ids.filtered("loaded")._advance_to(target)
+            cars = rec.vehicle_ids.filtered("loaded")
+            if target == "bl":  # a customer whose own B/L is released is ahead of the others
+                ahead = cars.filtered(lambda c: c.house_bl_id.state == "released")
+                ahead._advance_to("transit" if rec.state == "shipped" else "payment")
+                cars -= ahead
+            cars._advance_to(target)
 
     # ------------------------------------------------------------------
     # Lines to invoice
@@ -362,7 +444,7 @@ class UfiBooking(models.Model):
                 Charge._create_for("doc_fee", line.partner_id, line.doc_fee, booking=rec)
                 line.charges_created = True
 
-    def _split_charge(self, service_type, amount, trip=None):
+    def _split_charge(self, service_type, amount, trip=None, container=None):
         """One charge for a whole-container customer, or split per loaded car in a shared container."""
         self.ensure_one()
         Charge = self.env["ufi.charge"]
@@ -370,6 +452,8 @@ class UfiBooking(models.Model):
         if whole and len(self.customer_line_ids) == 1:
             return Charge._create_for(service_type, whole.partner_id, amount, booking=self, trip=trip)
         cars = self.vehicle_ids.filtered("loaded") or self.vehicle_ids
+        if container and container.vehicle_ids:
+            cars = container.vehicle_ids.filtered("loaded") or container.vehicle_ids
         if not cars:
             raise UserError(f"Booking {self.name} has no cars to split the {service_type} charge over.")
         share = self.currency_id.round(amount / len(cars))
@@ -383,6 +467,8 @@ class UfiBooking(models.Model):
             if rec.demurrage_charged:
                 raise UserError("Demurrage is already charged for this booking.")
             days = rec.container_days - rec.customer_free_days
+            if len(rec.container_ids) > 1:  # every container has its own free days
+                days = sum(max(d - rec.customer_free_days, 0) for d in rec.container_ids.mapped("days_used"))
             if days <= 0 or not rec.demurrage_rate:
                 raise UserError("No demurrage to charge: free days are not used up, or no daily rate is set.")
             rec._split_charge("demurrage", days * rec.demurrage_rate)
@@ -396,49 +482,82 @@ class UfiBooking(models.Model):
         c = self.company_id
         return c.ufi_wip_account_id and c.ufi_freight_cost_account_id and c.ufi_wip_journal_id
 
-    def _release_wip(self):
-        for rec in self:
+    def _wip_by_trip(self, moves=None):
+        """{trip (empty = the shipping line's freight): amount in WIP}, for all entries or only for some."""
+        self.ensure_one()
+        domain = [("ufi_booking_id", "=", self.id), ("account_id", "=", self.company_id.ufi_wip_account_id.id),
+                  ("parent_state", "=", "posted")]
+        if moves is not None:
+            domain.append(("move_id", "in", moves.ids))
+        groups = self.env["account.move.line"].sudo()._read_group(domain, ["ufi_trip_id"], ["balance:sum"])
+        return {trip: amount for trip, amount in groups if not self.currency_id.is_zero(amount)}
+
+    def _release_wip(self, moves=None):
+        """Move each loaded car's share from WIP to cost: freight to the freight cost account, drayage to the
+        drayage cost account. With `moves` (a bill confirmed after closing) only that bill is shared out.
+        The app makes these entries itself, so whoever closes the container needs no accounting rights."""
+        for rec in self.sudo():
             if not rec._wip_accounts_ok():
-                rec.message_post(body="WIP accounts are not set in Settings, so no WIP release entry was made.")
+                rec.message_post(body="WIP accounts are not set in Configuration, so no WIP release entry was made.")
                 continue
-            balance = rec.wip_balance
-            if rec.currency_id.is_zero(balance):
-                rec.message_post(body="Nothing is held in WIP for this booking yet (no carrier bill posted "
-                                      "with this booking on the WIP account).")
+            held = rec._wip_by_trip(moves)
+            if not held:
+                if moves is None:
+                    rec.message_post(body="Nothing is held in WIP for this booking yet (no carrier bill posted "
+                                          "with this booking on the WIP account).")
                 continue
             loaded = rec.vehicle_ids.filtered("loaded")
             places = rec.max_cars if rec.booking_type == "container" else max(len(loaded), 1)
-            per_place = rec.currency_id.round(balance / places)
-            rec.wip_per_place = per_place
             c = rec.company_id
-            lines = []
-            for car in loaded:
-                lines.append((0, 0, {"name": f"{rec.name} freight released for {car.chassis_number}",
-                                     "account_id": c.ufi_freight_cost_account_id.id, "debit": per_place,
-                                     "credit": 0.0, "ufi_booking_id": rec.id, "ufi_vehicle_id": car.id,
-                                     "partner_id": rec.carrier_id.id}))
-            total = per_place * len(loaded)
-            if not loaded or rec.currency_id.is_zero(total):
+            lines, released = [], 0.0
+            for trip, balance in held.items():
+                per_place = rec.currency_id.round(balance / places)
+                total = per_place * len(loaded)
+                if rec.currency_id.is_zero(total):
+                    continue
+                account = (trip and rec._drayage_expense_account()) or c.ufi_freight_cost_account_id
+                what = f"drayage {trip.name}" if trip else "freight"
+                common = {"ufi_booking_id": rec.id, "ufi_trip_id": trip.id,
+                          "partner_id": (trip.vendor_id or rec.carrier_id).id}
+                for car in loaded:
+                    lines.append((0, 0, dict(
+                        common, name=f"{rec.name} {what} released for {car.chassis_number}", account_id=account.id,
+                        debit=max(per_place, 0.0), credit=max(-per_place, 0.0), ufi_vehicle_id=car.id)))
+                lines.append((0, 0, dict(
+                    common, name=f"{rec.name} {what} WIP released", account_id=c.ufi_wip_account_id.id,
+                    debit=max(-total, 0.0), credit=max(total, 0.0))))
+                released += per_place
+            if not lines:
                 continue
-            lines.append((0, 0, {"name": f"{rec.name} WIP released", "account_id": c.ufi_wip_account_id.id,
-                                 "debit": 0.0, "credit": total, "ufi_booking_id": rec.id,
-                                 "partner_id": rec.carrier_id.id}))
-            move = self.env["account.move"].create({
+            move = rec.env["account.move"].create({
                 "move_type": "entry", "journal_id": c.ufi_wip_journal_id.id, "ref": f"{rec.name} WIP release",
                 "line_ids": lines})
             move.action_post()
+            rec.wip_per_place += released
             rec.wip_move_ids = [(4, move.id)]
             rec.invalidate_recordset(["wip_balance", "revenue", "cost", "profit"])
 
+    def _drayage_expense_account(self):
+        """The cost account on the Drayage service product (500006)."""
+        product = self.env["ufi.charge"]._find_product("drayage").with_company(self.company_id)
+        return product.product_tmpl_id._get_product_accounts()["expense"] if product \
+            else self.env["account.account"]
+
+    def _drayage_cost_account(self):
+        """Where a transport vendor's drayage bill goes: WIP, or straight to cost when WIP cannot be used."""
+        if self and self.state != "cancel" and self._wip_accounts_ok():
+            return self.company_id.ufi_wip_account_id
+        return self._drayage_expense_account() if self else self.env["account.account"]
+
     def _book_unused_space(self, reason="Unused container space"):
-        for rec in self:
+        for rec in self.sudo():  # an entry of the app itself, see _release_wip
             c = rec.company_id
             if not rec._wip_accounts_ok() or not c.ufi_unrecovered_account_id:
                 continue
             balance = rec.wip_balance
             if rec.currency_id.is_zero(balance):
                 continue
-            move = self.env["account.move"].create({
+            move = rec.env["account.move"].create({
                 "move_type": "entry", "journal_id": c.ufi_wip_journal_id.id, "ref": f"{rec.name} {reason}",
                 "line_ids": [
                     (0, 0, {"name": f"{rec.name} {reason}", "account_id": c.ufi_unrecovered_account_id.id,
@@ -451,7 +570,7 @@ class UfiBooking(models.Model):
             move.action_post()
             rec.wip_move_ids = [(4, move.id)]
             rec.invalidate_recordset(["wip_balance", "revenue", "cost", "profit"])
-            rec.message_post(body=f"{reason}: {balance} moved from WIP to {c.ufi_unrecovered_account_id.display_name}.")
+            rec.message_post(body=f"{reason}: {balance:,.0f} moved from WIP to {c.ufi_unrecovered_account_id.display_name}.")
 
     # ------------------------------------------------------------------
     def _notify_customers(self, text):
@@ -490,8 +609,10 @@ class UfiBookingCustomer(models.Model):
                             required=True, default="per_car")
     freight_price = fields.Monetary("Freight price", currency_field="currency_id", required=True,
                                     help="Per container for whole container, per car for per car. RoRo: per car.")
-    vanning_price = fields.Monetary("Vanning price", currency_field="currency_id")
-    doc_fee = fields.Monetary("Documentation fee", currency_field="currency_id")
+    vanning_price = fields.Monetary("Vanning price", currency_field="currency_id",
+                                    default=lambda self: self.env["ufi.charge"]._usual_price("vanning"))
+    doc_fee = fields.Monetary("Documentation fee", currency_field="currency_id",
+                              default=lambda self: self.env["ufi.charge"]._usual_price("doc_fee"))
     car_count = fields.Integer(compute="_compute_car_count")
     charges_created = fields.Boolean(readonly=True, copy=False)
     currency_id = fields.Many2one(related="booking_id.currency_id")
@@ -506,7 +627,7 @@ class UfiBookingCustomer(models.Model):
     def _check_line(self):
         for rec in self:
             if rec.freight_price <= 0:
-                raise ValidationError("A customer cannot be assigned to a booking at a freight price of 0 (P1.2).")
+                raise ValidationError("A customer cannot be assigned to a booking at a freight price of 0.")
             lines = rec.booking_id.customer_line_ids
             if rec.booking_id.booking_type == "container" and len(lines) > 1 and "whole" in lines.mapped("mode"):
                 raise ValidationError("A whole-container booking has only one customer. "
@@ -520,10 +641,63 @@ class UfiBookingReports(models.Model):
     def action_open_wip_report(self):
         account = self.env.company.ufi_wip_account_id
         if not account:
-            raise UserError("Set the WIP account in Settings > UFI Shipping first.")
+            raise UserError("Set the WIP account in Configuration > Accounts and defaults first.")
         return {
             "type": "ir.actions.act_window", "name": "Shipment costs in progress (WIP)",
             "res_model": "account.move.line", "view_mode": "list,pivot",
             "domain": [("account_id", "=", account.id), ("parent_state", "=", "posted")],
             "context": {"group_by": ["ufi_booking_id"]},
         }
+
+
+class UfiBookingCarrierBill(models.Model):
+    """The booking is the order to the shipping line: one button drafts the carrier's bill to WIP."""
+    _inherit = "ufi.booking"
+
+    carrier_bill_id = fields.Many2one("account.move", "Carrier bill", compute="_compute_carrier_bill")
+
+    @api.depends("move_line_ids", "move_line_ids.move_id.state", "carrier_id")
+    def _compute_carrier_bill(self):
+        for rec in self:
+            bills = rec.sudo().move_line_ids.move_id.filtered(
+                lambda m: m.move_type == "in_invoice" and m.state != "cancel" and m.partner_id == rec.carrier_id) \
+                if rec.id else self.env["account.move"]
+            rec.carrier_bill_id = bills[:1].id
+
+    def action_create_carrier_bill(self):
+        self.ensure_one()
+        if self.carrier_bill_id:
+            bill = self.carrier_bill_id
+        else:
+            if not self.carrier_id:
+                raise UserError("Choose the shipping line first.")
+            if self.carrier_cost <= 0:
+                raise UserError("Type the Expected carrier cost first (the price agreed with the shipping line).")
+            account = self.company_id.ufi_wip_account_id
+            if not account:
+                raise UserError("The WIP accounts are not set yet. Press 'Set up WIP accounts' in step 2 of the "
+                                "booking (or in Configuration), then press Create carrier bill again.")
+            product = self.env["ufi.charge"]._find_product("freight", self.container_size)
+            purchase_journal = self.env["account.journal"].search([
+                ("type", "=", "purchase"), ("company_id", "=", self.company_id.id)], limit=1)
+            bill = self.env["account.move"].create({
+                "move_type": "in_invoice", "partner_id": self.carrier_id.id, "company_id": self.company_id.id,
+                "journal_id": purchase_journal.id, "ref": self.carrier_reference,
+                "invoice_date": fields.Date.context_today(self),
+                "invoice_line_ids": [(0, 0, {
+                    "product_id": product.id, "account_id": account.id, "quantity": 1,
+                    "price_unit": self.carrier_cost, "ufi_booking_id": self.id,
+                    "name": " / ".join(filter(None, [
+                        f"Freight {self.name}", self.carrier_reference,
+                        dict(self._fields["container_size"].selection).get(self.container_size), self.pod_id.name])),
+                })],
+            })
+            # keep the WIP account even if the product's own expense account differs
+            bill.invoice_line_ids.filtered("ufi_booking_id").account_id = account
+            if self.env.context.get("ufi_record_bill"):
+                self.message_post(body=f"Carrier bill recorded and confirmed for {self.carrier_cost:,.2f} (into WIP).")
+            else:
+                self.message_post(body=f"Draft carrier bill created for {self.carrier_cost:,.2f}. "
+                                       "Check it against the shipping line's invoice, then confirm it.")
+        return {"type": "ir.actions.act_window", "res_model": "account.move", "res_id": bill.id,
+                "views": [[False, "form"]], "name": "Carrier bill"}

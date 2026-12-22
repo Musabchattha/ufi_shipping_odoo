@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Loading list: copy, print or share -->
+    <record id="ufi_booking_loading_form" model="ir.ui.view">
+        <field name="name">ufi.booking.loading.form</field>
+        <field name="model">ufi.booking</field>
+        <field name="priority">90</field>
+        <field name="arch" type="xml">
+            <form edit="0" create="0">
+                <p class="text-muted">The same message the yard sends. Copy it, open it in WhatsApp, or print one page per container.</p>
+                <field name="loading_text" nolabel="1" readonly="1" class="o_ufi_loading_text"/>
+                <footer>
+                    <button name="action_whatsapp_loading_list" type="object" string="Open in WhatsApp" icon="fa-whatsapp" class="btn-primary"/>
+                    <field name="loading_text" widget="CopyClipboardButton" string="Copy" options="{'btn_class': 'secondary'}"/>
+                    <button name="action_print_loading_list" type="object" string="Print" icon="fa-print"/>
+                    <button special="cancel" string="Close"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_report_loading_list" model="ir.actions.report">
+        <field name="name">Loading list</field>
+        <field name="model">ufi.booking</field>
+        <field name="report_type">qweb-pdf</field>
+        <field name="report_name">ufi_shipping.report_loading_list</field>
+        <field name="report_file">ufi_shipping.report_loading_list</field>
+        <field name="print_report_name">'Loading list %s' % object.name</field>
+        <field name="paperformat_id" ref="paperformat_house_bl"/>
+        <field name="binding_model_id" ref="model_ufi_booking"/>
+        <field name="binding_type">report</field>
+    </record>
+
+    <template id="report_loading_list">
+        <t t-call="web.html_container">
+            <t t-foreach="docs" t-as="o">
+                <t t-call="web.basic_layout">
+                    <t t-set="boxes" t-value="o.container_ids.filtered('loaded_count')"/>
+                    <div t-foreach="boxes" t-as="box" class="page" t-attf-style="font-size: 13px; {{ '' if box_last else 'page-break-after: always;' }}">
+                        <style>
+                            .ufi_ll { width: 100%; border-collapse: collapse; }
+                            .ufi_ll td, .ufi_ll th { border: 1px solid #000; padding: 6px 8px; text-align: left; }
+                            .ufi_ll .lbl { font-size: 10px; color: #555; }
+                        </style>
+                        <h2>Loading list</h2>
+                        <table class="ufi_ll" style="margin-bottom: 14px;">
+                            <tr>
+                                <td><div class="lbl">CONTAINER</div><b style="font-size: 18px;" t-out="box.container_number or '-'"/></td>
+                                <td><div class="lbl">SEAL</div><b t-out="box.seal_number or '-'"/></td>
+                                <td><div class="lbl">SIZE</div><span t-field="box.container_size"/></td>
+                                <td><div class="lbl">CARS LOADED</div><b style="font-size: 18px;" t-out="box.loaded_count"/></td>
+                            </tr>
+                            <tr>
+                                <td><div class="lbl">BOOKING NUMBER</div><t t-out="o.carrier_reference or '-'"/> (<t t-out="o.name"/>)</td>
+                                <td><div class="lbl">SHIPPING LINE</div><t t-out="o.carrier_id.name"/></td>
+                                <td><div class="lbl">VESSEL</div><t t-out="o.vessel_id.name or '-'"/> <t t-out="o.voyage or ''"/></td>
+                                <td><div class="lbl">DESTINATION</div><t t-out="o.pod_id.name"/></td>
+                            </tr>
+                        </table>
+                        <table class="ufi_ll">
+                            <tr style="background-color: #eee;"><th>No.</th><th>Car</th><th>Chassis number</th><th>Year</th><th>Colour</th><th>Engine</th></tr>
+                            <tr t-foreach="box._loaded_cars()" t-as="car">
+                                <td t-out="car_index + 1"/>
+                                <td t-out="car.model_id.display_name"/>
+                                <td><b t-out="car.chassis_number"/></td>
+                                <td t-out="car.year or ''"/>
+                                <td t-out="car.color or ''"/>
+                                <td><b t-if="car.fuel_type != 'normal'" t-field="car.fuel_type"/></td>
+                            </tr>
+                        </table>
+                    </div>
+                </t>
+            </t>
+        </t>
+    </template>
+
+    <!-- The terminal's gate receipt (EIR) for one container move -->
+    <record id="ufi_trip_leg_receipt_form" model="ir.ui.view">
+        <field name="name">ufi.trip.leg.receipt.form</field>
+        <field name="model">ufi.trip.leg</field>
+        <field name="arch" type="xml">
+            <form create="0">
+                <field name="state" invisible="1"/>
+                <div class="alert alert-info" role="status"><field name="leg_type" readonly="1" class="oe_inline"/>:
+                    copy these from the port's receipt (Equipment Interchange Receipt), and take a photo of it.</div>
+                <div class="alert alert-warning" role="alert" invisible="not receipt_problem"><field name="receipt_problem" class="oe_inline"/></div>
+                <group>
+                    <group>
+                        <field name="container_number"/>
+                        <field name="seal_number"/>
+                        <field name="weight_kg"/>
+                    </group>
+                    <group>
+                        <field name="gate_time"/>
+                        <field name="gate_place"/>
+                        <field name="terminal_slot" placeholder="e.g. 3A0102"/>
+                    </group>
+                    <field name="receipt" string="Photo of the receipt" filename="receipt_name" widget="binary"/>
+                    <field name="receipt_name" invisible="1"/>
+                </group>
+                <footer>
+                    <button name="action_receipt_done" type="object" string="Save and mark done" class="btn-primary" invisible="state == 'done'"/>
+                    <button special="save" string="Save" class="btn-secondary"/>
+                    <button special="cancel" string="Cancel"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

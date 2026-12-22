@@ -4,9 +4,12 @@
         <field name="name">ufi.trip.list</field>
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
-            <list>
-                <field name="name"/>
-                <field name="trip_type"/>
+            <list decoration-muted="state in ('done', 'cancel')" decoration-danger="is_late" sample="1">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="is_late" column_invisible="1"/>
+                <field name="name" class="fw-bold"/>
+                <field name="trip_type" widget="badge" decoration-info="trip_type == 'truck'"
+                       decoration-success="trip_type == 'pickup'" decoration-warning="trip_type == 'drayage'"/>
                 <field name="date_start"/>
                 <field name="date_end" optional="hide"/>
                 <field name="driver_id"/>
@@ -15,10 +18,12 @@
                 <field name="trailer_id" optional="show"/>
                 <field name="vendor_id" optional="hide"/>
                 <field name="booking_id" optional="hide"/>
+                <field name="empty_booking_id" optional="hide"/>
                 <field name="car_count"/>
                 <field name="total_revenue" sum="Total" optional="show"/>
                 <field name="total_cost" sum="Total" optional="show"/>
-                <field name="state" widget="badge"/>
+                <field name="state" widget="badge" decoration-info="state == 'planned'"
+                       decoration-warning="state in ('picked_up', 'on_way')" decoration-success="state in ('delivered', 'done')"/>
             </list>
         </field>
     </record>
@@ -41,13 +46,40 @@
         <field name="name">ufi.trip.kanban</field>
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
-            <kanban default_group_by="state" class="o_kanban_mobile" quick_create="false">
+            <kanban default_group_by="state" class="o_kanban_mobile o_ufi_kanban" quick_create="false" sample="1" records_draggable="0" group_create="0"
+                    highlight_color="type_color">
+                <field name="currency_id"/>
+                <field name="trip_type"/>
+                <field name="is_late"/>
+                <field name="operator"/>
+                <field name="car_count"/>
+                <progressbar field="trip_type" colors='{"truck": "info", "pickup": "success", "drayage": "warning"}'/>
                 <templates>
                     <t t-name="card">
-                        <field name="name" class="fw-bold"/>
-                        <field name="trip_type"/>
-                        <div><field name="date_start"/></div>
-                        <div><field name="car_count"/> car(s)</div>
+                        <div class="d-flex justify-content-between align-items-start">
+                            <field name="name" class="fw-bold fs-6"/>
+                            <field name="trip_type" widget="badge"
+                                   decoration-info="trip_type == 'truck'" decoration-success="trip_type == 'pickup'"
+                                   decoration-warning="trip_type == 'drayage'"/>
+                        </div>
+                        <div class="small mt-1">
+                            <i class="fa fa-calendar text-muted me-1" title="Start"/><field name="date_start"/>
+                            <span t-if="record.is_late.raw_value" class="badge text-bg-danger ms-1">Late</span>
+                        </div>
+                        <div class="small">
+                            <t t-if="record.operator.raw_value == 'vendor'"><i class="fa fa-building-o text-muted me-1" title="Vendor"/><field name="vendor_id"/></t>
+                            <t t-else=""><i class="fa fa-user text-muted me-1" title="Driver"/><field t-if="record.driver_id.raw_value" name="driver_id"/><span t-else="" class="text-warning">No driver yet</span></t>
+                        </div>
+                        <div class="small text-muted">
+                            <t t-if="record.truck_id.raw_value"><i class="fa fa-truck me-1" title="Truck"/><field name="truck_id"/></t>
+                            <t t-if="record.head_id.raw_value"><i class="fa fa-truck me-1" title="Head and trailer"/><field name="head_id"/> + <field name="trailer_id"/></t>
+                            <t t-if="record.booking_id.raw_value"><t t-if="record.truck_id.raw_value or record.head_id.raw_value"> · </t><i class="fa fa-cube me-1" title="Booking"/><field name="booking_id"/></t>
+                            <t t-if="record.empty_booking_id.raw_value"> + <field name="empty_booking_id"/></t>
+                        </div>
+                        <footer class="pt-2">
+                            <span class="badge text-bg-light border" t-if="record.trip_type.raw_value != 'drayage'"><i class="fa fa-car me-1"/><t t-esc="record.car_count.raw_value"/> car(s)</span>
+                            <field t-if="record.total_cost.raw_value" name="total_cost" widget="monetary" class="ms-auto small text-muted" groups="ufi_shipping.group_ufi_operations,ufi_shipping.group_ufi_management,ufi_shipping.group_ufi_accounts"/>
+                        </footer>
                     </t>
                 </templates>
             </kanban>
@@ -59,26 +91,34 @@
         <field name="model">ufi.trip</field>
         <field name="arch" type="xml">
             <form>
+                <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_plan" type="object" string="Plan" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_picked_up" type="object" string="Picked up" class="btn-primary" invisible="state != 'planned'"/>
-                    <button name="action_on_way" type="object" string="On the way" invisible="state != 'picked_up'"/>
-                    <button name="action_delivered" type="object" string="Delivered" class="btn-primary" invisible="state not in ('picked_up', 'on_way')"/>
+                    <button name="action_record_pickup" type="object" string="Picked up" class="btn-primary" invisible="state != 'planned'"
+                            help="On a drayage trip that collects empty containers, the app asks for each container number now."/>
+                    <button name="action_delivered" type="object" string="Delivered" class="btn-primary" invisible="state not in ('picked_up', 'on_way')"
+                            help="Finishes the trip and makes the lines to invoice. Cars checked in at the gate finish it by themselves."/>
                     <button name="action_done" type="object" string="Done (create lines to invoice)" class="btn-primary" invisible="state != 'delivered'"/>
                     <button name="action_cancel" type="object" string="Cancel" invisible="state in ('done', 'cancel')"/>
                     <button name="action_reset" type="object" string="Back to draft" invisible="state != 'cancel'"/>
                     <field name="state" widget="statusbar" statusbar_visible="draft,planned,picked_up,on_way,delivered,done"/>
                 </header>
+                <div class="alert mb-0 d-flex align-items-center gap-2 o_ufi_next" role="status" invisible="not next_step">
+                    <i class="fa fa-arrow-circle-right text-primary" title="Next step"/><span><b>Next step:</b> <field name="next_step" class="oe_inline"/></span>
+                </div>
                 <sheet>
+                    <widget name="web_ribbon" title="Late" bg_color="text-bg-danger" invisible="not is_late"/>
+                    <widget name="web_ribbon" title="Cancelled" bg_color="text-bg-secondary" invisible="state != 'cancel'"/>
+                    <field name="is_late" invisible="1"/>
                     <div class="oe_title">
                         <h1><field name="name" readonly="1"/></h1>
+                        <field name="trip_type" widget="radio" options="{'horizontal': true}" readonly="name != 'New'"/>
                     </div>
                     <group>
                         <group>
-                            <field name="trip_type" readonly="name != 'New'"/>
                             <field name="date_start"/>
                             <field name="date_end"/>
-                            <field name="operator"/>
+                            <field name="operator" string="Who drives"/>
                             <field name="vendor_id" invisible="operator != 'vendor'"/>
                             <field name="driver_id"/>
                             <field name="outbound_travel" invisible="trip_type != 'pickup'"/>
@@ -89,50 +129,77 @@
                             <field name="trailer_id" invisible="truck_id"/>
                         </group>
                         <group invisible="trip_type != 'drayage'" string="Container">
-                            <field name="booking_id"/>
+                            <field name="drayage_pattern" widget="radio" required="trip_type == 'drayage'" readonly="state in ('done', 'cancel')"/>
+                            <label for="booking_id" string="Booking" invisible="drayage_pattern == 'combined'"/>
+                            <label for="booking_id" string="Loaded container to port (booking)" invisible="drayage_pattern != 'combined'"/>
+                            <field name="booking_id" nolabel="1" domain="[('booking_type', '=', 'container')]"/>
                             <field name="customer_charge"/>
+                            <field name="empty_booking_id" string="Empty container back for (booking)" domain="[('booking_type', '=', 'container'), ('state', 'in', ('draft', 'open', 'vanning'))]"
+                                   invisible="drayage_pattern != 'combined'" required="trip_type == 'drayage' and drayage_pattern == 'combined'"/>
+                            <field name="empty_customer_charge" invisible="drayage_pattern != 'combined'"/>
                         </group>
                     </group>
                     <notebook>
                         <page string="Cars" name="cars" invisible="trip_type == 'drayage'">
                             <field name="line_ids">
                                 <list editable="bottom">
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="sequence" widget="handle"/>
-                                    <field name="vehicle_id"/>
-                                    <field name="partner_id"/>
+                                    <field name="vehicle_id" width="210px"/>
+                                    <field name="partner_id" optional="hide"/>
                                     <field name="from_location"/>
-                                    <field name="from_yard"/>
+                                    <field name="from_yard" optional="hide"/>
                                     <field name="to_location"/>
                                     <field name="to_yard_id"/>
-                                    <field name="charge"/>
-                                    <field name="cost_share" readonly="1"/>
-                                    <field name="condition_ok"/>
-                                    <field name="damage_notes"/>
+                                    <field name="charge" string="Price"/>
+                                    <field name="cost_share" readonly="1" optional="hide"/>
+                                    <field name="condition_ok" string="Checked" optional="hide"/>
+                                    <field name="damage_notes" optional="show"/>
                                 </list>
                             </field>
                         </page>
-                        <page string="Legs" name="legs" invisible="trip_type != 'drayage'">
-                            <field name="leg_ids">
+                        <page string="Container moves" name="legs" invisible="trip_type != 'drayage'">
+                            <field name="leg_ids" mode="list,kanban">
                                 <list editable="bottom" decoration-danger="cutoff_risk">
-                                    <field name="leg_type"/>
+                                    <field name="currency_id" column_invisible="1"/>
+                                    <field name="sequence" widget="handle"/>
+                                    <field name="leg_type" width="230px"/>
+                                    <field name="booking_id" readonly="1" column_invisible="parent.drayage_pattern != 'combined'"/>
+                                    <field name="container_id" width="140px" options="{'no_create': True}"/>
+                                    <field name="container_number" optional="hide"/>
                                     <field name="from_location"/>
                                     <field name="to_location"/>
-                                    <field name="container_number"/>
-                                    <field name="release_number"/>
-                                    <field name="date"/>
-                                    <field name="waiting_hours"/>
-                                    <field name="vendor_charge"/>
-                                    <field name="extra_fees"/>
-                                    <field name="cutoff" readonly="1"/>
+                                    <field name="release_number" optional="hide"/>
+                                    <field name="date" optional="hide"/>
+                                    <field name="waiting_hours" optional="hide"/>
+                                    <field name="vendor_charge" optional="hide"/>
+                                    <field name="extra_fees" optional="hide"/>
+                                    <field name="cutoff" readonly="1" optional="hide"/>
                                     <field name="cutoff_risk" column_invisible="1"/>
+                                    <field name="has_receipt" optional="hide"/>
                                     <field name="state"/>
+                                    <button name="action_open_receipt" type="object" string="Port receipt" icon="fa-camera"/>
                                     <button name="action_done" type="object" string="Done" icon="fa-check" invisible="state == 'done'"/>
                                 </list>
+                                <kanban>
+                                    <templates>
+                                        <t t-name="card">
+                                            <div class="d-flex justify-content-between"><field name="leg_type" class="fw-bold"/><field name="state" widget="badge" decoration-success="state == 'done'"/></div>
+                                            <field name="container_id"/>
+                                            <div class="text-muted small"><field name="from_location"/> <i class="fa fa-long-arrow-right" title="to"/> <field name="to_location"/></div>
+                                            <footer class="pt-2 gap-2">
+                                                <button name="action_open_receipt" type="object" class="btn btn-secondary flex-fill"><i class="fa fa-camera me-1"/>Port receipt</button>
+                                                <button name="action_done" type="object" class="btn btn-primary flex-fill" invisible="state == 'done'"><i class="fa fa-check me-1"/>Done</button>
+                                            </footer>
+                                        </t>
+                                    </templates>
+                                </kanban>
                             </field>
                         </page>
                         <page string="Trip costs" name="costs">
                             <field name="cost_ids">
                                 <list editable="bottom">
+                                    <field name="currency_id" column_invisible="1"/>
                                     <field name="date"/>
                                     <field name="cost_type"/>
                                     <field name="name"/>
@@ -144,7 +211,9 @@
                             <group>
                                 <field name="total_revenue"/>
                                 <field name="total_cost"/>
+                                <field name="cost_split_html" readonly="1" invisible="not cost_split_html"/>
                             </group>
+                            <p class="text-muted" invisible="trip_type != 'drayage' or drayage_pattern != 'combined'">Costs here are shared equally between the two bookings. A vendor charge or fee typed on a container move stays with that container.</p>
                         </page>
                         <page string="Lines to invoice" name="charges">
                             <field name="charge_ids" readonly="1"/>
@@ -171,6 +240,8 @@
                 <field name="trailer_id"/>
                 <field name="line_ids" string="Chassis" filter_domain="[('line_ids.vehicle_id.chassis_number', 'ilike', self)]"/>
                 <filter name="my_trips" string="My trips" domain="[('driver_id.user_id', '=', uid)]"/>
+                <separator/>
+                <filter name="today" string="Today" domain="[('date_start', '&gt;=', context_today().strftime('%Y-%m-%d')), ('date_start', '&lt;', (context_today() + relativedelta(days=1)).strftime('%Y-%m-%d'))]"/>
                 <filter name="active_trips" string="Open" domain="[('state', 'in', ('planned', 'picked_up', 'on_way', 'delivered'))]"/>
                 <separator/>
                 <filter name="truck" string="Truck trips" domain="[('trip_type', '=', 'truck')]"/>
@@ -188,34 +259,54 @@
     <record id="action_ufi_trip" model="ir.actions.act_window">
         <field name="name">Truck trips</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'truck')]</field>
         <field name="context">{'default_trip_type': 'truck'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No truck trips yet</p>
+            <p>Press New to plan a truck trip: pick the truck (or head and trailer), the driver and the cars.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_pickup" model="ir.actions.act_window">
         <field name="name">Auction pickups</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'pickup')]</field>
         <field name="context">{'default_trip_type': 'pickup'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No auction pickups yet</p>
+            <p>Press New to send a driver to an auction. Add the cars to collect; each car moves to Auction pickup.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_drayage" model="ir.actions.act_window">
         <field name="name">Drayage</field>
         <field name="res_model">ufi.trip</field>
-        <field name="view_mode">list,kanban,calendar,form</field>
+        <field name="view_mode">kanban,list,calendar,form,pivot</field>
         <field name="domain">[('trip_type', '=', 'drayage')]</field>
         <field name="context">{'default_trip_type': 'drayage'}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No drayage yet</p>
+            <p>Press New to plan a container move. Either one container (collect the empty, load the cars, take it to port), or two containers on one truck (take a loaded one to port, bring an empty one back).</p>
+        </field>
     </record>
     <record id="action_ufi_trip_availability" model="ir.actions.act_window">
-        <field name="name">Availability board</field>
+        <field name="name">Truck and driver calendar</field>
         <field name="res_model">ufi.trip</field>
         <field name="view_mode">calendar,list,form</field>
-        <field name="domain">[('state', '!=', 'cancel')]</field>
+        <field name="domain">[('state', '!=', 'cancel'), '|', ('state', '!=', 'draft'), '|', ('driver_id', '!=', False), '|', ('truck_id', '!=', False), ('head_id', '!=', False)]</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No trips planned</p>
+            <p>Planned trips show here by day so you can see free trucks and drivers.</p>
+        </field>
     </record>
     <record id="action_ufi_trip_mine" model="ir.actions.act_window">
         <field name="name">My trips</field>
         <field name="res_model">ufi.trip</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="context">{'search_default_my_trips': 1, 'search_default_active_trips': 1}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No trips for you</p>
+            <p>When the office plans a trip for you it shows here. Open it, then press Picked up and Delivered.</p>
+        </field>
     </record>
 </odoo>
