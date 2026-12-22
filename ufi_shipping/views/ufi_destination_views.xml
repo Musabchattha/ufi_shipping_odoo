@@ -36,6 +36,8 @@
                 <templates>
                     <t t-name="card">
                         <field name="name" class="fw-bold fs-6"/>
+                        <field name="container_number" invisible="1"/>
+                        <div class="small text-muted fst-italic" t-if="!record.container_number.raw_value"><field name="number_status"/></div>
                         <div class="small"><i class="fa fa-globe text-muted me-1" title="Destination"/><field name="destination_country_id"/> · <field name="pod_id"/></div>
                         <div class="small text-muted"><field name="booking_id"/> · <field name="carrier_id"/></div>
                         <div class="small"><i class="fa fa-car text-muted me-1" title="Cars"/><field name="loaded_count"/> loaded of <field name="max_cars"/> places</div>
@@ -52,6 +54,7 @@
         <field name="arch" type="xml">
             <list create="0" edit="0" delete="0" action="action_open_booking" type="object">
                 <field name="name" string="Container"/>
+                <field name="number_status"/>
                 <field name="booking_id"/>
                 <field name="destination_country_id"/>
                 <field name="pod_id"/>

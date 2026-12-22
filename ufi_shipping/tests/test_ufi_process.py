@@ -261,3 +261,44 @@ class TestUfiProcesses(UfiCommon):
         other = self.env["res.partner"].create({"name": "Other line", "ufi_is_carrier": True})
         self.assertTrue(self._booking(carrier_id=other.id, carrier_reference="MAEU7788123"),
                         "the same number at another shipping line is allowed")
+
+    def test_container_number_asked_at_pickup(self):
+        """The line gives only the booking number; Drayage types each container number when it collects the empties."""
+        vendor = self.env["res.partner"].create({"name": "Haulier", "ufi_is_transport_vendor": True})
+        booking = self._booking(container_count=2)
+        one, two = booking.container_ids
+        self.assertEqual(one.number_status, "Number comes at pickup")
+        self.assertIn("number comes at pickup", booking.process_containers_html)
+        trip = self.env["ufi.trip"].create({
+            "trip_type": "drayage", "booking_id": booking.id, "operator": "vendor", "vendor_id": vendor.id,
+            "leg_ids": [fields.Command.create({"leg_type": "1_empty", "container_id": one.id}),
+                        fields.Command.create({"leg_type": "1_empty", "container_id": two.id})]})
+        trip.action_plan()
+        action = trip.action_record_pickup()
+        self.assertEqual(action["res_model"], "ufi.trip.pickup")
+        wizard = self.env["ufi.trip.pickup"].browse(action["res_id"])
+        self.assertEqual(len(wizard.line_ids), 2, "one number per empty container")
+        with self.assertRaises(UserError):
+            wizard.action_confirm()  # numbers missing
+        first, second = wizard.line_ids
+        good = _iso("MSCU", "500100")
+        first.container_number = good
+        second.container_number = good[:-1] + str((int(good[-1]) + 1) % 10)
+        self.assertEqual(first.problem, "Format is correct")
+        self.assertNotEqual(second.problem, "Format is correct")
+        with self.assertRaises(UserError):
+            wizard.action_confirm()  # wrong check digit, not accepted
+        second.container_number = _iso("TGHU", "700200")
+        wizard.action_confirm()
+        self.assertEqual(trip.state, "picked_up")
+        self.assertEqual(one.container_number, _iso("MSCU", "500100"))
+        self.assertEqual(two.container_number, _iso("TGHU", "700200"))
+        self.assertIn(_iso("TGHU", "700200"), booking.container_number or "")
+        self.assertFalse(one.empty_in_date, "picked up is not yet arrived at the yard")
+        # numbers known: Picked up needs no window on the next trip
+        trip2 = self.env["ufi.trip"].create({
+            "trip_type": "drayage", "booking_id": booking.id, "operator": "vendor", "vendor_id": vendor.id,
+            "leg_ids": [fields.Command.create({"leg_type": "2_loaded", "container_id": one.id})]})
+        trip2.action_plan()
+        trip2.action_record_pickup()
+        self.assertEqual(trip2.state, "picked_up")

@@ -115,7 +115,7 @@ class UfiBookingProcess(models.Model):
             rows = []
             for i, box in enumerate(rec.container_ids, 1):
                 number = escape(box.container_number) if box.container_number \
-                    else '<i class="text-muted">blank until pickup</i>'
+                    else '<i class="text-muted">number comes at pickup</i>'
                 rows.append(
                     f"<tr><td>{i}</td><td>{number}</td><td><span class='badge rounded-pill "
                     f"text-bg-{tone.get(box.process_stage, 'light')}'>{labels.get(box.process_stage, '')}</span>"
@@ -228,6 +228,9 @@ class UfiContainerProcess(models.Model):
     yard_state = fields.Selection([("empty", "Empty"), ("loading", "Being loaded"),
                                    ("loaded", "Loaded, waits for truck")], compute="_compute_yard_state")
     number_problem = fields.Char("Number check", compute="_compute_number_problem")
+    number_status = fields.Char("Container number", compute="_compute_number_status",
+                                help="The shipping line gives only the booking number. The container number is typed by "
+                                     "Drayage when the empty container is picked up.")
     drayage_ignored_ids = fields.Many2many(
         "ufi.booking.container", "ufi_container_pair_ignored_rel", "loaded_id", "empty_id",
         "Pairs ignored on the trip board")
@@ -313,6 +316,16 @@ class UfiContainerProcess(models.Model):
                 if twin:
                     problem = f"Also on {twin.booking_id.display_name}: check for a duplicate"
             rec.number_problem = problem or False
+
+    @api.depends("container_number", "process_stage")
+    def _compute_number_status(self):
+        for rec in self:
+            if rec.container_number:
+                rec.number_status = rec.container_number
+            elif rec.process_stage in ("draft", "pickup", False):
+                rec.number_status = "Number comes at pickup"
+            else:
+                rec.number_status = "Number not recorded"
 
     def _number_twin(self, number):
         self.ensure_one()
@@ -445,9 +458,41 @@ class UfiTripProcess(models.Model):
             else:
                 rec.drayage_kind = "One container, both moves"
 
+    def _pickup_legs(self):
+        """Empty containers this trip collects and whose number is not known yet."""
+        self.ensure_one()
+        return self.leg_ids.filtered(lambda l: l.leg_type == "1_empty" and l.state != "done"
+                                     and not (l.container_number or l.container_id.container_number))
+
+    def action_record_pickup(self):
+        """Picked up. On a drayage trip that collects empty containers, the container numbers are only known now:
+        ask for one number per container, then record the pickup."""
+        self.ensure_one()
+        legs = self._pickup_legs() if self.trip_type == "drayage" else self.env["ufi.trip.leg"]
+        if not legs:
+            return self.action_picked_up()
+        wizard = self.env["ufi.trip.pickup"].create({
+            "trip_id": self.id,
+            "line_ids": [fields.Command.create({"leg_id": leg.id}) for leg in legs],
+        })
+        return {
+            "type": "ir.actions.act_window", "res_model": "ufi.trip.pickup", "res_id": wizard.id,
+            "view_mode": "form", "target": "new",
+            "name": "Empty container picked up: type the number on the container",
+        }
+
 
 class UfiTripLegProcess(models.Model):
     _inherit = "ufi.trip.leg"
+
+    def write(self, vals):
+        """A number typed on a container move reaches the booking's container (and Vanning) at once."""
+        res = super().write(vals)
+        if vals.get("container_number") and not self.env.context.get("ufi_pickup_sync"):
+            # only fills an empty container; a different number stays a warning on the move to check
+            for leg in self.filtered(lambda l: l.container_id and not l.sudo().container_id.container_number):
+                leg.sudo().container_id.container_number = leg.container_number
+        return res
 
     number_problem = fields.Char("Number check", compute="_compute_number_problem")
 

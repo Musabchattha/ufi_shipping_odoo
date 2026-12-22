@@ -213,3 +213,9 @@ access_ufi_inspection_fault_admin,ufi_inspection_fault.admin,model_ufi_inspectio
 access_ufi_inspection_fault_base_user,ufi_inspection_fault.base_user,model_ufi_inspection_fault,base.group_user,1,0,0,0
 access_ufi_drayage_board_user,ufi_drayage_board.user,model_ufi_drayage_board,base.group_user,1,1,1,1
 access_ufi_yard_board_user,ufi_yard_board.user,model_ufi_yard_board,base.group_user,1,1,1,1
+access_ufi_trip_pickup_operations,ufi_trip_pickup.operations,model_ufi_trip_pickup,group_ufi_operations,1,1,1,1
+access_ufi_trip_pickup_driver,ufi_trip_pickup.driver,model_ufi_trip_pickup,group_ufi_driver,1,1,1,1
+access_ufi_trip_pickup_admin,ufi_trip_pickup.admin,model_ufi_trip_pickup,group_ufi_admin,1,1,1,1
+access_ufi_trip_pickup_line_operations,ufi_trip_pickup_line.operations,model_ufi_trip_pickup_line,group_ufi_operations,1,1,1,1
+access_ufi_trip_pickup_line_driver,ufi_trip_pickup_line.driver,model_ufi_trip_pickup_line,group_ufi_driver,1,1,1,1
+access_ufi_trip_pickup_line_admin,ufi_trip_pickup_line.admin,model_ufi_trip_pickup_line,group_ufi_admin,1,1,1,1

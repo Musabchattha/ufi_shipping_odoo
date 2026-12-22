@@ -94,7 +94,8 @@
                 <field name="currency_id" invisible="1"/>
                 <header>
                     <button name="action_plan" type="object" string="Plan" class="btn-primary" invisible="state != 'draft'"/>
-                    <button name="action_picked_up" type="object" string="Picked up" class="btn-primary" invisible="state != 'planned'"/>
+                    <button name="action_record_pickup" type="object" string="Picked up" class="btn-primary" invisible="state != 'planned'"
+                            help="On a drayage trip that collects empty containers, the app asks for each container number now."/>
                     <button name="action_delivered" type="object" string="Delivered" class="btn-primary" invisible="state not in ('picked_up', 'on_way')"
                             help="Finishes the trip and makes the lines to invoice. Cars checked in at the gate finish it by themselves."/>
                     <button name="action_done" type="object" string="Done (create lines to invoice)" class="btn-primary" invisible="state != 'delivered'"/>
