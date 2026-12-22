@@ -96,7 +96,7 @@ class UfiContainerRenumber(models.TransientModel):
                                    domain="[('booking_id', '=', booking_id)]")
     old_number = fields.Char("Number now", related="container_id.container_number")
     new_number = fields.Char("Correct number", required=True)
-    reason = fields.Char("Why", required=True, placeholder="e.g. typed wrong at pickup")
+    reason = fields.Char("Why", required=True)
     problem = fields.Char("Check", compute="_compute_problem")
     twin_label = fields.Char(compute="_compute_problem")
     accept = fields.Boolean("Number is right", help="Tick when the number is exactly what is written on the "

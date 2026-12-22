@@ -837,7 +837,7 @@
                     <field name="problem" decoration-success="problem == 'Format is correct'"
                            decoration-danger="problem and problem != 'Format is correct'"/>
                     <field name="accept" widget="boolean_toggle" invisible="not problem or problem == 'Format is correct' or twin_label"/>
-                    <field name="reason"/>
+                    <field name="reason" placeholder="e.g. typed wrong at pickup"/>
                 </group>
                 <div class="alert alert-warning" role="alert" invisible="not bl_names">
                     <i class="fa fa-exclamation-triangle me-1" title="B/L"/>B/L <field name="bl_names" class="oe_inline"/> was received
