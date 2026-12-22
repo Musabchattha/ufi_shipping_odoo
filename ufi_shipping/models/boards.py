@@ -114,13 +114,13 @@ class UfiDrayageBoard(models.TransientModel):
             warnings = []
             for box in rec.loaded_ids.filtered("cutoff_warning"):
                 warnings.append(Markup("<li><b>%s</b> (%s) is sealed, cut-off %s, and has no trip yet.</li>") % (
-                    box.name, box.booking_id.name, _day(box.cutoff)))
+                    box.name, box.booking_id.display_name, _day(box.cutoff)))
             for trip in rec.trip_ids.filtered(lambda t: t.state in OPEN_TRIP):
                 for leg in trip.leg_ids.filtered(lambda l: l.leg_type == "2_loaded" and l.state != "done"):
                     if leg.cutoff and trip.date_start > leg.cutoff:
                         warnings.append(Markup("<li><b>%s</b> is planned after the cut-off of %s (%s). "
                                                "Move the trip or the booking dates.</li>") % (
-                            trip.name, leg.booking_id.name, _day(leg.cutoff)))
+                            trip.name, leg.booking_id.display_name, _day(leg.cutoff)))
             rec.warning_html = Markup("<ul class='mb-0'>%s</ul>") % Markup("").join(warnings) if warnings else False
 
     @api.depends("pair_loaded_id", "pair_empty_id")
@@ -139,10 +139,10 @@ class UfiDrayageBoard(models.TransientModel):
                 "<div class='text-muted'>%s, %s</div></div>"
                 "<div class='col-md-4'><div class='text-muted'>Port address</div><div class='fs-5 fw-bold'>%s</div>"
                 "<div class='text-muted'>same for both</div></div></div>") % (
-                loaded.name, loaded.booking_id.name, _day(loaded.cutoff),
+                loaded.name, loaded.booking_id.display_name, _day(loaded.cutoff),
                 f"{dict(empty._fields['container_size'].selection).get(empty.container_size, '')}, "
                 f"line {list(empty.booking_id.container_ids).index(empty) + 1}",
-                empty.booking_id.name, empty.booking_id.destination_country_id.name or empty.booking_id.pod_id.name,
+                empty.booking_id.display_name, empty.booking_id.destination_country_id.name or empty.booking_id.pod_id.name,
                 port)
 
     # ------------------------------------------------------------------

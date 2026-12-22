@@ -85,7 +85,7 @@ class UfiDashboard(models.AbstractModel):
             tile("bl", "B/L held", Booking.search_count(held), "waiting for payment or approval",
                  "fa-lock", "purple", _action("B/L held", "ufi.booking", held))
             data["bookings"] = [{
-                "id": b.id, "name": b.name, "port": b.pod_id.name or "", "carrier": b.carrier_id.name or "",
+                "id": b.id, "name": b.display_name, "port": b.pod_id.name or "", "carrier": b.carrier_id.name or "",
                 "cutoff": fields.Datetime.context_timestamp(self, b.cutoff).strftime("%d %b") if b.cutoff else "",
                 "days": b.days_to_cutoff if b.cutoff else None, "cars": b.car_count, "max": b.max_cars,
                 "percent": b.fill_percent, "status": b.cutoff_status,
@@ -179,15 +179,15 @@ class UfiDashboard(models.AbstractModel):
                 when = "has passed" if b.days_to_cutoff < 0 else (
                     "is today" if b.days_to_cutoff == 0 else f"in {b.days_to_cutoff} day(s)")
                 free = f", {b.free_places} place(s) free" if b.booking_type == "container" else ""
-                add("Cut-off", "orange", f"{b.name} {b.pod_id.name or ''}: cut-off {when}{free}",
-                    _action(b.name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
+                add("Cut-off", "orange", f"{b.display_name} {b.pod_id.name or ''}: cut-off {when}{free}",
+                    _action(b.display_name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
             held = env["ufi.booking"].search([("bl_number", "!=", False), ("bl_released", "=", False),
                                               ("state", "!=", "cancel")], limit=2)
             for b in held:
-                add("B/L held", "red", f"{b.name}: B/L of " + (", ".join(
+                add("B/L held", "red", f"{b.display_name}: B/L of " + (", ".join(
                         b.house_bl_ids.filtered(lambda h: h.state == "issued").partner_id.mapped("name"))
                         or b.bl_number) + " waits for payment or approval",
-                    _action(b.name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
+                    _action(b.display_name, "ufi.booking", [("id", "=", b.id)], views=[[False, "form"]]) | {"res_id": b.id})
         if self._can("ufi.vehicle"):
             failed = env["ufi.vehicle"].search([("inspection_failed", "=", True), ("state", "!=", "closed")], limit=2)
             for car in failed:

@@ -106,7 +106,7 @@ class UfiVanning(models.Model):
             if not rec.container_id.empty_in_date:
                 raise UserError("Vanning starts only when the empty container is in the yard.")
             if rec.booking_id.state not in ("open", "vanning"):
-                raise UserError(f"Booking {rec.booking_id.name} is not confirmed or is already closed.")
+                raise UserError(f"Booking {rec.booking_id.display_name} is not confirmed or is already closed.")
 
     def _load(self, car):
         """Put one parked car into this container. Loading ends its parking stay (3.5)."""
@@ -121,7 +121,7 @@ class UfiVanning(models.Model):
         if car.state not in YARD_STATES:
             raise UserError(f"{car.chassis_number} is not in the yard. Check it in at the gate first (Parking).")
         if car.booking_id and car.booking_id != booking and car.booking_id.state not in ("draft", "open", "cancel"):
-            raise UserError(f"{car.chassis_number} is planned on booking {car.booking_id.name}, which is "
+            raise UserError(f"{car.chassis_number} is planned on booking {car.booking_id.display_name}, which is "
                             "already loading. Take it off that booking first.")
         if box.car_count >= box.max_cars:
             raise UserError(f"{box.name} already holds {box.max_cars} cars, its limit. Raise 'Cars per container' "

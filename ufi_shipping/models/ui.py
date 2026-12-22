@@ -66,7 +66,7 @@ class UfiVehicleUi(models.Model):
                                  else "Press Ready for vanning, then add the car to a booking.")
             elif rec.state == "ready":
                 rec.next_step = ("Add the car to a booking (Purchases > Container bookings > Add cars)."
-                                 if not rec.booking_id else f"On booking {rec.booking_id.name}: waits for loading.")
+                                 if not rec.booking_id else f"On booking {rec.booking_id.display_name}: waits for loading.")
             else:
                 rec.next_step = steps.get(rec.state, False)
             if prefix:

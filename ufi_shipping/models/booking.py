@@ -15,8 +15,10 @@ class UfiBooking(models.Model):
     _description = "Container / RoRo booking"
     _inherit = ["mail.thread", "mail.activity.mixin"]
     _order = "cutoff, id desc"
+    _rec_names_search = ["carrier_reference", "name"]
 
-    name = fields.Char("Booking", readonly=True, copy=False, default="New")
+    name = fields.Char("UFI reference", readonly=True, copy=False, default="New",
+                       help="Our own number, used until the shipping line gives its booking number.")
     booking_type = fields.Selection([("container", "Container"), ("roro", "RoRo")], default="container",
                                     required=True, tracking=True)
     state = fields.Selection(
@@ -25,7 +27,9 @@ class UfiBooking(models.Model):
         default="draft", required=True, tracking=True, index=True)
     carrier_id = fields.Many2one("res.partner", "Shipping line", required=True, tracking=True,
                                  domain=[("ufi_is_carrier", "=", True)])
-    carrier_reference = fields.Char("Carrier booking number", tracking=True)
+    carrier_reference = fields.Char("Booking number", tracking=True, copy=False,
+                                    help="The booking number given by the shipping line. The booking is shown and "
+                                         "picked by this number everywhere; until it is known, the UFI reference is used.")
     vessel_id = fields.Many2one("ufi.vessel", "Vessel", tracking=True)
     voyage = fields.Char(tracking=True)
     pol_id = fields.Many2one("ufi.port", "Port of loading")

@@ -37,6 +37,7 @@ The top bar now has one menu per process. Each process has its own screens, and 
 * **Vanning:** one vanning record per container (VAN-26-0001), opened when the empty container arrives. Scan or press Load for cars going to the same destination (the matching destination comes first), Unload puts a car back in its yard position, and **Seal and finish** needs a container number and a seal. When every container of the booking is sealed (or marked not needed), the loading is closed and WIP is released per car, as before.
 * **Invoice & B/L:** one page per booking with each customer's cars, what is waiting to invoice, prices still missing, and the carrier cost (WIP, moved to cars, unused space). The booking cannot be closed while a price is missing or WIP is left after sailing.
 * **Settings (to confirm with UFI, the current behaviour is kept until then):** show all services as one "Container Service Fee" line on the invoice (off), one car per yard position (off), pair days (7).
+* **Booking number from the shipping line (1.14.1):** the line's booking number is the big title of the booking and is what shows and can be searched or picked everywhere (Drayage, Vanning, Invoice & B/L). Until the line gives it, our own BKG number is used; the BKG number stays on every booking as the UFI reference. The same number cannot be entered twice for the same shipping line (one number can hold several containers). Customers on the portal still see only our own number.
 * **Upgrade from 1.13:** existing bookings keep their data. Containers get a vanning record (done, loading or waiting) and sealed dates are filled for closed loadings.
 
 ### Customer portal (version 1.13)
@@ -205,7 +206,7 @@ If the carrier bill is confirmed after the container was closed or sailed, its c
 
 ## Tested
 
-The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passes 66 automated tests (`ufi_shipping/tests`), which cover:
+The app was installed on a fresh Odoo 19.0 Community database (source from December 2026) with no errors or warnings. It passes 67 automated tests (`ufi_shipping/tests`), which cover:
 numbering (TRP-/PU-/DRY-/DRV-/BKG-/CMP-), a shared container with 5 cars from 2 customers (WIP release, unused space, invoices grouped by car, invoice-once, profit 103,000 - 70,000), whole-container rules, the 0-price block, the capacity limit, a failed-inspection car still loading, truck trip cost split and double-booking block, expired shaken, auction pickup, the make/model rule, parking charge after free days, unexpected and duplicate check-in, demurrage, RoRo, drivers seeing only their own trips, complaint SLA alerts, every screen opening, menus by role, the dashboard figures per role, the form buttons for every role, loading and removing sample data, the Add cars wizard, Invoice booking, month-end accruals, the install step that links accounts and taxes, and the six-step booking guide (including a carrier bill confirmed late), one B/L over several containers, a booking with several containers, and the 1.14 processes (vanning, trip board pairing, sealing closes the booking, inspection faults to repair, yard positions, the money page and the service fee setting).
 
 The same tests run on GitHub after every change (Actions tab).

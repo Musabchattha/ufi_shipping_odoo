@@ -11,7 +11,7 @@ class UfiBookingContainer(models.Model):
     _name = "ufi.booking.container"
     _description = "Container on a booking"
     _order = "booking_id, sequence, id"
-    _rec_names_search = ["container_number", "booking_id.name"]
+    _rec_names_search = ["container_number", "booking_id.name", "booking_id.carrier_reference"]
 
     booking_id = fields.Many2one("ufi.booking", required=True, ondelete="cascade", index=True)
     sequence = fields.Integer(default=10)
@@ -116,7 +116,7 @@ class UfiBookingContainer(models.Model):
             self.booking_id._ufi_sync_container_dates()
         return res
 
-    @api.depends("container_number", "booking_id.name", "sequence")
+    @api.depends("container_number", "booking_id.name", "booking_id.carrier_reference", "sequence")
     def _compute_name(self):
         for rec in self:
             if rec.container_number:
@@ -124,7 +124,7 @@ class UfiBookingContainer(models.Model):
             else:
                 siblings = rec.booking_id.container_ids
                 pos = (list(siblings).index(rec) + 1) if rec in siblings else 1
-                rec.name = f"{rec.booking_id.name or 'New'} container {pos}"
+                rec.name = f"{rec.booking_id.display_name or 'New'} container {pos}"
 
     @api.depends("vehicle_ids", "vehicle_ids.loaded", "max_cars")
     def _compute_cars(self):

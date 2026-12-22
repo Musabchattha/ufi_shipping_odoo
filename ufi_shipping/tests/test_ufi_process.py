@@ -248,3 +248,16 @@ class TestUfiProcesses(UfiCommon):
         self.assertEqual(lines.price_subtotal, 80000)
         self.assertEqual(set(charges.mapped("amount")), {40000}, "the amounts stay separate for reports")
         self.assertEqual(charges.invoice_line_id, lines)
+
+    def test_booking_shown_by_line_booking_number(self):
+        booking = self._booking(carrier_reference=False, cutoff=False)
+        self.assertEqual(booking.display_name, booking.name, "no line number yet: our own number is shown")
+        booking.carrier_reference = "MAEU7788123"
+        self.assertEqual(booking.display_name, "MAEU7788123")
+        self.assertIn(booking, self.env["ufi.booking"].search([("display_name", "ilike", "7788123")]))
+        self.assertIn(booking, self.env["ufi.booking"].search([("display_name", "ilike", booking.name)]))
+        with self.assertRaises(ValidationError):
+            self._booking(carrier_reference="maeu7788123")
+        other = self.env["res.partner"].create({"name": "Other line", "ufi_is_carrier": True})
+        self.assertTrue(self._booking(carrier_id=other.id, carrier_reference="MAEU7788123"),
+                        "the same number at another shipping line is allowed")

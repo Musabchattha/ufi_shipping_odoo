@@ -7,10 +7,10 @@
             <list decoration-warning="cutoff_status == 'soon'" decoration-danger="cutoff_status == 'passed'"
                   decoration-muted="state in ('done', 'cancel')" sample="1">
                 <field name="currency_id" column_invisible="1"/>
-                <field name="name" class="fw-bold"/>
+                <field name="display_name" string="Booking number" class="fw-bold"/>
+                <field name="name" optional="show"/>
                 <field name="booking_type" widget="badge" decoration-info="booking_type == 'roro'"/>
                 <field name="carrier_id"/>
-                <field name="carrier_reference" optional="show"/>
                 <field name="destination_country_id" optional="show"/>
                 <field name="pod_id"/>
                 <field name="vessel_id" optional="show"/>
@@ -118,7 +118,8 @@
                     <field name="space_status" invisible="1"/>
                     <field name="cutoff_status" invisible="1"/>
                     <div class="oe_title">
-                        <h1><field name="name" readonly="1"/></h1>
+                        <h1><field name="display_name" readonly="1"/></h1>
+                        <div class="text-muted small" invisible="not carrier_reference">UFI reference <field name="name" readonly="1" class="oe_inline"/></div>
                         <div class="d-flex flex-wrap gap-2 text-muted">
                             <field name="carrier_id" readonly="1" class="oe_inline" invisible="not carrier_id" options="{'no_open': True}"/>
                             <span invisible="not pod_id">→</span>
@@ -146,7 +147,7 @@
                                     <field name="container_size" invisible="booking_type != 'container'"/>
                                 </div>
                                 <div class="o_ufi_ginputs">
-                                    <label for="carrier_reference" string="Carrier booking number"/>
+                                    <label for="carrier_reference" string="Booking number from the shipping line"/>
                                     <field name="carrier_reference" placeholder="e.g. MAEU123456"/>
                                     <label for="container_count" string="Number of containers" invisible="booking_type != 'container'"/>
                                     <field name="container_count" invisible="booking_type != 'container'"/>
@@ -507,7 +508,7 @@
                     <t t-name="card">
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <field name="name" class="fw-bold fs-6"/>
+                                <field name="display_name" class="fw-bold fs-6"/>
                                 <div class="small text-muted"><field name="carrier_id"/></div>
                             </div>
                             <span t-if="record.booking_type.raw_value == 'roro'" class="badge rounded-pill text-bg-info">RoRo</span>
@@ -579,8 +580,8 @@
         <field name="model">ufi.booking</field>
         <field name="arch" type="xml">
             <search>
-                <field name="name"/>
-                <field name="carrier_reference"/>
+                <field name="carrier_reference" string="Booking number"
+                       filter_domain="['|', ('carrier_reference', 'ilike', self), ('name', 'ilike', self)]"/>
                 <field name="container_number"/>
                 <field name="bl_number"/>
                 <field name="carrier_id"/>
@@ -643,7 +644,7 @@
         <field name="arch" type="xml">
             <list create="0" expand="1">
                 <field name="eta"/>
-                <field name="name" class="fw-bold"/>
+                <field name="display_name" string="Booking number" class="fw-bold"/>
                 <field name="pod_id"/>
                 <field name="vessel_id"/>
                 <field name="voyage"/>

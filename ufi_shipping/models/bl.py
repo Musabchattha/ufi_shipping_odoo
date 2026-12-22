@@ -92,7 +92,7 @@ class UfiBl(models.Model):
             rec.car_count = len(cars)
             rec.container_count = len(rec.container_ids)
             rec.container_list = ", ".join(rec.container_ids.mapped("name") + [
-                f"{b.name} (RoRo)" for b in rec.roro_booking_ids])
+                f"{b.display_name} (RoRo)" for b in rec.roro_booking_ids])
 
     def _cars(self):
         self.ensure_one()

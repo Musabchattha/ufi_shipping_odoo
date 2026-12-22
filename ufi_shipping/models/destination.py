@@ -81,7 +81,7 @@ class UfiContainerStage(models.Model):
     def action_open_booking(self):
         self.ensure_one()
         return {"type": "ir.actions.act_window", "res_model": "ufi.booking", "res_id": self.booking_id.id,
-                "views": [[False, "form"]], "name": self.booking_id.name}
+                "views": [[False, "form"]], "name": self.booking_id.display_name}
 
 
 class UfiDestinationReport(models.Model):

@@ -137,6 +137,21 @@ class UfiBookingProcess(models.Model):
             self.share_mode = "whole"
 
     # confirming needs the carrier booking number and the cut-off (1.6)
+    @api.depends("name", "carrier_reference")
+    def _compute_display_name(self):
+        for rec in self:
+            rec.display_name = (rec.carrier_reference or "").strip() or rec.name
+
+    @api.constrains("carrier_reference", "carrier_id")
+    def _check_carrier_reference_unique(self):
+        for rec in self.filtered(lambda b: b.carrier_reference and b.state != "cancel"):
+            twin = self.search([("id", "!=", rec.id), ("state", "!=", "cancel"), ("carrier_id", "=", rec.carrier_id.id),
+                                ("carrier_reference", "=ilike", rec.carrier_reference.strip())], limit=1)
+            if twin:
+                raise ValidationError(f"Booking number {rec.carrier_reference} of {rec.carrier_id.name} is already "
+                                      f"used on {twin.name}. One booking number can hold several containers: add the "
+                                      "containers to that booking instead.")
+
     def action_confirm(self):
         for rec in self:
             if rec.booking_type == "container" and not rec.cutoff:
@@ -296,7 +311,7 @@ class UfiContainerProcess(models.Model):
             if not problem and rec.container_number:
                 twin = rec._number_twin(rec.container_number)
                 if twin:
-                    problem = f"Also on {twin.booking_id.name}: check for a duplicate"
+                    problem = f"Also on {twin.booking_id.display_name}: check for a duplicate"
             rec.number_problem = problem or False
 
     def _number_twin(self, number):
@@ -443,7 +458,7 @@ class UfiTripLegProcess(models.Model):
             if not problem and rec.container_number and rec.container_id:
                 twin = rec.container_id._number_twin(rec.container_number)
                 if twin:
-                    problem = f"Also on {twin.booking_id.name}: check for a duplicate"
+                    problem = f"Also on {twin.booking_id.display_name}: check for a duplicate"
             rec.number_problem = problem or ("Format is correct" if rec.container_number else False)
 
 

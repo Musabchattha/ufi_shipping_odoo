@@ -156,7 +156,7 @@ class UfiTrip(models.Model):
         """[(label, amount, booking)] to bill or accrue: one per booking for drayage, one per trip otherwise."""
         self.ensure_one()
         if self.trip_type == "drayage":
-            return [(f"{self.name} {booking.name or ''}".strip(), amount, booking)
+            return [(f"{self.name} {booking.display_name or ''}".strip(), amount, booking)
                     for booking, amount in self._booking_costs(vendor_only=True).items() if amount]
         amount = sum(self.cost_ids.filtered(lambda c: c.cost_type == "vendor").mapped("amount"))
         return [(f"{self.name} ({self.car_count} car(s))", amount, self.env["ufi.booking"])] if amount else []
@@ -309,7 +309,7 @@ class UfiTrip(models.Model):
             box = leg.sudo().container_id
             if not (box._ready_for_port() if box else booking.state in ("closed", "shipped", "done")):
                 raise UserError(
-                    f"{box.name or booking.name}: the container is not loaded and closed yet, so it cannot be at the port. "
+                    f"{box.name or booking.display_name}: the container is not loaded and closed yet, so it cannot be at the port. "
                     "If only the empty container has arrived, press Done on that line and keep the trip open. "
                     "If another truck takes the loaded container, remove that line first.")
         todo.with_context(ufi_trip_finishing=True).action_done()
@@ -540,7 +540,7 @@ class UfiTripLeg(models.Model):
     def action_done(self):
         for leg in self:
             if leg.booking_id.container_count > 1 and not leg.container_id:
-                raise UserError(f"{leg.trip_id.name}: choose which container of {leg.booking_id.name} this is.")
+                raise UserError(f"{leg.trip_id.name}: choose which container of {leg.booking_id.display_name} this is.")
         self.write({"state": "done", "date": fields.Datetime.now()})
         # the container and its booking learn when the empty arrived and when it went back loaded (demurrage clock)
         today = fields.Date.context_today(self)

@@ -53,8 +53,9 @@
                     </div>
                     <widget name="web_ribbon" title="Cancelled" bg_color="text-bg-danger" invisible="state != 'cancel'"/>
                     <div class="oe_title">
-                        <span class="text-muted">Booking</span>
-                        <h1><field name="name" readonly="1"/></h1>
+                        <span class="text-muted">Booking number from the shipping line</span>
+                        <h1><field name="carrier_reference" placeholder="e.g. MAEU123456" required="state != 'draft'"/></h1>
+                        <div class="text-muted small">UFI reference <field name="name" readonly="1" class="oe_inline"/></div>
                     </div>
                     <div class="o_ufi_pbox">
                         <div class="o_ufi_pbox_title">Route and carrier</div>
@@ -82,7 +83,6 @@
                         <div class="o_ufi_pbox_title">Confirmation</div>
                         <group>
                             <group>
-                                <field name="carrier_reference" placeholder="e.g. MAEU123456" required="state != 'draft'"/>
                                 <field name="cy_open_date"/>
                                 <field name="cutoff" string="Cut-Off Date" required="state != 'draft'"/>
                                 <field name="booked_by_id" options="{'no_create': True}"/>
@@ -177,7 +177,8 @@
                 <sheet>
                     <div class="oe_title">
                         <span class="text-muted">Invoice and B/L</span>
-                        <h1><field name="name" readonly="1"/></h1>
+                        <h1><field name="display_name" readonly="1"/></h1>
+                        <div class="text-muted small">UFI reference <field name="name" readonly="1" class="oe_inline"/></div>
                         <button name="action_open_booking_form" type="object" string="Open the booking" icon="fa-external-link" class="btn-link ps-0"/>
                     </div>
                     <div class="o_ufi_pbox">
@@ -273,8 +274,8 @@
         <field name="arch" type="xml">
             <list create="0" decoration-muted="state in ('done', 'cancel')">
                 <field name="currency_id" column_invisible="1"/>
-                <field name="name"/>
-                <field name="carrier_reference" string="Booking number"/>
+                <field name="carrier_reference" string="Booking number" class="fw-bold"/>
+                <field name="name" optional="show"/>
                 <field name="destination_country_id"/>
                 <field name="state" widget="badge"/>
                 <field name="loaded_count" string="Cars loaded"/>

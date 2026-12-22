@@ -91,7 +91,7 @@ class UfiCharge(models.Model):
         if vehicle:
             parts.append(vehicle.chassis_number)
         if booking:
-            parts.append(booking.name)
+            parts.append(booking.display_name)
             if booking.container_number:
                 parts.append(booking.container_number)
             if booking.pod_id:
@@ -117,11 +117,11 @@ class UfiCharge(models.Model):
         moves = self.env["account.move"]
         for partner in lines.partner_id:
             plines = lines.filtered(lambda c: c.partner_id == partner).sorted(
-                lambda c: (c.vehicle_id.chassis_number or "", c.booking_id.name or "", c.id))
+                lambda c: (c.vehicle_id.chassis_number or "", c.booking_id.display_name or "", c.id))
             invoice_lines = []
             current_section = None
             for charge in plines:
-                section = charge.vehicle_id.chassis_number or (charge.booking_id and f"Booking {charge.booking_id.name}") or "Other services"
+                section = charge.vehicle_id.chassis_number or (charge.booking_id and f"Booking {charge.booking_id.display_name}") or "Other services"
                 if section != current_section:
                     title = section
                     if charge.vehicle_id:
